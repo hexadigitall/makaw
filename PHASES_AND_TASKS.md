@@ -2,7 +2,7 @@
 **Project:** Makaw (Hybrid Browser, Creative Studio & Media Platform)  
 **Standard:** 14 Nov 2026 PRD Specifications (Mobile + Windows Desktop)  
 **Status:** In Active Execution  
-**Last Updated:** November 26, 2026  
+**Last Updated:** November 29, 2026
 
 ---
 
@@ -228,3 +228,8 @@
     - [x] **Phase 5 Workstation Companion & Continuum Sync:** LAN HTTP + WebSocket Desktop Companion Host strictly guarded by `FileExclusionFilter` & Bearer pairing tokens, remote Desktop folder browser/editor + live Desktop WebSocket shell from Mobile, and `MakawContinuumSync` LAN/Firestore snapshot handoff.
     - [x] **Phase 6 Verification:** **180/180** tests passing (`terminal_phase4_5_6_test.dart` live Companion/Continuum/Security verification), commit `7c22f1f`, Android CI Run `45992649097` (`12m38s`), APK installed & launched on TECNO CG8h (`H854CG8012345678`, PID `27904`) & Redmi 14C (`JF9HQ8XOT4LVYPKV`, PID `19975`).
   - [ ] Future enhancements: Native binary PPT/MSG OLE2 streams & SQLite FTS5 document full-text search.
+
+### Phase 11: Makaw Terminal 2.0 — Agent & Model Management
+
+#### 11.1 Model Registry & Discovery Engine
+**Nov 29 checkpoint — Models candidate [`c878eae`](https://github.com/hexadigitall/makaw/commit/c878eae1284af2db365f6a51641a9114e0a3bd82) on `sprint/14-models`; not released.** The Models tab imports single-file GGUFs from a local source or revision-pinned Hugging Face catalog into app-owned storage. SQLite schema v6 retains source and managed-copy identity across restarts. Gated downloads, inference and the rest of Phase 11 remain open. Earlier working-tree full suite: **188/188**. Isolated checkout: [nine regressions](test/features/terminal/model_lifecycle_test.dart) plus the [real-file smoke](tool/qa/README.md) **10/10 passed**. Full isolated suite **189/189**, analyzer 0 errors/warnings (informational lints remain). [Draft PR #1](https://github.com/hexadigitall/makaw/pull/1). [Android release CI #113](https://github.com/hexadigitall/makaw/actions/runs/46259631919) and [Windows release CI #79](https://github.com/hexadigitall/makaw/actions/runs/46259631994) passed at that SHA. The side-by-side **Makaw Models QA** install and cold launch passed on TECNO CG8h and Redmi 14C with matching installed bytes; production was not updated. The native Windows portable build launched in its own D: profile and created the v6 model registry. The next gate is the real-file Models journey on both phones and packaged Windows, not another build. [Sprint sign-off record](SPRINT_TRACKER.md#sprint-14-first-verified-models-lifecycle-nov-29).
