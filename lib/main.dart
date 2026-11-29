@@ -67,6 +67,7 @@ import 'features/documents/data/services/document_service.dart';
 import 'features/documents/presentation/pages/document_page.dart';
 import 'features/documents/presentation/pages/folders_page.dart';
 import 'features/documents/presentation/widgets/recent_activity_section.dart';
+import 'features/terminal/data/model_registry_repository.dart';
 import 'features/terminal/presentation/terminal_sessions_page.dart';
 import 'features/terminal/presentation/recent_terminal_sections.dart';
 import 'features/studio/presentation/pages/makaw_ide_workspace.dart';
@@ -1699,7 +1700,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
 
     _db = await openDatabase(
       p.join(dir.path, 'makaw.db'),
-      version: 5,
+      version: 6,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE projects (
@@ -1724,8 +1725,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           )
         ''');
         await db.execute('CREATE INDEX idx_history_time ON history(time DESC)');
+        await ModelRegistryRepositoryImpl.createSchema(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 6) await ModelRegistryRepositoryImpl.createSchema(db);
         if (oldVersion < 2) {
           await db.execute('''
             CREATE TABLE IF NOT EXISTS history (
@@ -1757,6 +1760,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         }
       },
     );
+    ModelRegistryRepositoryImpl.bind(_db!);
     HistoryService.init(_db!);
     await _initManagerDb();
     _preseedGoogleConsentCookies();

@@ -17,6 +17,7 @@ android {
 
     defaultConfig {
         applicationId = "com.hexadigitall.makaw"
+        manifestPlaceholders["makawLabel"] = "Makaw"
         minSdk = flutter.minSdkVersion
         targetSdk = 34
         versionCode = flutter.versionCode
@@ -43,6 +44,13 @@ android {
     }
 
     buildTypes {
+        // Opt-in QA install only. Release and ordinary profile keep their identity.
+        getByName("profile") {
+            if (providers.gradleProperty("modelsGate").orNull == "true") {
+                applicationIdSuffix = ".qa.models"
+                manifestPlaceholders["makawLabel"] = "Makaw Models QA"
+            }
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
         }
