@@ -6,6 +6,23 @@
 
 ---
 
+<a id="android-regular-104"></a>
+## Regular Android daily-use update · 1.0.4 (November 29)
+
+[CI #114](https://github.com/hexadigitall/makaw/actions/runs/46264554491) was dispatched at `04b94fb187ea1346d03cac74a3c502449292ab09` on `delivery/android-regular-104`, with `include_models_qa=false`. This is the regular `com.hexadigitall.makaw` delivery lane. Includes external viewer/caller return (EX1), browser last/new/private tab changes (TB1), Downloads file safety (FA0), and Models registry/import. Excludes model inference/agents and Windows promotion. #113 was an isolated Models qualification, **not** this update. A green CI job or a QA install alone does not mean the owner received the regular update.
+
+- Preflight (before upgrade): both phones had regular `1.0.3`, ARM64 code `2103`, with identical verified base digest and signer. Separate QA packages must not be changed. The only authorized installation is a normal, higher-code, same-signer replacement; stop on refusal. Do not uninstall, clear data or override permissions.
+- Exact-revision host results: `flutter test --no-pub` **223/223**, separate real public GGUF (including v5 history preserved across schema upgrade) **1/1**, and Node QA helpers **8/8**. Full analyzer: **0 errors, 0 warnings, 958 informational lints**; default lint policy exits nonzero on infos. Logs under `build/regular-104/` in the main workspace.
+- [CI #114](https://github.com/hexadigitall/makaw/actions/runs/46264554491) passed; all three signed splits passed packaged EX1 routing, and no QA app was built. [Download `makaw-apks`](https://github.com/hexadigitall/makaw/actions/runs/46264554491/artifacts/15311721623). [Cumulative PR #4](https://github.com/hexadigitall/makaw/pull/4) remains separate from a tag or public release. The old 1.0.3 APK fails the new attachment gate (launcher owns file VIEW).
+- **Daily-use delivery complete:** ARM64 `1.0.4 (2104)`, regular `com.hexadigitall.makaw` / **Makaw**. Retained APK: `D:\Makaw-Releases\Android\1.0.4\Makaw-1.0.4-arm64-v8a.apk` (94,952,345 bytes; SHA-256 `5bb44cd0ecd48660cb26fb6b34e2cc82e53fbf65694d51ffb9ff64a42613a213`). Actions archive SHA-256 `1b8218e83df414e2ee63c25698f53055fb2a142712ed02a70fb513a3f8638438`. Verified matching original signer, installed base digest, version/code and launcher on **each** phone. Both installed via `adb install -r`; no uninstall, data clear, permission override or QA package replacement.
+
+| Regular app · Nov 29 | Installed update (local) | Identity retained | Post-update verification |
+| --- | --- | --- | --- |
+| TECNO CG8h · Android 11 | 14:14:27 · `2103 → 2104` | UID `10282`, first installed Nov 13 unchanged | 11/11 package-scoped attachment queries → `ExternalFileActivity`; native launcher `Status: ok`, PID `11033` |
+| Redmi 14C · Android 16 | 14:14:34 · `2103 → 2104` | app ID `10350`, original user’s first install Nov 14 unchanged | 11/11 package-scoped attachment queries → `ExternalFileActivity`; native launcher `Status: ok`, PID `5745` |
+
+Evidence: `build/regular-104/{candidate,TECNO-install,Redmi-install}.json`. **Still open:** real daily-use interactions on the signed regular package (not a request to repeat the EX1 fixture), tab frame/latency measurements, and on-device model lifecycle. The earlier WhatsApp/Files Back and warm-session result remains valid for EX1 QA. Resolver and launch checks do not prove a live WhatsApp journey on this APK. Future release tags must include this cumulative revision, not just the Models branch.
+
 ## 1. Definition of Done (DoD)
 A sprint or task is **ONLY** marked as `PASSED / FULLY DONE` when:
 1. **Code Complete:** Code is written, adheres to Clean Architecture, and contains no legacy Hub anti-patterns.

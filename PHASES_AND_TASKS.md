@@ -6,6 +6,11 @@
 
 ---
 
+### Android daily-use delivery gate (Sprint 14 cross-sprint integration)
+- [x] Put EX1, TB1, FA0 and the Models lifecycle on **one release SHA**, `04b94fb`, and dispatch [regular Android CI #114](https://github.com/hexadigitall/makaw/actions/runs/46264554491), without a QA variant. The workflow checks attachment ownership in every packaged release APK before publishing.
+- [x] **Delivered to TECNO CG8h and Redmi 14C:** signed regular Makaw `1.0.3 (2103) → 1.0.4 (2104)` in place. Same signer and per-phone UID/first install, identical installed CI bytes, correct package-scoped attachment owner and successful native launch. No new icon or QA change. [APK download](https://github.com/hexadigitall/makaw/actions/runs/46264554491/artifacts/15311721623) · [per-device evidence and retained APK](SPRINT_TRACKER.md#android-regular-104).
+- [ ] Qualify the signed regular build’s interactions and latency independently of installation. Use the [cumulative PR](https://github.com/hexadigitall/makaw/pull/4) for release integration; do not promote a feature-only branch or mark public/desktop release acceptance on the strength of Android delivery.
+
 ## Architecture Principles (Non-Negotiable)
 1. **One App, Five Systems:** Home | Browser | Media | Documents | Studio.
 2. **No Hub Screens:** Zero intermediate hub screens, zero duplicate tiles, single back-stack.
