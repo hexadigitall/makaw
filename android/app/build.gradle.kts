@@ -17,6 +17,7 @@ android {
 
     defaultConfig {
         applicationId = "com.hexadigitall.makaw"
+        manifestPlaceholders["makawLabel"] = "Makaw"
         minSdk = flutter.minSdkVersion
         targetSdk = 34
         versionCode = flutter.versionCode
@@ -43,6 +44,26 @@ android {
     }
 
     buildTypes {
+        // Opt-in test identity: install alongside a user's Makaw workspace.
+        debug {
+            if (providers.gradleProperty("ex1Gate").orNull == "true") {
+                applicationIdSuffix = ".qa.ex1"
+                manifestPlaceholders["makawLabel"] = "Makaw EX1 QA"
+            }
+        }
+        // Profiling is a different install from both production and EX1 QA.
+        // Flutter creates this build type; never change the release identity.
+        getByName("profile") {
+            if (providers.gradleProperty("modelsGate").orNull == "true") {
+                require(providers.gradleProperty("tb1Gate").orNull != "true") { "Choose one QA profile identity" }
+                applicationIdSuffix = ".qa.models"
+                manifestPlaceholders["makawLabel"] = "Makaw Models QA"
+            }
+            if (providers.gradleProperty("tb1Gate").orNull == "true") {
+                applicationIdSuffix = ".qa.tb1"
+                manifestPlaceholders["makawLabel"] = "Makaw Tab QA"
+            }
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
         }

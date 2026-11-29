@@ -2,9 +2,14 @@
 **Project:** Makaw (Hybrid Browser, Creative Studio & Media Platform)  
 **Standard:** 14 Nov 2026 PRD Specifications (Mobile + Windows Desktop)  
 **Status:** In Active Execution  
-**Last Updated:** November 26, 2026  
+**Last Updated:** November 29, 2026
 
 ---
+
+### Android daily-use delivery gate (Sprint 14 cross-sprint integration)
+- [x] Put EX1, TB1, FA0 and the Models lifecycle on **one release SHA**, `04b94fb`, and dispatch [regular Android CI #114](https://github.com/hexadigitall/makaw/actions/runs/46264554491), without a QA variant. The workflow checks attachment ownership in every packaged release APK before publishing.
+- [x] **Delivered to TECNO CG8h and Redmi 14C:** signed regular Makaw `1.0.3 (2103) → 1.0.4 (2104)` in place. Same signer and per-phone UID/first install, identical installed CI bytes, correct package-scoped attachment owner and successful native launch. No new icon or QA change. [APK download](https://github.com/hexadigitall/makaw/actions/runs/46264554491/artifacts/15311721623) · [per-device evidence and retained APK](SPRINT_TRACKER.md#android-regular-104).
+- [ ] Qualify the signed regular build’s interactions and latency independently of installation. Use the [cumulative PR](https://github.com/hexadigitall/makaw/pull/4) for release integration; do not promote a feature-only branch or mark public/desktop release acceptance on the strength of Android delivery.
 
 ## Architecture Principles (Non-Negotiable)
 1. **One App, Five Systems:** Home | Browser | Media | Documents | Studio.
@@ -228,3 +233,10 @@
     - [x] **Phase 5 Workstation Companion & Continuum Sync:** LAN HTTP + WebSocket Desktop Companion Host strictly guarded by `FileExclusionFilter` & Bearer pairing tokens, remote Desktop folder browser/editor + live Desktop WebSocket shell from Mobile, and `MakawContinuumSync` LAN/Firestore snapshot handoff.
     - [x] **Phase 6 Verification:** **180/180** tests passing (`terminal_phase4_5_6_test.dart` live Companion/Continuum/Security verification), commit `7c22f1f`, Android CI Run `45992649097` (`12m38s`), APK installed & launched on TECNO CG8h (`H854CG8012345678`, PID `27904`) & Redmi 14C (`JF9HQ8XOT4LVYPKV`, PID `19975`).
   - [ ] Future enhancements: Native binary PPT/MSG OLE2 streams & SQLite FTS5 document full-text search.
+
+### Phase 11: Makaw Terminal 2.0 — Agent & Model Management
+
+#### 11.1 Model Registry & Discovery Engine
+**Nov 29 checkpoint — Models candidate [`c878eae`](https://github.com/hexadigitall/makaw/commit/c878eae1284af2db365f6a51641a9114e0a3bd82) on `sprint/14-models`; not released.** The Models tab imports single-file GGUFs from a local source or revision-pinned Hugging Face catalog into app-owned storage. SQLite schema v6 retains source and managed-copy identity across restarts. Gated downloads, inference and the rest of Phase 11 remain open. Earlier working-tree full suite: **188/188**. Isolated checkout: [nine regressions](test/features/terminal/model_lifecycle_test.dart) plus the [real-file smoke](tool/qa/README.md) **10/10 passed**. Full isolated suite **189/189**, analyzer 0 errors/warnings (informational lints remain). [Draft PR #1](https://github.com/hexadigitall/makaw/pull/1). [Android release CI #113](https://github.com/hexadigitall/makaw/actions/runs/46259631919) and [Windows release CI #79](https://github.com/hexadigitall/makaw/actions/runs/46259631994) passed at that SHA. The side-by-side **Makaw Models QA** install and cold launch passed on TECNO CG8h and Redmi 14C with matching installed bytes; production was not updated. The native Windows portable build launched in its own D: profile and created the v6 model registry. Windows later crashed and the owner rejected the desktop UX; Windows promotion is blocked by [Windows recovery #2](https://github.com/hexadigitall/makaw/issues/2). Media loading is owner-confirmed after permission confirmation; Android production promotion also requires integrating EX1 and qualifying external Back on the same Models candidate. Packaged Windows also needs that journey after the stability gate. [Sprint sign-off record](SPRINT_TRACKER.md#sprint-14-first-verified-models-lifecycle-nov-29).
+
+- [ ] **Android integrated candidate · P0 before promotion (S14 + EX1b / Phase 16):** carry the tested external viewer into the same reviewed revision as Models. Check the packaged manifest, then on both phones use a disposable caller and Files to open documents and media, exercise final Back and confirm the caller and original warm Makaw workspace survive. Verify Models import/restart/verify/remove independently on that revision. Use the existing agreed QA identity where signing permits; do not add another icon, replace production, or require another private WhatsApp test.

@@ -14,8 +14,9 @@ class DocumentViewerPage extends StatefulWidget {
   final String filePath;
   final String title;
   final VoidCallback? onClose;
+  final bool temporary; // A borrowed attachment has no durable reading-state key.
 
-  const DocumentViewerPage({super.key, required this.filePath, required this.title, this.onClose});
+  const DocumentViewerPage({super.key, required this.filePath, required this.title, this.onClose, this.temporary = false});
 
   @override
   State<DocumentViewerPage> createState() => _DocumentViewerPageState();
@@ -53,6 +54,7 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
   bool _restoredScroll = false;
 
   Future<void> _restoreScroll() async {
+    if (widget.temporary) return;
     if (_restoredScroll || _webViewController == null) return;
     _restoredScroll = true;
     try {
@@ -69,6 +71,7 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
   }
 
   Future<void> _saveScroll(int y) async {
+    if (widget.temporary) return;
     try {
       final progress = y > 20 ? ((y / 4000).clamp(0.05, 0.99)) : 0.05;
       await DocumentStateService.saveProgress(
@@ -96,6 +99,7 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
         backgroundColor: const Color(0xFF1E293B),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           onPressed: widget.onClose ?? () => Navigator.of(context).pop(),
         ),
         title: Text(widget.title, style: const TextStyle(color: Colors.white, fontSize: 16), maxLines: 1, overflow: TextOverflow.ellipsis),

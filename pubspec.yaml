@@ -1,6 +1,6 @@
 name: makaw
 description: Makaw â€” Full-featured hybrid browser, code studio & creative platform
-version: 1.0.3+103
+version: 1.0.4+104
 publish_to: 'none'
 
 environment:
@@ -13,7 +13,8 @@ dependencies:
   sqflite: ^2.3.0
   path_provider: ^2.1.1
   git: ^2.2.1
-  http: ^1.1.0
+  crypto: ^3.0.7
+  http: ^1.5.0
   dio: ^5.4.0
   path: ^1.8.3
   share_plus: ^7.2.1
@@ -34,6 +35,7 @@ dependencies:
   url_launcher: ^6.3.2
   google_generative_ai: ^0.4.7
   mobile_scanner: ^7.2.1
+  flutter_svg: ^2.3.0
   video_player: ^2.9.0
   just_audio: ^0.9.39
   pdfrx: ^1.0.83

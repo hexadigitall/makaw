@@ -4,6 +4,12 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      include_models_qa:
+        description: Also build and verify a separate Models QA app for device testing
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -54,6 +60,15 @@ jobs:
       - name: Build split APKs (per-ABI)
         run: flutter build apk --release --split-per-abi
 
+      - name: Verify regular APK attachment routing before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          for apk in build/app/outputs/flutter-apk/*.apk; do
+            "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" |
+              python3 tool/qa/check_attachment_manifest.py --package com.hexadigitall.makaw
+          done
+
       - name: Build App Bundle (AAB)
         run: flutter build appbundle --release
 
@@ -75,6 +90,30 @@ jobs:
         with:
           name: makaw-aab
           path: build/app/outputs/bundle/release/app-release.aab
+
+      - name: Assemble side-by-side Models QA (opt-in; never for a release tag)
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.include_models_qa
+        working-directory: android
+        run: bash ./gradlew -PmodelsGate=true -Ptarget-platform=android-arm64 :app:assembleProfile
+
+      - name: Verify Models QA identity, ABI and signature
+        id: models_qa
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.include_models_qa
+        shell: pwsh
+        run: |
+          $record = & ./tool/qa/verify-models-apk.ps1 | ConvertFrom-Json
+          $record | Select-Object package,label,version,bytes,sha256,@{n='commit';e={$env:GITHUB_SHA}} | ConvertTo-Json | Set-Content build/models-qa-identity.json
+          "apk=$($record.apk)" >> $env:GITHUB_OUTPUT
+
+      - name: Upload verified Models QA separately from release artifacts
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.include_models_qa
+        uses: actions/upload-artifact@v4
+        with:
+          name: makaw-models-qa-arm64
+          if-no-files-found: error
+          path: |
+            ${{ steps.models_qa.outputs.apk }}
+            build/models-qa-identity.json
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')

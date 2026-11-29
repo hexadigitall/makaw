@@ -209,6 +209,7 @@ class _ThumbnailView extends StatelessWidget {
 // Full-screen video player
 // ─────────────────────────────────────────────────────────────────────────────
 class DirectVideoPlayer extends StatefulWidget {
+  final Uri? attachmentUri; // Borrowed, read-only, never part of the library.
   final String? filePath;
   final String? url;
   final String title;
@@ -216,7 +217,7 @@ class DirectVideoPlayer extends StatefulWidget {
   final int initialIndex;
   final VoidCallback? onClose;
   final VoidCallback? onDownload;
-  const DirectVideoPlayer({super.key, this.filePath, this.url, this.title = '', this.playlist, this.initialIndex = 0, this.onClose, this.onDownload});
+  const DirectVideoPlayer({super.key, this.attachmentUri, this.filePath, this.url, this.title = '', this.playlist, this.initialIndex = 0, this.onClose, this.onDownload});
   @override
   State<DirectVideoPlayer> createState() => _DirectVideoPlayerState();
 }
@@ -363,9 +364,14 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     if (MusicPlayerService.shared?.isPlaying == true) {
       MusicPlayerService.shared?.player.pause();
     }
-    final opts = VideoPlayerOptions(mixWithOthers: false, allowBackgroundPlayback: _bgPlay);
+    final opts = VideoPlayerOptions(mixWithOthers: false, allowBackgroundPlayback: widget.attachmentUri == null && _bgPlay);
     final path = _currentFile();
-    if (path != null && File(path).existsSync()) {
+    final attachment = widget.attachmentUri;
+    if (attachment != null) {
+      _controller = attachment.scheme == 'content'
+          ? VideoPlayerController.contentUri(attachment, videoPlayerOptions: opts)
+          : VideoPlayerController.file(File.fromUri(attachment), videoPlayerOptions: opts);
+    } else if (path != null && File(path).existsSync()) {
       _controller = VideoPlayerController.file(File(path), videoPlayerOptions: opts);
     } else if (path != null && (path.startsWith('http://') || path.startsWith('https://'))) {
       _controller = VideoPlayerController.networkUrl(Uri.parse(path), videoPlayerOptions: opts);
@@ -529,7 +535,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     _resumeBannerTimer?.cancel();
     _aspectBannerTimer?.cancel();
     _persistWatchProgress();
-    _resumeService.stopActiveVideo();
+    if (widget.attachmentUri == null) _resumeService.stopActiveVideo();
     _controller?.removeListener(_onVideoEvent);
     _controller?.dispose();
     SystemChrome.restoreSystemUIOverlays();
@@ -730,6 +736,10 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.attachmentUri != null && (!_initialized || _controller?.value.isInitialized != true)) {
+      return Scaffold(appBar: AppBar(leading: BackButton(onPressed: widget.onClose), title: Text(widget.title)),
+        body: Center(child: _initialized ? const Text('This video could not be played.') : const CircularProgressIndicator()));
+    }
     if (!_initialized) return const Scaffold(backgroundColor: Colors.black, body: Center(child: CircularProgressIndicator(color: Color(0xFF818CF8))));
     if (_controller == null || !_controller!.value.isInitialized) {
       return const Scaffold(backgroundColor: Colors.black, body: Center(child: Text('Failed to load video', style: TextStyle(color: Colors.white54))));
@@ -1039,6 +1049,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       children: [
         IconButton(
           icon: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 22),
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           onPressed: () => (widget.onClose ?? () => Navigator.pop(context))(),
         ),
         Expanded(
@@ -1412,9 +1423,9 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1A2E),
-        title: Text(name, style: const TextStyle(color: Colors.white, fontSize: 15)),
+        title: Text(widget.attachmentUri != null ? widget.title : name, style: const TextStyle(color: Colors.white, fontSize: 15)),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Path: $path', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          if (widget.attachmentUri == null) Text('Path: $path', style: const TextStyle(color: Colors.white70, fontSize: 12)),
           if (_controller != null && _controller!.value.isInitialized) ...[
             const SizedBox(height: 4),
             Text('Resolution: ${_controller!.value.size.width}x${_controller!.value.size.height}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
@@ -1718,6 +1729,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   /// Persist the currently-loaded subtitles into the Subtitles manager so they
   /// appear in the Subtitles hub.
   void _persistSubtitles() {
+    if (widget.attachmentUri != null) return;
     final mediaId = widget.filePath ?? widget.url ?? (_subtitlePath.isNotEmpty ? _subtitlePath : null);
     if (mediaId == null || mediaId.isEmpty || _subtitles.isEmpty) return;
     final mediaTitle = widget.title.isNotEmpty
@@ -2349,7 +2361,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                 child: Text('Video Settings', style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.bold)),
               ),
               const Divider(color: Color(0xFF2D3748), height: 1),
-              SwitchListTile(
+              if (widget.attachmentUri == null) SwitchListTile(
                 secondary: const Icon(Icons.play_circle_outline, color: accent),
                 title: const Text('Background play', style: TextStyle(color: Colors.white, fontSize: 14)),
                 subtitle: const Text('Keep audio playing when switching apps (applies on next video load)', style: TextStyle(color: Colors.white54, fontSize: 11.5)),
@@ -2501,8 +2513,8 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
               ),
               const Divider(color: Color(0xFF2D3748), height: 16),
               _settingsTile(Icons.info_outline, 'Video properties', () { Navigator.pop(ctx); _showVideoInfo(); }),
-              _settingsTile(Icons.share_outlined, 'Share video', () { Navigator.pop(ctx); _shareVideo(); }),
-              _settingsTile(Icons.delete_outline, 'Delete video', () { Navigator.pop(ctx); _deleteVideo(); }),
+              if (widget.attachmentUri == null) _settingsTile(Icons.share_outlined, 'Share video', () { Navigator.pop(ctx); _shareVideo(); }),
+              if (widget.attachmentUri == null) _settingsTile(Icons.delete_outline, 'Delete video', () { Navigator.pop(ctx); _deleteVideo(); }),
               const SizedBox(height: 24),
             ],
           ),

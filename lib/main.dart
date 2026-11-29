@@ -1,3 +1,4 @@
+import 'features/viewer/presentation/external_file_viewer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -67,11 +68,17 @@ import 'features/documents/data/services/document_service.dart';
 import 'features/documents/presentation/pages/document_page.dart';
 import 'features/documents/presentation/pages/folders_page.dart';
 import 'features/documents/presentation/widgets/recent_activity_section.dart';
+import 'features/terminal/data/model_registry_repository.dart';
 import 'features/terminal/presentation/terminal_sessions_page.dart';
 import 'features/terminal/presentation/recent_terminal_sections.dart';
 import 'features/studio/presentation/pages/makaw_ide_workspace.dart';
 import 'features/studio/presentation/pages/makaw_desktop_ide_screen.dart';
 import 'features/studio/data/studio_project.dart';
+import 'features/browser/application/browser_tabs.dart';
+import 'features/browser/application/tab_close_transition.dart';
+import 'features/browser/application/tab_navigation.dart';
+import 'features/browser/presentation/widgets/new_tab_trace.dart';
+import 'features/browser/presentation/widgets/tab_viewport.dart';
 import 'features/browser/domain/entities/entities.dart';
 import 'features/browser/presentation/pages/tab_tray_page.dart';
 import 'features/browser/presentation/pages/qr_scanner_page.dart';
@@ -303,6 +310,14 @@ class ConflictPart {
 }
 
 // ─── App ──────────────────────────────────────────────────────────────────────
+
+/// ACTION_VIEW has its own navigator; never initialize the launcher workspace
+/// or claim its media notification callbacks for a borrowed file.
+@pragma('vm:entry-point')
+void externalFileMain() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const ExternalFileViewerApp());
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1040,17 +1055,30 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: [drive.DriveApi.driveFileScope]);
 
-  // Browser tabs — single WebView recycling
-  List<BrowserTab> _browserTabs = [];
-  int _activeBrowserTabId = 0;
-  int _browserTabIdCounter = 0;
+  // Only populated tabs own platform views. ID 0 is the regular landing page.
+  final _tabs = BrowserTabs();
+  List<BrowserTab> get _browserTabs => _tabs.tabs;
+  int get _activeBrowserTabId => _tabs.activeId;
 
-  final Map<int, InAppWebViewController> _tabControllers = {};
+  late final _tabNavigation = TabNavigation<InAppWebViewController>(
+    load: (ctrl, url) => ctrl.loadUrl(urlRequest: URLRequest(url: WebUri(url))),
+    retryLater: (retry) => WidgetsBinding.instance.scheduleFrameCallback((_) => retry()),
+    onFailure: (id, url) {
+      if (!mounted) return;
+      setState(() {
+        _tabErrorUrls[id] = url;
+        _tabErrorMessages[id] = 'Could not open this page. Try again.';
+        _tabProgress[id] = 100;
+      });
+    },
+  );
+  static bool get _usesDesktopBrowser => !kIsWeb &&
+      (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+  final _tabTraces = <int, NewTabTrace>{};
   // Pull-to-refresh is only supported on Android/iOS (desktop throws
   // `createPlatformPullToRefreshController UnimplementedError`).
   static bool get _supportsPullToRefresh =>
       !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-  PullToRefreshController? _pullToRefreshController;
   final Map<int, int> _tabProgress = {};
   final Map<int, String> _tabErrorUrls = {};
   final Map<int, String> _tabErrorMessages = {};
@@ -1213,17 +1241,14 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   final FfmpegStitchService _ffmpegStitch = FfmpegStitchService();
   DownloadService? _downloadManager;
   NewsFeedService? _newsService;
-  bool _ntpAutofocus = false;
+  int _landingFocusRequest = 0;
   UpdateService? _updateService;
-  String? _pendingNavigationUrl;
   VideoPlayerService _videoService = VideoPlayerService();
   DocumentService _documentService = DocumentService();
   bool _isFullscreen = false;
   double _lastScrollY = 0;
-  double _pendingScrollRestore = 0;
+  final _pendingScrollRestore = <int, double>{};
   bool _browserDockVisible = true;
-  String? _pendingOpenFilePath;
-  String? _pendingOpenMimeType = '';
   String? _pendingExplorerPath;
   String? _pendingExplorerHighlightPath;
   bool _pendingExplorerAutoOpen = false;
@@ -1464,50 +1489,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   }
 
   void _handleIncomingIntent(Map? data) {
-    if (data == null) return;
-    final action = data['action'] as String? ?? '';
-    final filePath = data['filePath'] as String? ?? '';
-    final uri = data['uri'] as String? ?? '';
-    final mimeType = data['mimeType'] as String? ?? '';
-
-    if (action == 'OPEN_PLAYER') {
+    if (data?['action'] == 'OPEN_PLAYER') {
       globalMusicService.setShowNowPlaying(true);
-      return;
-    }
-
-    if (action != 'android.intent.action.VIEW' || (filePath.isEmpty && uri.isEmpty)) return;
-
-    setState(() {
-      _pendingOpenFilePath = filePath.isNotEmpty ? filePath : uri;
-      _pendingOpenMimeType = mimeType;
-    });
-    _openPendingFile();
-  }
-
-  void _openPendingFile() {
-    final path = _pendingOpenFilePath;
-    final mimeType = _pendingOpenMimeType ?? '';
-    if (path == null || path.isEmpty) return;
-    setState(() => _pendingOpenFilePath = null);
-
-    if (mimeType.contains('pdf') || path.endsWith('.pdf')) {
-      _openFile(path, fromHome: true);
-    } else if (mimeType.contains('epub') || path.endsWith('.epub')) {
-      _openFile(path, fromHome: true);
-    } else if (mimeType.contains('audio') || ['mp3','wav','aac','flac','ogg','m4a','wma','opus'].any((e) => path.endsWith('.$e'))) {
-      _playAudioFileFromIntent(path, fromHome: true);
-    } else if (mimeType.contains('video') || ['mp4','mkv','webm','avi','mov','flv','wmv','3gp'].any((e) => path.endsWith('.$e'))) {
-      _openFile(path, fromHome: true);
-    } else if (mimeType.contains('image') || ['jpg','jpeg','png','gif','webp','bmp','svg'].any((e) => path.endsWith('.$e'))) {
-      _openFile(path, fromHome: true);
-    } else if (mimeType.contains('html') || ['html','htm','xhtml'].any((e) => path.endsWith('.$e'))) {
-      _openFile(path, fromHome: true);
-    } else if (mimeType.contains('text') || ['txt','md','json','xml','yaml','yml','ini','log','csv'].any((e) => path.endsWith('.$e'))) {
-      _openFile(path, fromHome: true);
-    } else if (mimeType.contains('msword') || mimeType.contains('openxmlformats') || path.endsWith('.doc') || path.endsWith('.docx') || path.endsWith('.odt') || path.endsWith('.rtf') || path.endsWith('.pages')) {
-      _openFile(path, fromHome: true);
-    } else {
-      OpenFilex.open(path);
     }
   }
 
@@ -1552,13 +1535,6 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     if (toRequest.isNotEmpty) {
       await toRequest.request();
     }
-  }
-
-  void _initBrowserTab() {
-    if (_browserTabs.isNotEmpty) return;
-    final id = ++_browserTabIdCounter;
-      _browserTabs.add(BrowserTab(id: id, url: ''));
-    _activeBrowserTabId = id;
   }
 
   Future<void> _loadShortcuts() async {
@@ -1699,7 +1675,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
 
     _db = await openDatabase(
       p.join(dir.path, 'makaw.db'),
-      version: 5,
+      version: 6,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE projects (
@@ -1724,8 +1700,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           )
         ''');
         await db.execute('CREATE INDEX idx_history_time ON history(time DESC)');
+        await ModelRegistryRepositoryImpl.createSchema(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 6) await ModelRegistryRepositoryImpl.createSchema(db);
         if (oldVersion < 2) {
           await db.execute('''
             CREATE TABLE IF NOT EXISTS history (
@@ -1757,6 +1735,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         }
       },
     );
+    ModelRegistryRepositoryImpl.bind(_db!);
     HistoryService.init(_db!);
     await _initManagerDb();
     _preseedGoogleConsentCookies();
@@ -1857,9 +1836,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       } catch (_) {}
     }
     if (_browserTabs.isEmpty) {
-      _initBrowserTab();
+      _tabs.create(focusInput: false);
+    } else {
+      _tabs.select(_browserTabs.first.id);
     }
-    _activeBrowserTabId = _browserTabs.isEmpty ? 0 : _browserTabs.first.id;
 
     // Restore the last screen the user was on (home / new tab / a web page)
     // plus the page scroll position, so relaunching feels like resuming.
@@ -1867,17 +1847,14 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     final lastUrl = prefs.getString('last_browser_url') ?? '';
     final lastScroll = prefs.getDouble('last_scroll_y') ?? 0;
     if (lastMode == ViewMode.browsing.name &&
-        lastUrl.isNotEmpty &&
+        lastUrl.isNotEmpty && lastUrl != 'about:blank' &&
         !_isBlockedRedirect(lastUrl) &&
         _browserTabs.isNotEmpty) {
       final tab = _browserTabs.first;
-      tab.url = lastUrl;
-      tab.pushHistory(lastUrl);
+      _tabNavigation.commit(tab, lastUrl);
       _viewMode = ViewMode.browsing;
       _browserSubView = BrowserSubView.browsing;
-      _pendingScrollRestore = lastScroll;
-      _loadInActiveTab(lastUrl);
-      debugPrint('MAKAW-SESSION restore browsing url=$lastUrl scroll=$lastScroll');
+      if (lastScroll > 0) _pendingScrollRestore[tab.id] = lastScroll;
     } else {
       // Makaw always defaults to Makaw Home on cold launch. You should only be
       // able to reach the browser explicitly from Makaw Home.
@@ -1923,15 +1900,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
 
   // ─── Browser Tabs ───────────────────────────────────────────────────────────
 
-  BrowserTab get _activeBrowserTab =>
-      _browserTabs.isNotEmpty ? _browserTabs.firstWhere((t) => t.id == _activeBrowserTabId, orElse: () => _browserTabs.first) : BrowserTab(id: 0, url: '');
+  BrowserTab get _activeBrowserTab => _tabs.active;
 
-  InAppWebViewController? get _activeWebview => _tabControllers[_activeBrowserTabId];
+  InAppWebViewController? get _activeWebview => _tabNavigation[_activeBrowserTabId]?.controller;
 
-  BrowserTab get _activeTab =>
-      _browserTabs.isNotEmpty
-          ? _browserTabs.firstWhere((t) => t.id == _activeBrowserTabId, orElse: () => _browserTabs.first)
-          : BrowserTab(id: 0, url: '');
+  BrowserTab get _activeTab => _activeBrowserTab;
 
   void _warmUpDns(String url) {
     if (kIsWeb) return;
@@ -1943,48 +1916,39 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     } catch (_) {}
   }
 
-  void _createBrowserTab({bool incognito = false, String? url}) {
-    final id = ++_browserTabIdCounter;
-    final tab = BrowserTab(id: id, url: url ?? '', incognito: incognito, title: incognito ? 'Incognito' : 'New Tab');
+  void _createBrowserTab({bool incognito = false, String? url, bool focusInput = true}) {
+    final tab = _tabs.create(url: url, incognito: incognito, focusInput: focusInput);
+    if (NewTabTrace.enabled && tab.isEmpty && !incognito && focusInput) {
+      final trace = _tabTraces[tab.id] = NewTabTrace.start()!;
+      if (View.of(context).viewInsets.bottom > 0) trace.mark(NewTabMark.imeAlreadyVisible);
+    }
     setState(() {
-      _browserTabs.add(tab);
-      _activeBrowserTabId = id;
-      _tabProgress[id] = 0;
-      final enteringBrowsing = url != null && url.isNotEmpty;
-      _browserSubView = enteringBrowsing ? BrowserSubView.browsing : BrowserSubView.newTab;
-      _viewMode = enteringBrowsing ? ViewMode.browsing : ViewMode.newTab;
+      _browserSubView = tab.isEmpty ? BrowserSubView.newTab : BrowserSubView.browsing;
+      _viewMode = tab.isEmpty ? ViewMode.newTab : ViewMode.browsing;
     });
-    _urlController.clear();
     _syncUrlController();
     _saveSession();
   }
 
-
   Future<void> _captureCurrentTabSnapshot() async {
-    final c = _activeWebview;
-    if (c == null) return;
-    final tab = _activeTab;
-    if (tab.incognito || tab.url.isEmpty) return;
+    final view = _tabNavigation[_activeBrowserTabId];
+    final ctrl = view?.controller;
+    if (view == null || ctrl == null || view.tab.incognito || view.tab.isEmpty) return;
+    final current = view.checkpoint();
     try {
-      final data = await c.takeScreenshot(
-        screenshotConfiguration: ScreenshotConfiguration(
-          compressFormat: CompressFormat.JPEG,
-          quality: 80,
-        ),
+      final data = await ctrl.takeScreenshot(
+        screenshotConfiguration: ScreenshotConfiguration(compressFormat: CompressFormat.JPEG, quality: 80),
       );
-      if (data != null && mounted) {
-        _tabSnapshots[tab.id] = data;
-        getApplicationDocumentsDirectory().then((dir) {
-          final file = File('${dir.path}/tab_snapshots/${tab.id}.jpg');
-          file.create(recursive: true).then((f) => f.writeAsBytes(data));
-        }).catchError((_) {});
-      }
+      // The tray consumes the in-memory preview. A late capture must not
+      // repopulate a closed tab or leave an orphan JPEG on disk.
+      if (data != null && mounted && current()) _tabSnapshots[view.tab.id] = data;
     } catch (_) {}
   }
 
   Future<void> _switchBrowserTab(int id) async {
+    final tab = _browserTabs.where((t) => t.id == id).firstOrNull;
+    if (tab == null) return;
     if (id == _activeBrowserTabId) {
-      final tab = _browserTabs.firstWhere((t) => t.id == id, orElse: () => _browserTabs.first);
       if (!tab.isEmpty && _showHomeScreen) {
         setState(() {
           _browserSubView = BrowserSubView.browsing;
@@ -1996,9 +1960,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     }
     _urlFocusNode.unfocus();
     _captureCurrentTabSnapshot();
-    final tab = _browserTabs.firstWhere((t) => t.id == id, orElse: () => _browserTabs.first);
     setState(() {
-      _activeBrowserTabId = id;
+      _tabs.select(id);
       _browserSubView = tab.isEmpty ? BrowserSubView.newTab : BrowserSubView.browsing;
       _viewMode = tab.isEmpty ? ViewMode.newTab : ViewMode.browsing;
     });
@@ -2006,71 +1969,55 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   }
 
   void _closeBrowserTab(int id) {
-    final idx = _browserTabs.indexWhere((t) => t.id == id);
-    BrowserTab? closedTab;
-    if (idx >= 0) {
-      closedTab = _browserTabs[idx];
-      if (closedTab.url.isNotEmpty && !closedTab.incognito) {
-        _recentTabs.removeWhere((t) => t['url'] == closedTab!.url);
-        _recentTabs.insert(0, {'url': closedTab.url, 'title': closedTab.title});
+    _closeBrowserTabs({id});
+  }
+
+  TabCloseTransition _closeBrowserTabs(Set<int> ids) {
+    final activeClosed = ids.contains(_activeBrowserTabId);
+    final change = _tabs.close(ids);
+    if (change.closed.isEmpty) return change;
+    for (final tab in change.closed) {
+      if (!tab.isEmpty && !tab.incognito) {
+        _recentTabs.removeWhere((t) => t['url'] == tab.url);
+        _recentTabs.insert(0, {'url': tab.url, 'title': tab.title});
         if (_recentTabs.length > _maxRecentTabs) _recentTabs.removeLast();
       }
+      _tabNavigation.close(tab.id);
+      _tabTraces.remove(tab.id);
+      _pendingScrollRestore.remove(tab.id);
+      _tabSnapshots.remove(tab.id);
+      _tabProgress.remove(tab.id);
+      _tabMedia.remove(tab.id);
+      _tabErrorMessages.remove(tab.id);
+      _tabErrorUrls.remove(tab.id);
     }
-    _tabSnapshots.remove(id);
-    _tabProgress.remove(id);
-    _tabControllers.remove(id);
     setState(() {
-      _browserTabs.removeWhere((t) => t.id == id);
-      if (_browserTabs.isEmpty) {
-        // Closing the last tab lands on the New Tab page — never a dead end.
-        _activeBrowserTabId = 0;
-        _browserSubView = BrowserSubView.newTab;
-        _viewMode = ViewMode.newTab;
-      } else if (_activeBrowserTabId == id) {
-        final wasIncognito = closedTab?.incognito ?? false;
-        final matchingTabs = _browserTabs.where((t) => t.incognito == wasIncognito).toList();
-        if (matchingTabs.isNotEmpty) {
-          _activeBrowserTabId = matchingTabs.last.id;
-        } else {
-          final safeIdx = (idx >= _browserTabs.length) ? _browserTabs.length - 1 : (idx > 0 ? idx - 1 : 0);
-          _activeBrowserTabId = _browserTabs[safeIdx].id;
-        }
-        final activeTab = _browserTabs.firstWhere((t) => t.id == _activeBrowserTabId, orElse: () => _browserTabs.first);
-        _browserSubView = activeTab.isEmpty ? BrowserSubView.newTab : BrowserSubView.browsing;
-        _viewMode = !activeTab.isEmpty ? ViewMode.browsing : ViewMode.newTab;
+      if (activeClosed || _browserTabs.isEmpty) {
+        final landing = _activeBrowserTab.isEmpty;
+        _browserSubView = landing ? BrowserSubView.newTab : BrowserSubView.browsing;
+        _viewMode = landing ? ViewMode.newTab : ViewMode.browsing;
       }
     });
     _syncUrlController();
     _saveSession();
+    return change;
   }
 
-  void _onBrowserNavigation(String url) {
-    if (url.isEmpty || url == 'about:blank') return;
-    final tab = _activeTab;
-    if (tab.url == url && tab.url.isNotEmpty) return;
+  void _onBrowserNavigation(BrowserTab tab, String url) {
+    if (url.isEmpty || url == 'about:blank' || tab.url == url) return;
     tab.url = url;
     tab.title = url;
     tab.pushHistory(url);
-    _suggestDebounce?.cancel();
-    _ignoreUrlChanges = true;
-    if (!_showHomeScreen) _urlController.text = url;
-    _ignoreUrlChanges = false;
+    if (tab.id == _activeBrowserTabId && _viewMode == ViewMode.browsing) _syncUrlController();
     _saveSession();
-    setState(() {
-      _browserSubView = BrowserSubView.browsing;
-      _viewMode = ViewMode.browsing;
-      _searchSuggestions = [];
-      _suggestions = [];
-    });
   }
 
   void _syncUrlController() {
-    if (_browserTabs.isEmpty) { _urlController.text = ''; return; }
-    final tab = _browserTabs.firstWhere((t) => t.id == _activeBrowserTabId, orElse: () => _browserTabs.first);
+    final tab = _activeBrowserTab;
     _suggestDebounce?.cancel();
     _ignoreUrlChanges = true;
-    if (!_showHomeScreen) {
-      _urlController.text = tab.url.isEmpty ? '' : tab.url;
+    if (tab.isEmpty || !_showHomeScreen) {
+      _urlController.text = tab.isEmpty ? '' : tab.url;
     }
     _ignoreUrlChanges = false;
     setState(() {
@@ -2079,10 +2026,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     });
   }
 
-  void _addHistoryEntry(String url, String title, {bool incognito = false}) {
-    if (incognito || _isIncognitoActive) return;
-    final tab = _browserTabs.isEmpty ? null : _activeBrowserTab;
-    if (tab != null && tab.incognito) return;
+  void _addHistoryEntry(BrowserTab source, String url, String title) {
+    if (source.incognito) return;
     final key = HistoryService.normalizeUrl(url);
     if (key == null) return;
     final entryTitle = title.isEmpty ? key : title;
@@ -2113,183 +2058,58 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     }
   }
 
-  void _navigateInCurrentTab(String raw) {
-    String url;
+  void _navigateInCurrentTab(String raw) => _openAddress(raw, openNew: false);
+
+  void _navigateOrOpenNewTab(String raw, {bool? incognito}) =>
+      _openAddress(raw, openNew: true, incognito: incognito);
+
+  void _openAddress(String raw, {required bool openNew, bool? incognito}) {
+    raw = raw.trim();
+    if (raw.isEmpty) return;
+    final String url;
     if (raw.contains(' ') || (!raw.contains('.') && !raw.contains('://'))) {
       url = 'https://www.google.com/search?q=${Uri.encodeComponent(raw)}';
     } else {
       url = raw.startsWith('http://') || raw.startsWith('https://') ? raw : 'https://$raw';
     }
+    final private = incognito ?? _isIncognitoActive;
+    final tab = _tabs.targetForAddress(openNew: openNew, incognito: private);
     _suggestDebounce?.cancel();
     _urlFocusNode.unfocus();
-    _ignoreUrlChanges = true;
-    _urlController.text = url;
-    _ignoreUrlChanges = false;
-    if (_browserTabs.isEmpty) {
-      _navigateOrOpenNewTab(raw);
+    _warmUpDns(url);
+    if (tab == null) {
+      _createBrowserTab(incognito: private, url: url);
       return;
     }
-    final tab = _activeTab;
-    tab.url = url;
-    tab.title = url;
-    tab.pushHistory(url);
-    _warmUpDns(url);
+    _pendingScrollRestore.remove(tab.id);
+    _tabNavigation.commit(tab, url);
     setState(() {
+      _tabs.clearInputRequest();
       _browserSubView = BrowserSubView.browsing;
       _viewMode = ViewMode.browsing;
-      _searchSuggestions = [];
-      _suggestions = [];
+      _tabErrorUrls.remove(tab.id);
+      _tabErrorMessages.remove(tab.id);
     });
+    _syncUrlController();
     _saveSession();
-    final c = _activeWebview;
-    if (c != null) {
-      _loadInActiveTab(url);
-    } else {
-      _pendingNavigationUrl = url;
-    }
-  }
-
-  /// Loads [url] into the active tab's webview. Failures are logged instead of
-  /// swallowed and retried once next frame — the webview of a fresh NTP tab is
-  /// often still attaching its platform view when the user hits search/Enter.
-  Future<void> _loadInActiveTab(String url) async {
-    final c = _activeWebview;
-    if (c == null) {
-      _pendingNavigationUrl = url;
-      return;
-    }
-    try {
-      await c.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
-      debugPrint('MAKAW-NAV LOADED ok url=$url');
-    } catch (e, st) {
-      debugPrint('MAKAW-NAV LOAD FAIL url=$url err=$e\n$st');
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        final c2 = _activeWebview;
-        if (c2 == null) return;
-        try {
-          await c2.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
-          debugPrint('MAKAW-NAV LOADED (retry) url=$url');
-        } catch (e2) {
-          debugPrint('MAKAW-NAV LOAD FAIL(2) url=$url err=$e2');
-          _pendingNavigationUrl = url;
-          if (mounted) setState(() {});
-        }
-      });
-    }
-  }
-
-  void _navigateOrOpenNewTab(String raw, {bool? incognito}) {
-    final useIncognito = incognito ?? _isIncognitoActive;
-    String url;
-    if (raw.contains(' ') || (!raw.contains('.') && !raw.contains('://'))) {
-      url = 'https://www.google.com/search?q=${Uri.encodeComponent(raw)}';
-    } else {
-      url = raw.startsWith('http://') || raw.startsWith('https://') ? raw : 'https://$raw';
-    }
-
-    if (_browserTabs.isEmpty) {
-      debugPrint('MAKAW-NAV emptyTabs -> create url=$url c_is_null=${_activeWebview == null}');
-      _createBrowserTab(incognito: useIncognito, url: url);
-      final tab = _activeTab;
-      tab.pushHistory(url);
-      _suggestDebounce?.cancel();
-      _urlFocusNode.unfocus();
-      _ignoreUrlChanges = true;
-      _urlController.text = url;
-      _ignoreUrlChanges = false;
-      _warmUpDns(url);
-      setState(() {
-        _browserSubView = BrowserSubView.browsing;
-        _viewMode = ViewMode.browsing;
-        _searchSuggestions = [];
-      });
-      if (!tab.incognito && !useIncognito) {
-        _addHistoryEntry(url, url);
-      }
-      _saveSession();
-      _pendingNavigationUrl = url;
-      debugPrint('MAKAW-NAV emptyTabs setPending=$_pendingNavigationUrl');
-      return;
-    }
-
-    final tab = _activeTab;
-    final isNtp = tab.url.isEmpty || tab.url == 'about:blank';
-
-    if (isNtp) {
-      debugPrint('MAKAW-NAV isNtp url=$url c_is_null=${_activeWebview == null}');
-      tab.url = url;
-      tab.title = url;
-      tab.pushHistory(url);
-      _suggestDebounce?.cancel();
-      _urlFocusNode.unfocus();
-      _ignoreUrlChanges = true;
-      _urlController.text = url;
-      _ignoreUrlChanges = false;
-      _warmUpDns(url);
-      setState(() {
-        _browserSubView = BrowserSubView.browsing;
-        _viewMode = ViewMode.browsing;
-        _searchSuggestions = [];
-      });
-      if (!tab.incognito && !useIncognito) {
-        _addHistoryEntry(url, url);
-      }
-      _saveSession();
-      final c = _activeWebview;
-      if (c != null) {
-        debugPrint('MAKAW-NAV isNtp directLoad url=$url');
-        _loadInActiveTab(url);
-      } else {
-        _pendingNavigationUrl = url;
-        debugPrint('MAKAW-NAV isNtp setPending=$_pendingNavigationUrl');
-      }
-    } else {
-      debugPrint('MAKAW-NAV newTab(from existing) create url=$url incognito=$useIncognito');
-      _createBrowserTab(incognito: useIncognito, url: url);
-      final newTab = _activeTab;
-      newTab.pushHistory(url);
-      _suggestDebounce?.cancel();
-      _urlFocusNode.unfocus();
-      _ignoreUrlChanges = true;
-      _urlController.text = url;
-      _ignoreUrlChanges = false;
-      _warmUpDns(url);
-      setState(() {
-        _browserSubView = BrowserSubView.browsing;
-        _viewMode = ViewMode.browsing;
-        _searchSuggestions = [];
-      });
-      if (!newTab.incognito && !useIncognito) {
-        _addHistoryEntry(url, url);
-      }
-      _saveSession();
-      _pendingNavigationUrl = url;
-    }
   }
 
   Future<void> _showTabSwitcher() async {
     // Fire snapshot asynchronously so opening the tab tray is instantaneous
     _captureCurrentTabSnapshot();
     if (!mounted) return;
-    final activeTab = _browserTabs.isEmpty
-        ? null
-        : _browserTabs.firstWhere(
-            (t) => t.id == _activeBrowserTabId,
-            orElse: () => _browserTabs.first,
-          );
+    final activeTab = _activeBrowserTab;
     Navigator.of(context).push(
       PageRouteBuilder(
         pageBuilder: (_, __, ___) => TabTrayPage(
           tabs: _browserTabs,
           activeTabId: _activeBrowserTabId,
           snapshots: _tabSnapshots,
-          initialIsIncognito: activeTab?.incognito ?? false,
+          initialIsIncognito: activeTab.incognito,
           onSwitchTab: (id) {
             _switchBrowserTab(id);
           },
-          onCloseTab: (id) {
-            _closeBrowserTab(id);
-          },
+          onCloseTabs: _closeBrowserTabs,
           onCreateTab: () {
             _createBrowserTab();
           },
@@ -2346,11 +2166,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         return;
       }
 
-      await mgr.enqueue(url, filename: resolvedFilename, forceNew: true);
+      await mgr.enqueue(url, filename: filename, forceNew: true);
       return;
     }
 
-    await mgr.enqueue(url, filename: resolvedFilename);
+    await mgr.enqueue(url, filename: filename);
   }
 
   void _showDownloadBanner(DownloadItem item, {required bool completed, bool failed = false}) {
@@ -3504,7 +3324,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     _updateService?.cleanOldApks();
     _urlController.dispose();
     _searchController.dispose();
-    _tabControllers.clear();
+    _tabNavigation.clear();
     _tabSnapshots.clear();
     super.dispose();
   }
@@ -3571,7 +3391,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         ),
       );
     }
-    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS || Responsive.isDesktop(context));
+    final isDesktop = _usesDesktopBrowser || (!kIsWeb && Responsive.isDesktop(context));
     final scaffold = isDesktop ? _buildDesktopScaffold() : _buildMobileScaffold();
     return CallbackShortcuts(
       bindings: {
@@ -3627,7 +3447,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                     _goToMakawHome();
                     return;
                   }
-                  final tab = _browserTabs.firstWhere((t) => t.id == _activeBrowserTabId, orElse: () => _browserTabs.first);
+                  final tab = _activeBrowserTab;
                   _ignoreUrlChanges = true;
                   if (!_showHomeScreen) {
                     _urlController.text = tab.url.isEmpty ? '' : tab.url;
@@ -4743,6 +4563,10 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     if (_currentView != 'browser') {
       setState(() => _currentView = 'browser');
     }
+    if (_isBrowserNewTab && !_isIncognitoActive) {
+      setState(() => ++_landingFocusRequest);
+      return;
+    }
     setState(() {
       final clean = _cleanDisplayUrl(_urlController.text);
       _typeViewFromHome = _showHomeScreen;
@@ -5247,11 +5071,11 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   // ─── Browser Content ──────────────────────────────────────────────────────
 
   Widget _buildBrowserContent() {
-    final isDesktopBrowser = Responsive.isDesktop(context) && !kIsWeb;
+    final showDesktopChrome = _usesDesktopBrowser && !_isFullscreen && !_isMakawHome;
     Widget surface = _isBrowserNewTab
         ? ColoredBox(color: kSurfaceBase, child: _buildBrowserNewTabSurface())
         : _buildBrowsingSurface();
-    // Tab webviews are mounted ONCE and stay alive under every sub-surface:
+    // Populated tabs stay mounted under every browser sub-surface:
     // switching newTab/browsing never destroys/recreates platform views.
     // Previously each sub-view swap unmounted the InAppWebView stack,
     // churning the inappwebview_windows text-input client and crashing at boot
@@ -5264,13 +5088,13 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     // layout stack overflow on Windows).
     final host = Stack(
       children: [
-        if (_browserTabs.isNotEmpty) _buildWebviewArea(),
+        _buildWebviewArea(),
         surface,
       ],
     );
-    if (isDesktopBrowser && !_isFullscreen && !_isMakawHome) {
+    if (_usesDesktopBrowser) {
       return CallbackShortcuts(
-        bindings: {
+        bindings: !showDesktopChrome ? const {} : {
           const SingleActivator(LogicalKeyboardKey.keyL, control: true): _focusUrlBar,
           const SingleActivator(LogicalKeyboardKey.keyD, alt: true): _focusUrlBar,
           const SingleActivator(LogicalKeyboardKey.keyT, control: true): () => _createBrowserTab(incognito: _isIncognitoActive),
@@ -5285,8 +5109,8 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         child: Focus(
           child: Column(
             children: [
-              _buildDesktopTabStrip(),
-              _chromeProgressBar(),
+              if (showDesktopChrome) _buildDesktopTabStrip(),
+              if (showDesktopChrome) _chromeProgressBar(),
               Expanded(child: host),
             ],
           ),
@@ -5413,8 +5237,9 @@ TappableIcon(
 
   /// In-place New Tab surface (idle / focused / typing).
   Widget _buildBrowserNewTabSurface() {
-    if (_isIncognitoActive) return _buildIncognitoLandingPage();
+    if (_isIncognitoActive) return KeyedSubtree(key: ValueKey(_activeBrowserTabId), child: _buildIncognitoLandingPage());
     return BrowserNewTabView(
+      key: ValueKey(_activeBrowserTabId),
       onOpenMenu: _showEllipsisMenu,
       onShowTabs: _showTabSwitcher,
       onNewTab: () => _createBrowserTab(incognito: _isIncognitoActive),
@@ -5422,7 +5247,9 @@ TappableIcon(
       onNavigate: _navigateOrOpenNewTab,
       onOpenBookmarks: _showBookmarksDialog,
       onEditShortcuts: _showEditShortcutsDialog,
-      autofocus: _ntpAutofocus,
+      autofocus: _tabs.inputRequested,
+      focusRequest: _landingFocusRequest,
+      trace: _tabTraces[_activeBrowserTabId],
       newsFeedService: _newsService,
       recentPages: _browserHistory
           .take(4)
@@ -5433,20 +5260,25 @@ TappableIcon(
               ))
           .toList(),
       shortcuts: _shortcuts,
-      tabCount: _browserTabs.length,
-      isDesktop: Responsive.isDesktop(context) && !kIsWeb,
+      tabCount: _currentModeTabCount,
+      isDesktop: _usesDesktopBrowser,
     );
   }
 
   /// Retries the failed page load: clears the error state then reloads.
   void _retryActiveTab() {
     final id = _activeBrowserTabId;
+    final failed = _tabErrorUrls[id];
     setState(() {
       _tabErrorUrls.remove(id);
       _tabErrorMessages.remove(id);
       _tabProgress[id] = 0;
     });
-    _activeWebview?.reload().catchError((_) {});
+    if (failed != null) {
+      _tabNavigation.commit(_activeTab, failed);
+    } else {
+      _activeWebview?.reload().catchError((_) {});
+    }
   }
 
   /// Live browsing surface: header + webview + suggestions + mini player.
@@ -5482,7 +5314,7 @@ TappableIcon(
             errorMessage: _tabErrorMessages[activeId] ?? '',
             mediaCount: _pendingMedia.length,
             tabCount: _currentModeTabCount,
-            showDock: (Responsive.isDesktop(context) && !kIsWeb) ? false : _browserDockVisible,
+            showDock: !_usesDesktopBrowser && _browserDockVisible,
             canGoBack: tab.canGoBack,
             canGoForward: tab.canGoForward,
             onBack: () => _activeWebview?.goBack(),
@@ -5509,17 +5341,17 @@ TappableIcon(
 
 
   Widget _buildWebviewArea() {
-    final activeIndex = _browserTabs.indexWhere((t) => t.id == _activeBrowserTabId);
     return Container(
       color: _isIncognitoActive ? const Color(0xFF0F172A) : Colors.white,
       padding: EdgeInsets.only(top: _isFullscreen ? 0 : MediaQuery.of(context).padding.top),
       child: Stack(
         children: [
-          if (_browserTabs.isNotEmpty && activeIndex >= 0)
-            IndexedStack(
-              index: activeIndex,
-              children: _browserTabs.map((tab) => _buildTabWebView(tab)).toList(),
-            ),
+          TabViewport<InAppWebViewController>(
+            tabs: _browserTabs,
+            visibleId: _viewMode == ViewMode.browsing ? _activeBrowserTabId : 0,
+            navigation: _tabNavigation,
+            buildView: _buildTabWebView,
+          ),
           if (_isFullscreen)
             Positioned(
               top: 12,
@@ -5558,15 +5390,9 @@ TappableIcon(
     _goToMakawHome();
   }
 
-  void _goToNtp({bool focusOmnibox = false}) {
-    // Desktop never autofocuses the NTP search: an autofocused TextField racing
-    // webview platform-view mount/destroy on Windows triggers the plugin's
-    // text-input attach storm ("view ID is null") that kills the app.
-    _ntpAutofocus = focusOmnibox && (kIsWeb || Responsive.isMobile(context));
+  void _goToNtp() {
+    _tabs.clearInputRequest();
     _enterBrowserSubView(BrowserSubView.newTab);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _ntpAutofocus = false;
-    });
   }
 
   void _goIncognitoNtp() {
@@ -5598,7 +5424,7 @@ TappableIcon(
     setState(() {
       _currentView = 'browser';
       if (_browserTabs.isEmpty) {
-        _createBrowserTab();
+        _createBrowserTab(focusInput: false);
       } else {
         final tab = _activeBrowserTab;
         if (tab.url.isEmpty || tab.url == 'about:blank') {
@@ -7007,8 +6833,13 @@ TappableIcon(
 })();
 ''';
 
-  Widget _buildTabWebView(BrowserTab tab) {
-    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS || Responsive.isDesktop(context));
+  Widget _buildTabWebView(TabMount<InAppWebViewController> view) {
+    final tab = view.tab;
+    final isDesktop = _usesDesktopBrowser;
+    final trace = _tabTraces[tab.id];
+    trace?.mark(NewTabMark.viewRequested);
+    bool inFront() => mounted && view.isCurrent && tab.id == _activeBrowserTabId &&
+        _currentView == 'browser' && _viewMode == ViewMode.browsing;
     final settings = InAppWebViewSettings(
       userAgent: isDesktop ? _desktopUA : _stealthUA,
       javaScriptEnabled: true,
@@ -7037,29 +6868,20 @@ TappableIcon(
       useOnDownloadStart: true,
     );
 
-    if (_supportsPullToRefresh) {
-      _pullToRefreshController ??= PullToRefreshController(
-        settings: PullToRefreshSettings(
-          color: kAccentTeal,
-          enabled: true,
-          backgroundColor: Theme.of(context).colorScheme.surface,
-        ),
-        onRefresh: () {
-          _activeWebview?.reload();
-        },
-      );
-    }
-
-    final initialUrl = tab.url.isNotEmpty ? tab.url : 'about:blank';
+    final refresh = _supportsPullToRefresh ? PullToRefreshController(
+      settings: PullToRefreshSettings(
+        color: kAccentTeal, enabled: true, backgroundColor: Theme.of(context).colorScheme.surface,
+      ),
+      onRefresh: () { if (inFront()) view.controller?.reload(); },
+    ) : null;
 
     return InAppWebView(
-      key: tab.webViewKey,
+      // No initialUrlRequest: attach sends the latest committed address once.
       initialSettings: settings,
-      initialUrlRequest: URLRequest(url: WebUri(initialUrl)),
       initialUserScripts: UnmodifiableListView([
         UserScript(source: _checkedScript('anti-tapjack', _antiTapjackScript()), injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
       ]),
-      pullToRefreshController: _supportsPullToRefresh ? _pullToRefreshController : null,
+      pullToRefreshController: refresh,
       onConsoleMessage: (ctrl, message) {
         final level = message.messageLevel;
         final text = message.message;
@@ -7075,6 +6897,7 @@ TappableIcon(
         }
       },
       onCreateWindow: (ctrl, request) async {
+        if (!inFront()) return true;
         final targetUrl = request.request.url?.toString() ?? '';
         if (targetUrl.isEmpty || targetUrl == 'about:blank') {
           debugPrint('MAKAW-POPUP swallow blank');
@@ -7083,7 +6906,7 @@ TappableIcon(
         if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
           try {
             final uri = Uri.parse(targetUrl);
-            if (await canLaunchUrl(uri)) {
+            if (await canLaunchUrl(uri) && inFront()) {
               await launchUrl(uri, mode: LaunchMode.externalApplication);
             }
           } catch (_) {}
@@ -7101,6 +6924,7 @@ TappableIcon(
         // block any cross-origin popup window!
         try {
           final curUri = await ctrl.getUrl();
+          if (!inFront()) return true;
           final curHost = curUri?.host.toLowerCase() ?? '';
           final targetUri = Uri.parse(targetUrl);
           final targetHost = targetUri.host.toLowerCase();
@@ -7121,6 +6945,7 @@ TappableIcon(
         // Same-origin navigation: keep in the current tab!
         try {
           final curUri = await ctrl.getUrl();
+          if (!inFront()) return true;
           final targetUri = Uri.parse(targetUrl);
           if (curUri != null && curUri.host.isNotEmpty && targetUri.host.isNotEmpty) {
             final curBase = curUri.host.replaceAll(RegExp(r'^www\.'), '').toLowerCase();
@@ -7133,26 +6958,21 @@ TappableIcon(
           }
         } catch (_) {}
 
-        debugPrint('MAKAW-POPUP open-new-tab $targetUrl incognito=${tab.incognito}');
+        if (!inFront()) return true;
         _navigateOrOpenNewTab(targetUrl, incognito: tab.incognito);
         return true;
       },
-      onWebViewCreated: (ctrl) {
-        _tabControllers[tab.id] = ctrl;
-        debugPrint('MAKAW-WV CREATED tab=${tab.id} active=$_activeBrowserTabId pending=$_pendingNavigationUrl url=${tab.url}');
-
-        if (_pendingNavigationUrl != null && tab.id == _activeBrowserTabId) {
-          final pending = _pendingNavigationUrl!;
-          _pendingNavigationUrl = null;
-WidgetsBinding.instance.addPostFrameCallback((_) {
-            debugPrint('MAKAW-WV LOAD pending=$pending');
-            ctrl.loadUrl(urlRequest: URLRequest(url: WebUri(pending))).catchError((e) {
-              debugPrint('MAKAW-WV pending FAIL url=$pending err=$e');
-            });
-          });
+      onPageCommitVisible: (ctrl, url) {
+        if (view.isCurrent && url != null && url.toString() != 'about:blank') {
+          trace?.mark(NewTabMark.pageCommitVisible);
         }
+      },
+      onWebViewCreated: (ctrl) {
+        if (!view.attach(ctrl)) return;
+        trace?.mark(NewTabMark.viewAttached);
 
         ctrl.addJavaScriptHandler(handlerName: 'PasswordSaveChannel', callback: (args) {
+          if (!inFront()) return;
           try {
             final data = args.isNotEmpty ? jsonDecode(args[0] as String) as Map : {};
             _pendingPasswordUrl = data['url'] ?? '';
@@ -7165,6 +6985,7 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         });
 
         ctrl.addJavaScriptHandler(handlerName: 'PasswordAutofillChannel', callback: (args) {
+          if (!inFront()) return;
           try {
             final data = args.isNotEmpty ? jsonDecode(args[0] as String) as Map : {};
             final url = data['url'] as String? ?? '';
@@ -7176,9 +6997,10 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         });
 
         ctrl.addJavaScriptHandler(handlerName: 'MakawMediaSnifferChannel', callback: (args) {
+          if (!view.isCurrent) return;
           try {
             final data = args.isNotEmpty && args[0] is List ? List<Map<String, dynamic>>.from(args[0]) : [];
-            final list = _pendingMedia;
+            final list = _tabMedia.putIfAbsent(tab.id, () => []);
             for (final item in data) {
               final url = item['url'] as String? ?? '';
               final type = item['type'] as String? ?? '';
@@ -7205,6 +7027,8 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
           } catch (_) {}
         });
         ctrl.addJavaScriptHandler(handlerName: 'MakawFilePickerChannel', callback: (args) async {
+          if (!inFront()) return [];
+          final current = view.checkpoint();
           try {
             final data = args.isNotEmpty && args[0] is Map ? Map<String, dynamic>.from(args[0]) : {};
             final accept = (data['accept'] as String? ?? '').split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
@@ -7215,7 +7039,7 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
               allowMultiple: multiple,
               withData: true,
             );
-            if (result != null && result.files.isNotEmpty) {
+            if (current() && inFront() && result != null && result.files.isNotEmpty) {
               return result.files.map((f) {
                 final bytes = f.bytes ?? File(f.path!).readAsBytesSync();
                 return {
@@ -7231,6 +7055,7 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
           return [];
         });
         ctrl.addJavaScriptHandler(handlerName: 'MakawDownloadChannel', callback: (args) {
+          if (!view.isCurrent) return;
           try {
             final data = args.isNotEmpty && args[0] is String ? jsonDecode(args[0] as String) as Map<String, dynamic> : {};
             final url = data['url'] as String? ?? '';
@@ -7249,7 +7074,7 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
               } else {
                 type = 'other';
               }
-              final list = _pendingMedia;
+              final list = _tabMedia.putIfAbsent(tab.id, () => []);
               final exists = list.any((m) => m.url == url);
               if (!exists) {
                 list.add(MediaItem(url: url, type: type, title: filename));
@@ -7259,6 +7084,7 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
           } catch (_) {}
         });
         ctrl.addJavaScriptHandler(handlerName: 'popupBlocked', callback: (args) {
+          if (!inFront()) return;
           final now = DateTime.now();
           if (_lastPopupToast != null && now.difference(_lastPopupToast!) < const Duration(seconds: 3)) return;
           _lastPopupToast = now;
@@ -7270,9 +7096,11 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
           _showToast(label);
         });
         ctrl.addJavaScriptHandler(handlerName: 'popUnderDetected', callback: (args) {
+          if (!inFront()) return;
           _showToast('Pop-under attempt detected and blocked');
         });
         ctrl.addJavaScriptHandler(handlerName: 'typosquatWarning', callback: (args) {
+          if (!inFront()) return;
           try {
             final data = args.isNotEmpty && args[0] is Map ? Map<String, dynamic>.from(args[0]) : {};
             final host = data['host'] as String? ?? '';
@@ -7284,17 +7112,18 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         });
       },
       onLongPressHitTestResult: (ctrl, hitTestResult) {
-        handleWebLongPress(context, hitTestResult);
+        if (inFront()) handleWebLongPress(context, hitTestResult);
       },
       shouldOverrideUrlLoading: (ctrl, navAction) async {
+        if (!view.isCurrent) return NavigationActionPolicy.CANCEL;
         final url = navAction.request.url.toString();
         // 1. Handle non-http protocols (mailto:, tel:, sms:, whatsapp:, market:, intent://, etc.)
         if (!url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('about:')) {
           try {
             final uri = Uri.parse(url);
-            if (await canLaunchUrl(uri)) {
+            if (await canLaunchUrl(uri) && inFront()) {
               await launchUrl(uri, mode: LaunchMode.externalApplication);
-            } else if (url.startsWith('intent://')) {
+            } else if (inFront() && url.startsWith('intent://')) {
               final fallbackMatch = RegExp(r'browser_fallback_url=([^;]+)').firstMatch(url);
               if (fallbackMatch != null) {
                 final fallback = Uri.decodeComponent(fallbackMatch.group(1)!);
@@ -7311,6 +7140,7 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         // Same-origin navigation: always allow!
         try {
           final curUri = await ctrl.getUrl();
+          if (!view.isCurrent) return NavigationActionPolicy.CANCEL;
           final targetUri = Uri.parse(url);
           if (curUri != null && curUri.host.isNotEmpty && targetUri.host.isNotEmpty) {
             final curBase = curUri.host.replaceAll(RegExp(r'^www\.'), '').toLowerCase();
@@ -7358,6 +7188,8 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         return NavigationActionPolicy.ALLOW;
       },
       onLoadStart: (ctrl, url) async {
+        if (!view.isCurrent || url == null || url.toString() == 'about:blank') return;
+        view.pageStarted();
         final urlStr = url.toString();
         final tabId = tab.id;
         if (_isBlockedRedirect(urlStr) || _adBlocker.isBlocked(urlStr)) {
@@ -7368,37 +7200,35 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
           }
           return;
         }
-        debugPrint('MAKAW-LOADSTART tab=$tabId active=$_activeBrowserTabId url=$urlStr');
+        _tabMedia[tabId]?.clear();
         _tabProgress[tabId] = 0;
         _tabErrorUrls.remove(tabId);
         _tabErrorMessages.remove(tabId);
-        if (tabId == _activeBrowserTabId) {
-          _pendingMedia.clear();
+        if (inFront()) {
           _lastScrollY = 0;
           _browserDockVisible = true;
-          if (urlStr == 'about:blank') return;
-          _onBrowserNavigation(urlStr);
         }
+        _onBrowserNavigation(tab, urlStr);
         setState(() {});
       },
       onLoadStop: (ctrl, url) async {
+        if (!view.isCurrent || url == null || url.toString() == 'about:blank') return;
+        final current = view.checkpoint();
         final urlStr = url.toString();
         final tabId = tab.id;
         _tabProgress[tabId] = 100;
-        if (urlStr == 'about:blank') return;
-        if (_pendingScrollRestore > 0 && tabId == _activeBrowserTabId) {
-          final targetY = _pendingScrollRestore;
-          _pendingScrollRestore = 0;
+        final targetY = _pendingScrollRestore.remove(tabId);
+        if (targetY != null) {
           Future.delayed(const Duration(milliseconds: 400), () {
-            if (!mounted) return;
+            if (!current()) return;
             ctrl.evaluateJavascript(
               source: 'window.scrollTo(0, ${targetY.toStringAsFixed(0)});',
             ).catchError((_) {});
             debugPrint('MAKAW-SESSION restored scroll y=$targetY');
           });
         }
-        if (tabId == _activeBrowserTabId) {
-          _pullToRefreshController?.endRefreshing();
+        refresh?.endRefreshing();
+        if (inFront()) {
           setState(() {
             _searchSuggestions = [];
             _suggestions = [];
@@ -7409,14 +7239,16 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!tab.incognito) {
           try {
             final title = await ctrl.getTitle();
+            if (!current()) return;
             final pageTitle = (title == null || title.isEmpty || title == 'about:blank')
                 ? urlStr
                 : title;
             // History is written on load STOP (not start) so redirect hops and
             // tracking variants don't pollute it with duplicate rows.
-            _addHistoryEntry(urlStr, pageTitle);
+            _addHistoryEntry(tab, urlStr, pageTitle);
           } catch (_) {
-            _addHistoryEntry(urlStr, urlStr);
+            if (!current()) return;
+            _addHistoryEntry(tab, urlStr, urlStr);
           }
         }
         final cbScript = _contentBlocker.fullUserScript;
@@ -7450,6 +7282,7 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         _injectMediaSessionBridge(ctrl);
       },
       onDownloadStartRequest: (ctrl, downloadStartRequest) async {
+        if (!inFront()) return;
         final fileUrl = downloadStartRequest.url.toString();
         String filename = downloadStartRequest.suggestedFilename ?? '';
         if (filename.isEmpty) {
@@ -7459,6 +7292,7 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         await _handleDownloadRequest(fileUrl, filename: filename);
       },
       onProgressChanged: (ctrl, progress) {
+        if (!view.isCurrent) return;
         final prev = _tabProgress[tab.id];
         if (prev == progress) return;
         _tabProgress[tab.id] = progress;
@@ -7467,14 +7301,15 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         }
       },
       onReceivedError: (ctrl, request, error) {
+        if (!view.isCurrent) return;
         if (request.isForMainFrame ?? false) {
           debugPrint('MAKAW-WVERROR ${error.type} ${error.description} ${request.url}');
         }
-        if ((request.isForMainFrame ?? false) && tab.id == _activeBrowserTabId) {
+        if (request.isForMainFrame ?? false) {
           _tabErrorUrls[tab.id] = request.url.toString();
           _tabErrorMessages[tab.id] = error.description;
           _tabProgress[tab.id] = 100;
-          _showToast('${error.description} (${error.type})');
+          if (inFront()) _showToast('${error.description} (${error.type})');
           setState(() {});
         }
       },
@@ -7482,6 +7317,7 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
         return ServerTrustAuthResponse(action: ServerTrustAuthResponseAction.PROCEED);
       },
       onPermissionRequest: (ctrl, request) async {
+        if (!inFront()) return PermissionResponse(action: PermissionResponseAction.DENY);
         for (final resource in request.resources) {
           if (resource == PermissionResourceType.MICROPHONE) {
             await Permission.microphone.request();
@@ -7489,16 +7325,16 @@ WidgetsBinding.instance.addPostFrameCallback((_) {
             await Permission.camera.request();
           }
         }
-        return PermissionResponse(action: PermissionResponseAction.GRANT);
+        return PermissionResponse(action: inFront() ? PermissionResponseAction.GRANT : PermissionResponseAction.DENY);
       },
       onEnterFullscreen: (ctrl) {
-        setState(() => _isFullscreen = true);
+        if (inFront()) setState(() => _isFullscreen = true);
       },
       onExitFullscreen: (ctrl) {
-        setState(() => _isFullscreen = false);
+        if (inFront()) setState(() => _isFullscreen = false);
       },
       onScrollChanged: (ctrl, x, y) {
-        if (tab.id != _activeBrowserTabId) return;
+        if (!inFront()) return;
         final dy = y.toDouble();
         final delta = dy - _lastScrollY;
         _lastScrollY = dy;

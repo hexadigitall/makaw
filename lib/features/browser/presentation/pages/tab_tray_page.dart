@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../../../core/widgets/widgets.dart';
+import '../../application/tab_close_transition.dart';
 import '../../domain/entities/browser_tab.dart';
 
 const _kAccentTealLight = Color(0xFF0D9488);
@@ -16,7 +17,9 @@ class TabTrayPage extends StatefulWidget {
   final int activeTabId;
   final Map<int, Uint8List?> snapshots;
   final ValueChanged<int> onSwitchTab;
-  final ValueChanged<int> onCloseTab;
+  /// Commit the batch once and return the shell’s current tabs, including any
+  /// opened while the tray was on screen. Search results are not the tab list.
+  final TabCloseTransition Function(Set<int> ids) onCloseTabs;
   final VoidCallback onCreateTab;
   final VoidCallback? onCreateIncognitoTab;
   final bool initialIsIncognito;
@@ -27,7 +30,7 @@ class TabTrayPage extends StatefulWidget {
     required this.activeTabId,
     this.snapshots = const {},
     required this.onSwitchTab,
-    required this.onCloseTab,
+    required this.onCloseTabs,
     required this.onCreateTab,
     this.onCreateIncognitoTab,
     this.initialIsIncognito = false,
@@ -74,14 +77,22 @@ class _TabTrayPageState extends State<TabTrayPage> {
     return idx > 0 ? u.substring(0, idx) : u;
   }
 
-  void _closeTab(int id) {
+  void _closeTabs(Set<int> ids) {
+    if (ids.isEmpty || !_tabs.any((tab) => ids.contains(tab.id))) return;
+    final change = widget.onCloseTabs(ids);
+    if (!mounted) return;
     setState(() {
-      _tabs.removeWhere((t) => t.id == id);
-      if (_showIncognito && !_tabs.any((t) => t.incognito)) {
+      _tabs = List.of(change.remaining);
+      if (_showIncognito && !_tabs.any((tab) => tab.incognito)) {
         _showIncognito = false;
       }
     });
-    widget.onCloseTab(id);
+    // The shell already selected regular New Tab. Only dismiss our own route,
+    // never an underlying workspace or a tray filtered down to zero matches.
+    final route = ModalRoute.of(context);
+    if (change.revealsRegularLanding && route != null && route.isCurrent && !route.isFirst) {
+      Navigator.of(context).pop();
+    }
   }
 
   List<BrowserTab> get _visibleTabs {
@@ -191,6 +202,7 @@ class _TabTrayPageState extends State<TabTrayPage> {
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                   IconButton(
+                    tooltip: _showIncognito ? 'New private tab' : 'New tab',
                     icon: Icon(Icons.add_circle_outline, color: _showIncognito ? _kIncognitoPurple : kAccentTeal, size: 28),
                     onPressed: () {
                       Navigator.of(context).pop();
@@ -252,9 +264,7 @@ class _TabTrayPageState extends State<TabTrayPage> {
                         Navigator.of(context).pop();
                         widget.onCreateIncognitoTab?.call();
                       case 'close_all':
-                        final toClose = _tabs.where((t) => t.incognito == _showIncognito).toList();
-                        for (final tab in toClose) widget.onCloseTab(tab.id);
-                        setState(() => _tabs.removeWhere((t) => toClose.any((tc) => tc.id == t.id)));
+                        _closeTabs(_tabs.where((t) => t.incognito == _showIncognito).map((t) => t.id).toSet());
                       case 'select_tabs':
                         Navigator.of(context).pop();
                       case 'delete_data':
@@ -264,13 +274,13 @@ class _TabTrayPageState extends State<TabTrayPage> {
                     }
                   },
                   itemBuilder: (_) => [
-                    PopupMenuItem(value: 'new_tab', child: Row(children: [Icon(Icons.add, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Text('New tab', style: TextStyle(color: Theme.of(context).colorScheme.onSurface))])),
-                    PopupMenuItem(value: 'new_incognito', child: Row(children: [Icon(Icons.visibility_off, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Text('New Incognito tab', style: TextStyle(color: Theme.of(context).colorScheme.onSurface))])),
+                    PopupMenuItem(value: 'new_tab', child: Row(children: [Icon(Icons.add, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Flexible(child: Text('New tab', style: TextStyle(color: Theme.of(context).colorScheme.onSurface), maxLines: 2, overflow: TextOverflow.ellipsis))])),
+                    PopupMenuItem(value: 'new_incognito', child: Row(children: [Icon(Icons.visibility_off, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Flexible(child: Text('New Incognito tab', style: TextStyle(color: Theme.of(context).colorScheme.onSurface), maxLines: 2, overflow: TextOverflow.ellipsis))])),
                     PopupMenuDivider(),
-                    PopupMenuItem(value: 'close_all', child: Row(children: [Icon(Icons.close, size: 18, color: Colors.redAccent), SizedBox(width: 12), Text('Close all tabs', style: TextStyle(color: Colors.redAccent))])),
-                    PopupMenuItem(value: 'select_tabs', child: Row(children: [Icon(Icons.checklist, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Text('Select tabs', style: TextStyle(color: Theme.of(context).colorScheme.onSurface))])),
-                    PopupMenuItem(value: 'delete_data', child: Row(children: [Icon(Icons.delete_sweep, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Text('Delete browsing data', style: TextStyle(color: Theme.of(context).colorScheme.onSurface))])),
-                    PopupMenuItem(value: 'settings', child: Row(children: [Icon(Icons.settings, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Text('Settings', style: TextStyle(color: Theme.of(context).colorScheme.onSurface))])),
+                    PopupMenuItem(value: 'close_all', child: Row(children: [Icon(Icons.close, size: 18, color: Colors.redAccent), SizedBox(width: 12), Flexible(child: Text('Close all tabs', style: TextStyle(color: Colors.redAccent), maxLines: 2, overflow: TextOverflow.ellipsis))])),
+                    PopupMenuItem(value: 'select_tabs', child: Row(children: [Icon(Icons.checklist, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Flexible(child: Text('Select tabs', style: TextStyle(color: Theme.of(context).colorScheme.onSurface), maxLines: 2, overflow: TextOverflow.ellipsis))])),
+                    PopupMenuItem(value: 'delete_data', child: Row(children: [Icon(Icons.delete_sweep, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Flexible(child: Text('Delete browsing data', style: TextStyle(color: Theme.of(context).colorScheme.onSurface), maxLines: 2, overflow: TextOverflow.ellipsis))])),
+                    PopupMenuItem(value: 'settings', child: Row(children: [Icon(Icons.settings, size: 18, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)), SizedBox(width: 12), Flexible(child: Text('Settings', style: TextStyle(color: Theme.of(context).colorScheme.onSurface), maxLines: 2, overflow: TextOverflow.ellipsis))])),
                   ],
                 ),
               ],
@@ -359,7 +369,7 @@ class _TabTrayPageState extends State<TabTrayPage> {
                         ),
                         child: const Icon(Icons.delete_outline, color: Colors.white, size: 28),
                       ),
-                      onDismissed: (_) => _closeTab(tab.id),
+                      onDismissed: (_) => _closeTabs({tab.id}),
                       child: Material(
                         color: Colors.transparent,
                         child: InkWell(
@@ -411,7 +421,7 @@ class _TabTrayPageState extends State<TabTrayPage> {
                                       icon: Icons.close,
                                       iconSize: 14,
                                       color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
-                                      onTap: () => _closeTab(tab.id),
+                                      onTap: () => _closeTabs({tab.id}),
                                       tooltip: 'Close tab',
                                       target: 30,
                                     ),

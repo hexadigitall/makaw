@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/features/browser/domain/entities/browser_tab.dart';
+import 'package:makaw/features/browser/application/tab_close_transition.dart';
 import 'package:makaw/features/browser/presentation/pages/tab_tray_page.dart';
 import 'package:makaw/features/browser/presentation/providers/download_service.dart';
 
@@ -16,12 +17,15 @@ void main() {
       service = DownloadService(
         dio: Dio(),
         getDownloadDir: () => tempDir.path,
+        historyDirectory: () async => tempDir,
         showNotification: (_) {},
       );
     });
 
-    tearDown(() {
+    tearDown(() async {
       service.dispose();
+      await service.ready;
+      await service.flushHistory();
       try {
         tempDir.deleteSync(recursive: true);
       } catch (_) {}
@@ -44,6 +48,7 @@ void main() {
     });
 
     test('isDuplicate detects queued/active download items', () async {
+      service.maxParallel = 0; // Duplicate detection needs only a queued job; no network.
       await service.enqueue('https://example.com/audio.mp3', filename: 'song.mp3');
 
       expect(service.isDuplicate('https://example.com/audio.mp3'), isTrue);
@@ -81,7 +86,10 @@ void main() {
             snapshots: const {},
             initialIsIncognito: true,
             onSwitchTab: (_) {},
-            onCloseTab: (id) => closedId = id,
+            onCloseTabs: (ids) {
+              closedId = ids.single;
+              return TabCloseTransition([regularTab, incognitoTab], 2, ids);
+            },
             onCreateTab: () {},
           ),
         ),

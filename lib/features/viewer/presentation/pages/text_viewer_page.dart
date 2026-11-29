@@ -16,8 +16,9 @@ class TextViewerPage extends StatefulWidget {
   final String filePath;
   final String title;
   final VoidCallback? onClose;
+  final bool temporary; // A borrowed attachment has no durable reading-state key.
 
-  const TextViewerPage({super.key, required this.filePath, this.title = '', this.onClose});
+  const TextViewerPage({super.key, required this.filePath, this.title = '', this.onClose, this.temporary = false});
 
   @override
   State<TextViewerPage> createState() => _TextViewerPageState();
@@ -66,6 +67,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
   }
 
   Future<void> _saveScrollPosition() async {
+    if (widget.temporary) return;
     if (!_scrollCtrl.hasClients) return;
     try {
       final pos = _scrollCtrl.offset;
@@ -88,6 +90,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
   }
 
   Future<void> _restoreScrollPosition() async {
+    if (widget.temporary) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString('doc_scroll_${widget.filePath.hashCode}');
@@ -126,7 +129,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
           text = const JsonEncoder.withIndent('  ').convert(parsed);
         } catch (_) {}
       }
-      final savedState = await DocumentStateService.getState(widget.filePath);
+      final savedState = widget.temporary ? null : await DocumentStateService.getState(widget.filePath);
       if (mounted) {
         setState(() {
           _content = text;
@@ -209,6 +212,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
         backgroundColor: const Color(0xFF141826),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           onPressed: widget.onClose ?? () => Navigator.pop(context),
         ),
         actions: [

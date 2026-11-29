@@ -13,12 +13,14 @@ import '../../data/project_runbook_service.dart';
 import '../../data/shell_discovery.dart';
 import '../../data/toolchain_manager.dart';
 import '../../data/workstation_companion_service.dart';
+import 'terminal_models_tab.dart';
 
 /// Unified Developer Ecosystem Hub for Makaw Terminal 2.0:
 ///   1. Toolchains, Package Installers & 1-Tap Git Repo Cloner
 ///   2. AI Tool Connector Vault (Gemini CLI / Claude Code / Codex / Ollama) & Error Doctor
 ///   3. Workstation Companion Host / Pair + Remote Desktop Folder Browser
 ///   4. Continuum Cross-Device Snapshot Sync
+///   5. Model discovery and verified GGUF imports
 class DevEcosystemSheet extends StatefulWidget {
   final TerminalRuntimeManager manager;
   final int initialTab;
@@ -36,7 +38,7 @@ class DevEcosystemSheet extends StatefulWidget {
 class _DevEcosystemSheetState extends State<DevEcosystemSheet>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs =
-      TabController(length: 4, vsync: this, initialIndex: widget.initialTab);
+      TabController(length: 5, vsync: this, initialIndex: widget.initialTab);
 
   List<ToolchainStatus>? _toolchains;
   List<AiToolConnector> _connectors = [];
@@ -267,6 +269,7 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
                     Tab(text: 'AI Tools'),
                     Tab(text: 'Workstation'),
                     Tab(text: 'Continuum Sync'),
+                    Tab(text: 'Models'),
                   ],
                 ),
               ],
@@ -280,6 +283,7 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
                 _buildAiTab(),
                 _buildWorkstationTab(),
                 _buildContinuumTab(),
+                const TerminalModelsTab(),
               ],
             ),
           ),

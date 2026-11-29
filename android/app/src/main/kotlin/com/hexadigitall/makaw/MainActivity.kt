@@ -1,24 +1,15 @@
 package com.hexadigitall.makaw
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.provider.DocumentsContract
-import android.provider.OpenableColumns
-import android.app.Activity
-import android.content.Context
-import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.provider.MediaStore
 import android.util.Log
-import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.hexadigitall.makaw/intent"
@@ -228,48 +219,7 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        val videoChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.hexadigitall.makaw/video_control")
-        videoChannel.setMethodCallHandler { call, result ->
-            val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            when (call.method) {
-                "getMaxVolume" -> {
-                    result.success(audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
-                }
-                "getVolume" -> {
-                    result.success(audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC))
-                }
-                "setVolume" -> {
-                    val vol = (call.argument<Number>("volume")?.toInt()) ?: 0
-                    val maxVol = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, vol.coerceIn(0, maxVol), 0)
-                    result.success(true)
-                }
-                "getScreenBrightness" -> {
-                    val lp = window.attributes
-                    val brightness = if (lp.screenBrightness < 0) 0.5f else lp.screenBrightness
-                    result.success(brightness.toDouble())
-                }
-                "setScreenBrightness" -> {
-                    val brightness = (call.argument<Number>("brightness")?.toFloat()) ?: 0.5f
-                    val lp = window.attributes
-                    lp.screenBrightness = brightness.coerceIn(0.01f, 1.0f)
-                    window.attributes = lp
-                    result.success(true)
-                }
-                "setKeepScreenOn" -> {
-                    val keep = call.argument<Boolean>("keep") ?: true
-                    runOnUiThread {
-                        if (keep) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        }
-                    }
-                    result.success(true)
-                }
-                else -> result.notImplemented()
-            }
-        }
+        bindVideoControls(flutterEngine)
 
         val mediaChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
         mediaChannel.setMethodCallHandler { call, result ->
@@ -439,74 +389,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun buildIntentMap(intent: Intent?): Map<String, Any?> {
-        val result = mutableMapOf<String, Any?>()
-        if (intent == null) {
-            result["action"] = ""
-            return result
-        }
-        if (intent.action == "com.hexadigitall.makaw.OPEN_PLAYER") {
-            result["action"] = "OPEN_PLAYER"
-            return result
-        }
-        if (intent.action != Intent.ACTION_VIEW) {
-            result["action"] = ""
-            return result
-        }
-        val uri = intent.data ?: run {
-            result["action"] = intent.action ?: ""
-            return result
-        }
-        result["action"] = intent.action ?: ""
-        result["uri"] = uri.toString()
-        result["mimeType"] = intent.type ?: ""
-        result["scheme"] = uri.scheme ?: ""
-        result["filePath"] = resolveFilePath(uri)
-        return result
-    }
-
-    private fun resolveFilePath(uri: Uri): String {
-        if (DocumentsContract.isDocumentUri(this, uri)) {
-            val docId = DocumentsContract.getDocumentId(uri)
-            if (uri.authority == "com.android.externalstorage.documents") {
-                val split = docId.split(":")
-                if (split.size >= 2) {
-                    val type = split[0]
-                    val relativePath = split[1]
-                    val root = when (type) {
-                        "primary" -> Environment.getExternalStorageDirectory().absolutePath
-                        else -> "/storage/$type"
-                    }
-                    val filePath = "$root/$relativePath"
-                    if (File(filePath).exists()) return filePath
-                }
-            }
-        }
-        if (uri.scheme == "content") {
-            try {
-                val cursor = contentResolver.query(uri, null, null, null, null)
-                cursor?.use {
-                    if (it.moveToFirst()) {
-                        val dataIdx = it.getColumnIndex(android.provider.MediaStore.MediaColumns.DATA)
-                        if (dataIdx >= 0) {
-                            val data = it.getString(dataIdx)
-                            if (data != null && File(data).exists()) return data
-                        }
-                        val nameIdx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        val name = if (nameIdx >= 0) it.getString(nameIdx) else "file"
-                        val cacheFile = File(cacheDir, name)
-                        try {
-                            applicationContext.contentResolver.openInputStream(uri)?.use { input ->
-                                cacheFile.outputStream().use { output ->
-                                    input.copyTo(output)
-                                }
-                            }
-                            if (cacheFile.exists()) return cacheFile.absolutePath
-                        } catch (_: Exception) {}
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-        return uri.toString()
+        // ACTION_VIEW belongs to ExternalFileActivity, never the launcher.
+        return mapOf("action" to if (intent?.action == "com.hexadigitall.makaw.OPEN_PLAYER") "OPEN_PLAYER" else "")
     }
 
     private fun extractAndAdd(results: MutableList<Map<String, Any?>>, retriever: android.media.MediaMetadataRetriever, path: String): Boolean {
