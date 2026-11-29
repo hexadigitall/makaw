@@ -1072,8 +1072,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       });
     },
   );
-  static bool get _usesDesktopBrowser => !kIsWeb &&
-      (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+  static bool get _usesDesktopBrowser => Responsive.nativeDesktop;
   final _tabTraces = <int, NewTabTrace>{};
   // Pull-to-refresh is only supported on Android/iOS (desktop throws
   // `createPlatformPullToRefreshController UnimplementedError`).
@@ -1210,7 +1209,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   /// window width; this centers them in a comfortable column instead.
   /// Only applied on desktop — mobile keeps full bleed.
   Widget _browserToolPage(Widget child) {
-    if (kIsWeb || !Responsive.isDesktop(context)) return child;
+    if (!Responsive.nativeDesktop) return child;
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth > 1160 ? 1160.0 : constraints.maxWidth;
@@ -3391,7 +3390,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         ),
       );
     }
-    final isDesktop = _usesDesktopBrowser || (!kIsWeb && Responsive.isDesktop(context));
+    final isDesktop = Responsive.nativeDesktop;
     final scaffold = isDesktop ? _buildDesktopScaffold() : _buildMobileScaffold();
     return CallbackShortcuts(
       bindings: {
@@ -3513,11 +3512,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
 
   /// Opens an ecosystem hub page (desktop + mobile).
   void _openEcosystem(String ecosystemId) {
-    if (Responsive.isDesktop(context) && !kIsWeb) {
-      if (ecosystemId == 'browser') {
-        setState(() => _currentView = 'browser');
-        return;
-      }
+    if (Responsive.nativeDesktop) {
       if (ecosystemId == 'media') {
         setState(() => _currentView = 'media');
         return;
@@ -3622,7 +3617,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
           ecosystem: hub,
           onOpenTool: (tool) => _openEcosystemTool(hub, tool),
           onGoHome: _goToMakawHome,
-          isDesktopShell: Responsive.isDesktop(context) && !kIsWeb,
+          isDesktopShell: Responsive.nativeDesktop,
           onSearch: _openUniversalSearch,
           recentActivity: hub.id == 'documents'
               ? RecentActivitySection(onOpen: (doc) => _openFile(doc.filePath, fromHome: true))
@@ -3634,7 +3629,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   : null,
           auxSections: hub.id == 'code_studio' ? [_buildRecentProjectsSection()] : const [],
         );
-        if (!kIsWeb && Responsive.isDesktop(context)) {
+        if (Responsive.nativeDesktop) {
           return DesktopPortalShell(
             onOpenEcosystem: _openEcosystem,
             onGoHome: _goToMakawHome,
@@ -3678,7 +3673,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       color: const Color(0xFF0F172A),
       child: child,
     );
-    if (!kIsWeb && Responsive.isDesktop(context)) {
+    if (Responsive.nativeDesktop) {
       final isTool = _hasEcosystemHubRoute();
       return Stack(
         children: [
@@ -3801,7 +3796,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   /// full VS Code-style [MakawDesktopIdeScreen]; elsewhere it falls back to
   /// the adaptive [MakawIdeWorkspace]. Both return to the Code Studio hub.
   void _openStudioWorkspace(Directory root) {
-    final destination = (Responsive.isDesktop(context))
+    final destination = Responsive.usesDesktopInteractions(context)
         ? MakawDesktopIdeScreen(
             project: StudioProject(root),
             onBackToStudioHub: () {
@@ -4677,13 +4672,13 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       color: headerBg,
       padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
       child: Row(children: [
-        if (Responsive.isDesktop(context) && !kIsWeb) ...[
+        if (Responsive.nativeDesktop) ...[
           const SizedBox(width: 2),
           _buildDesktopNavButtons(inc: inc, iconColor: iconColor),
         ],
         const SizedBox(width: 2),
         _buildUrlPill(),
-        if (Responsive.isDesktop(context) && !kIsWeb) ...[
+        if (Responsive.nativeDesktop) ...[
           const SizedBox(width: 2),
           IconButton(
             icon: Icon(_isCurrentPageBookmarked() ? Icons.star : Icons.star_border, size: 20,

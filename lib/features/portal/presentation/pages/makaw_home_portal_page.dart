@@ -65,7 +65,7 @@ class MakawHomePortalPage extends StatelessWidget {
               Responsive.isMobile(context) ? 16 : 32,
               (Responsive.isMobile(context) ? 16 : 24) + bottomPad,
             ),
-            child: Responsive.isDesktop(context)
+            child: Responsive.usesDesktopInteractions(context)
                 ? _buildDesktopLayout(context)
                 : _buildMobileLayout(context),
           ),
@@ -76,7 +76,7 @@ class MakawHomePortalPage extends StatelessWidget {
 
   // ─── Top bar: identity + search + AI ──────────────────────────────────────
   Widget _buildTopBar(BuildContext context) {
-    final isDesktop = Responsive.isDesktop(context);
+    final isDesktop = Responsive.usesDesktopInteractions(context);
     return Row(
       children: [
         ClipRRect(
@@ -126,7 +126,7 @@ class MakawHomePortalPage extends StatelessWidget {
         onTap: onOpenSearch,
         borderRadius: BorderRadius.circular(24),
         child: Container(
-          height: Responsive.isDesktop(context) ? 44 : 40,
+          height: Responsive.usesDesktopInteractions(context) ? 44 : 40,
           padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
@@ -154,7 +154,6 @@ class MakawHomePortalPage extends StatelessWidget {
 
   // ─── Desktop / tablet layout ──────────────────────────────────────────────
   Widget _buildDesktopLayout(BuildContext context) {
-    final isWide = Responsive.isDesktop(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -176,22 +175,21 @@ class MakawHomePortalPage extends StatelessWidget {
         ],
         _buildQuickActions(context),
         const SizedBox(height: 20),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              flex: 5,
-              child: _buildLauncherHub(context, desktopColumns: isWide ? 4 : 3),
-            ),
+        LayoutBuilder(builder: (context, constraints) {
+          final wide = constraints.maxWidth >= Responsive.tabletMax;
+          final apps = _buildLauncherHub(context,
+              desktopColumns: constraints.maxWidth < 420 ? 2 : (wide ? 4 : 3));
+          if (recentItems.isEmpty) return apps;
+          final recent = _buildRecentSection(context);
+          if (!wide) {
+            return Column(children: [apps, const SizedBox(height: 16), recent]);
+          }
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(flex: 5, child: apps),
             const SizedBox(width: 20),
-            Expanded(
-              flex: 3,
-              child: recentItems.isNotEmpty
-                  ? _buildRecentSection(context)
-                  : const SizedBox.shrink(),
-            ),
-          ],
-        ),
+            Expanded(flex: 3, child: recent),
+          ]);
+        }),
         const SizedBox(height: 24),
       ],
     );
@@ -293,7 +291,7 @@ class MakawHomePortalPage extends StatelessWidget {
   // ─── Apps (launcher) ──────────────────────────────────────────────────────
   Widget _buildLauncherHub(BuildContext context, {int? desktopColumns}) {
     final launcherItems = _launcherItems(context);
-    final isDesktop = Responsive.isDesktop(context);
+    final isDesktop = Responsive.usesDesktopInteractions(context);
     final columns = isDesktop ? (desktopColumns ?? 3) : 4;
     final tileSize = isDesktop ? 56.0 : 46.0;
     final iconSize = isDesktop ? 26.0 : 22.0;
@@ -405,7 +403,7 @@ class MakawHomePortalPage extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: Colors.white70,
-              fontSize: Responsive.isDesktop(context) ? 12 : 11,
+              fontSize: Responsive.usesDesktopInteractions(context) ? 12 : 11,
               fontWeight: FontWeight.w500,
             ),
           ),

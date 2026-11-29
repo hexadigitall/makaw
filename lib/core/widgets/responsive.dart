@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 enum DeviceType { mobile, tablet, desktop }
@@ -7,6 +8,18 @@ class Responsive {
   static const double tabletMax = 900;
   static const double desktopMax = 1200;
   static const double wideDesktop = 1600;
+
+  /// A snapped native desktop window is still keyboard/mouse first. Use
+  /// breakpoints only to decide which panes fit, not which commands exist.
+  static bool get nativeDesktop => !kIsWeb && switch (defaultTargetPlatform) {
+    TargetPlatform.windows || TargetPlatform.linux || TargetPlatform.macOS => true,
+    _ => false,
+  };
+
+  /// Preserve the existing responsive web behavior; wide phones/tablets keep
+  /// their mobile interaction model, including when a keyboard is attached.
+  static bool usesDesktopInteractions(BuildContext context) =>
+      kIsWeb ? isDesktop(context) : nativeDesktop;
 
   static DeviceType deviceType(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width;

@@ -10,7 +10,7 @@ Future<T?> showAdaptiveModal<T>({
   Color? barrierColor,
   double? maxHeight,
 }) {
-  if (Responsive.isDesktop(context)) {
+  if (Responsive.usesDesktopInteractions(context)) {
     return showDialog<T>(
       context: context,
       useRootNavigator: useRootNavigator,
@@ -68,7 +68,7 @@ Future<T?> showAdaptiveConfirmation<T>({
   Color? confirmColor,
   IconData? icon,
 }) {
-  if (Responsive.isDesktop(context)) {
+  if (Responsive.usesDesktopInteractions(context)) {
     return showDialog<T>(
       context: context,
       builder: (ctx) => AlertDialog(

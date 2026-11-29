@@ -27,7 +27,7 @@ class AdaptiveContainer extends StatelessWidget {
     final pad = padding ?? Responsive.pagePadding(context);
     final bg = background ?? Theme.of(context).colorScheme.surface;
 
-    if (w >= Responsive.tabletMax) {
+    if (Responsive.nativeDesktop || w >= Responsive.tabletMax) {
       final content = Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: max),
@@ -41,7 +41,7 @@ class AdaptiveContainer extends StatelessWidget {
               : Padding(padding: pad, child: child),
         ),
       );
-      if (isDesktop) {
+      if (Responsive.nativeDesktop || isDesktop) {
         return Container(color: bg, child: content);
       }
       return content;
