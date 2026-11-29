@@ -2,7 +2,7 @@
 **Project:** Makaw (Hybrid Browser, Creative Studio & Media Platform)  
 **Standard:** 14 Nov 2026 PRD Specifications (Mobile + Windows Desktop)  
 **Status:** In Active Execution  
-**Last Updated:** November 26, 2026  
+**Last Updated:** November 29, 2026
 
 ---
 
@@ -228,3 +228,17 @@
     - [x] **Phase 5 Workstation Companion & Continuum Sync:** LAN HTTP + WebSocket Desktop Companion Host strictly guarded by `FileExclusionFilter` & Bearer pairing tokens, remote Desktop folder browser/editor + live Desktop WebSocket shell from Mobile, and `MakawContinuumSync` LAN/Firestore snapshot handoff.
     - [x] **Phase 6 Verification:** **180/180** tests passing (`terminal_phase4_5_6_test.dart` live Companion/Continuum/Security verification), commit `7c22f1f`, Android CI Run `45992649097` (`12m38s`), APK installed & launched on TECNO CG8h (`H854CG8012345678`, PID `27904`) & Redmi 14C (`JF9HQ8XOT4LVYPKV`, PID `19975`).
   - [ ] Future enhancements: Native binary PPT/MSG OLE2 streams & SQLite FTS5 document full-text search.
+
+### Phase 12: Native platform experience and release qualification
+
+<a id="windows-recovery-gates"></a>
+
+#### Windows recovery — accountable work under N15/N16/N19, not a new epic
+
+**Windows desktop acceptance failed at `c878eae`.** [Windows desktop audit](WINDOWS_DESKTOP_AUDIT.md) · [issue #2](https://github.com/hexadigitall/makaw/issues/2). Native startup, desktop usability and stability are three separate results. Pull WD0 and WD1 now; do not wait for Models to close or change Android's shipping binary.
+
+- [ ] **WD0 · P0 · Windows/QA now** — diagnose the recorded Windows crash independently of layout. Qualify use, idle, clean close and reopen in the isolated profile at the repaired packaged SHA.
+- [ ] **WD1 · P0 · S15 / N15** — fix host vs width and command ownership. Turn the [two observed host/width failures](tool/qa/windows_desktop_home_probe_test.dart) green; verify Browser is reachable from Home, focus survives resize, Quick Open excludes sensitive files, and wide Android remains touch-first.
+- [ ] **WD2 · P0 · S16 / N16 + FA1/FA2** — Explorer → PDF → bookmark → Snap/resize → switch workspace → exit and Continue at the same page. Use real desktop menus, keyboard, right-click, inspector, native dialogs and restored window placement, not a phone page in a rail.
+- [ ] **WD3 · S16 onward / N16 + CS0/CS1, FA2/FA3** — carry the proven frame and command model into Browser, Media and Studio. Prove real state/bytes/processes, not icon presence.
+- [ ] **WD4 · S19 / N19** — require packaged stability, five workspace journeys, keyboard-only/Narrator/high-contrast, mixed DPI and measured latency/frame/memory budgets. No release based on build success alone.

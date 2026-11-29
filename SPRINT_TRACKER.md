@@ -2,7 +2,7 @@
 **Project:** Makaw Multiplatform  
 **Repository:** `D:\projects\makaw`  
 **Tracking Standard:** Build-Ready PRD v1.0  
-**Last Updated:** November 27, 2026  
+**Last Updated:** November 29, 2026
 
 ---
 
@@ -38,6 +38,14 @@ A sprint or task is **ONLY** marked as `PASSED / FULLY DONE` when:
 | **Sprint 13** | **Makaw Terminal 2.0 (Phase 4–6):** Project Runbook Auto-Detector, Output Link/Stack-Trace Intelligence, AI CLI Vault & Error Doctor (`✗ -> AI Fix`), Toolchain & Git Cloner, **Workstation Companion Host & Remote Folder Mounting** (`FileExclusionFilter`), & **Continuum Sync** | 2026-11-27 | 2026-11-27 | **COMPLETED** | **PASSED** (TECNO CG8h PID `27904` & Redmi 14C PID `19975`) | Android Run 45992649097 Passed (`12m38s`) |
 
 ---
+
+### Windows desktop recovery — acceptance failed, release blocked
+
+[Windows desktop audit](WINDOWS_DESKTOP_AUDIT.md) · [issue #2](https://github.com/hexadigitall/makaw/issues/2). Owner rejected the Windows UX; the same Windows #79 process that launched later crashed. The opt-in widget probe passed Windows 1280 and Android 400 controls, but Windows 700 produced mobile Home/bottom sheet and Android 1000 desktop Home/dialog. These are widget results, not packaged input or handset evidence.
+
+**Pull order:** WD0 stability triage now; WD1 (S15) one host/command policy; WD2 (S16) the installed Explorer-to-reader bookmark/restore journey; WD3 apply it to the remaining workspaces; WD4 (S19) release verification. Windows QA owns packaged evidence; the owner reviews the usable workflow, not a mockup. Android S17 stays separate. See [phase tasks](PHASES_AND_TASKS.md#windows-recovery-gates).
+
+**Android QA scope / S14 + S17:** ADB confirmed regular Makaw, EX1 QA and Models QA on both phones. Models QA is for importing, verifying and removing one GGUF copy; it does not run models or certify the full app. Owner reports media/documents do not load. Read-only preflight: TECNO API 30 legacy read grant false; Redmi API 36 audio/image/video grants false, but UID-level all-files app-op reports allow. Both resolve PDF/audio/video intents to QA MainActivity; this does not prove reading the URI. Diagnosis open: distinguish empty library/permission UX from opening an individually granted file. QA should test disposable media/PDF with the system picker and denied/granted cases; do not request blanket access or ask the owner to repeat trials. Never delete app data or retire a QA package without approval. Local evidence: `build/s14_qa/android-models-library-preflight.json`.
 
 ## 3. Sprint Logs & Status
 
