@@ -60,6 +60,15 @@ jobs:
       - name: Build split APKs (per-ABI)
         run: flutter build apk --release --split-per-abi
 
+      - name: Verify regular APK attachment routing before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          for apk in build/app/outputs/flutter-apk/*.apk; do
+            "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" |
+              python3 tool/qa/check_attachment_manifest.py --package com.hexadigitall.makaw
+          done
+
       - name: Build App Bundle (AAB)
         run: flutter build appbundle --release
 

@@ -5,16 +5,11 @@ import 'package:flutter/material.dart';
 
 import '../../data/services/browser_search_service.dart';
 import '../../domain/entities/recent_page_item.dart';
+import '../widgets/new_tab_trace.dart';
 import '../../../news/data/services/news_feed_service.dart';
 import '../../../news/presentation/widgets/discover_news_feed_widget.dart';
 
-/// The three visual states of the Browser New Tab view.
-///
-/// - [idle]: resting hub with the Makaw wordmark, a tappable omnibox capsule,
-///   a shortcuts grid, recent pages and trending news.
-/// - [focused]: pub (omnibox) pinned to the top with quick actions (new tab,
-///   clipboard) and recent searches.
-/// - [typing]: live Google autocomplete suggestions with clear (X) support.
+/// One editable address field, with idle content, recents or suggestions below.
 enum NewTabState { idle, focused, typing }
 
 /// A modern, Chrome-style New Tab view for the Browser ecosystem.
@@ -27,6 +22,7 @@ class BrowserNewTabView extends StatefulWidget {
   final VoidCallback onOpenMenu;
   final VoidCallback onShowTabs;
   final VoidCallback onNewTab;
+
   /// Returns to the Makaw portal home. The NTP is the browser's root screen,
   /// so without this the portal is unreachable from the browser.
   final VoidCallback onGoHome;
@@ -41,8 +37,11 @@ class BrowserNewTabView extends StatefulWidget {
   final NewsFeedService? newsFeedService;
   final bool autofocus;
 
-  /// On desktop the shell already renders the tab strip + browser chrome, so
-  /// the NTP must not draw its own top bar. Off-desktop it does.
+  /// Explicit Ctrl+L / Alt+D, not automatic desktop focus.
+  final int focusRequest;
+  final NewTabTrace? trace;
+
+  /// Desktop has its own tab strip and deliberate keyboard focus policy.
   final bool isDesktop;
 
   const BrowserNewTabView({
@@ -61,6 +60,8 @@ class BrowserNewTabView extends StatefulWidget {
     required this.tabCount,
     this.newsFeedService,
     this.autofocus = false,
+    this.focusRequest = 0,
+    this.trace,
     this.isDesktop = false,
   });
 
@@ -68,7 +69,8 @@ class BrowserNewTabView extends StatefulWidget {
   State<BrowserNewTabView> createState() => _BrowserNewTabViewState();
 }
 
-class _BrowserNewTabViewState extends State<BrowserNewTabView> {
+class _BrowserNewTabViewState extends State<BrowserNewTabView>
+    with WidgetsBindingObserver {
   NewTabState _state = NewTabState.idle;
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode();
@@ -77,6 +79,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
   List<SearchSuggestion> _suggestions = const [];
   Timer? _debounce;
   bool _typingLoading = false;
+  bool _requestedRecents = false;
   int _shortcutsPageIndex = 0;
   late final PageController _shortcutsPageController = PageController();
 
@@ -84,17 +87,39 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
   void initState() {
     super.initState();
     _focusNode.addListener(_onFocusChanged);
-    _loadRecentSearches();
-    if (widget.autofocus) {
-      _state = NewTabState.focused;
+    if (widget.autofocus && !widget.isDesktop) _state = NewTabState.focused;
+    if (widget.trace != null) {
+      WidgetsBinding.instance.addObserver(this);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _focusNode.requestFocus();
+        if (!mounted) return;
+        widget.trace?.mark(NewTabMark.editableFrame);
+        didChangeMetrics();
       });
     }
   }
 
   @override
+  void didChangeMetrics() {
+    if (mounted && View.of(context).viewInsets.bottom > 0) {
+      widget.trace?.mark(NewTabMark.imeInset);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant BrowserNewTabView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.focusRequest != oldWidget.focusRequest) {
+      _focusNode.requestFocus();
+      _controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _controller.text.length,
+      );
+    }
+  }
+
+  @override
   void dispose() {
+    if (widget.trace != null) WidgetsBinding.instance.removeObserver(this);
     _shortcutsPageController.dispose();
     _debounce?.cancel();
     _focusNode.removeListener(_onFocusChanged);
@@ -103,14 +128,18 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
     super.dispose();
   }
 
-  void _onFocusChanged() async {
-    if (_focusNode.hasFocus) {
-      if (_state != NewTabState.focused) {
-        setState(() => _state = NewTabState.focused);
-      }
-    } else if (_state != NewTabState.idle && _controller.text.trim().isEmpty) {
-      setState(() => _state = NewTabState.idle);
+  void _onFocusChanged() {
+    if (_focusNode.hasFocus && !_requestedRecents) {
+      _requestedRecents = true;
+      unawaited(_loadRecentSearches());
     }
+    final next =
+        _controller.text.isNotEmpty
+            ? NewTabState.typing
+            : _focusNode.hasFocus
+            ? NewTabState.focused
+            : NewTabState.idle;
+    if (_state != next) setState(() => _state = next);
   }
 
   Future<void> _loadRecentSearches() async {
@@ -121,6 +150,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
 
   void _onTextChanged(String value) {
     _debounce?.cancel();
+    if (value.isNotEmpty) widget.trace?.mark(NewTabMark.firstEdit);
     final text = value.trim();
     if (text.isEmpty) {
       setState(() {
@@ -134,12 +164,15 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
       _state = NewTabState.typing;
       _typingLoading = true;
     });
-    _debounce = Timer(const Duration(milliseconds: 180), () => _fetchSuggestions(text));
+    _debounce = Timer(
+      const Duration(milliseconds: 180),
+      () => _fetchSuggestions(text),
+    );
   }
 
   Future<void> _fetchSuggestions(String text) async {
     final results = await BrowserSearchService.fetchSuggestions(text);
-    if (!mounted) return;
+    if (!mounted || _controller.text.trim() != text) return;
     setState(() {
       _suggestions = results;
       _typingLoading = false;
@@ -149,6 +182,8 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
   void _submit([String? override]) {
     final query = (override ?? _controller.text).trim();
     if (query.isEmpty) return;
+    widget.trace?.mark(NewTabMark.submit);
+    _debounce?.cancel();
     BrowserSearchService.saveSearch(query);
     setState(() => _state = NewTabState.idle);
     _controller.clear();
@@ -168,68 +203,13 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
     _focusNode.requestFocus();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    switch (_state) {
-      case NewTabState.typing:
-      case NewTabState.focused:
-        return _buildInputView(context);
-      case NewTabState.idle:
-        return _buildIdleView(context);
-    }
-  }
-
   Color get _surface => const Color(0xFF0F172A);
   Color get _card => const Color(0xFF1E293B);
 
-  // ── Shared top chrome (tabs / overflow) ───────────────────────────────────
-  Widget _buildTopBar(BuildContext context, {Color? bg}) {
-    final count = widget.tabCount;
-    return Container(
-      color: bg ?? const Color(0xFF0B1120),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: 'Makaw Home',
-            icon: const Icon(Icons.home_rounded, color: Colors.white70, size: 22),
-            onPressed: widget.onGoHome,
-          ),
-          InkWell(
-            onTap: widget.onShowTabs,
-            customBorder: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.white38, width: 1.5),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                count == 0 ? '+' : '$count',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _buildChromeSearchBar(context),
-          ),
-          const SizedBox(width: 4),
-          IconButton(
-            tooltip: 'Menu',
-            icon: const Icon(Icons.more_horiz, color: Colors.white),
-            onPressed: widget.onOpenMenu,
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ── IDLE ──────────────────────────────────────────────────────────────────
-  Widget _buildIdleView(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     final desktop = widget.isDesktop;
+    final idle = _state == NewTabState.idle;
     return ColoredBox(
       color: _surface,
       child: Material(
@@ -237,31 +217,112 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
         child: SafeArea(
           child: Column(
             children: [
-              _buildTopBar(context),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: desktop ? 48 : 20,
-                    vertical: desktop ? 16 : 8,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(height: 6),
-                      _buildShortcutsGrid(context),
-                      if (widget.newsFeedService != null) ...[
-                        const SizedBox(height: 24),
-                        _buildDiscoverHeader(context),
-                        const SizedBox(height: 14),
-                        DiscoverNewsFeedWidget(
-                          service: widget.newsFeedService!,
-                          onArticleSelected: _openArticle,
+              Container(
+                color: const Color(0xFF0B1120),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: idle ? 'Makaw Home' : 'Back',
+                      icon: Icon(
+                        idle ? Icons.home_rounded : Icons.close,
+                        color: Colors.white70,
+                      ),
+                      onPressed:
+                          idle
+                              ? widget.onGoHome
+                              : _state == NewTabState.typing
+                              ? _clearTyping
+                              : _exitInput,
+                    ),
+                    if (idle && !desktop)
+                      TextButton(
+                        onPressed: widget.onShowTabs,
+                        child: Text(
+                          widget.tabCount == 0 ? '+' : '${widget.tabCount}',
                         ),
-                      ],
-                      const SizedBox(height: 20),
-                    ],
-                  ),
+                      ),
+                    // Key the direct Row child: the field and IME connection must
+                    // survive the tab counter disappearing when focus changes.
+                    Expanded(
+                      key: const ValueKey('address'),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: _card,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: TextField(
+                          key: const ValueKey('nt-omnibox-field'),
+                          controller: _controller,
+                          focusNode: _focusNode,
+                          autofocus: widget.autofocus && !desktop,
+                          onChanged: _onTextChanged,
+                          onSubmitted: (_) => _submit(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                          ),
+                          textInputAction: TextInputAction.go,
+                          decoration: const InputDecoration(
+                            icon: Icon(
+                              Icons.search,
+                              size: 18,
+                              color: Colors.white54,
+                            ),
+                            hintText: 'Search Google or type a URL',
+                            hintStyle: TextStyle(
+                              color: Colors.white54,
+                              fontSize: 13,
+                            ),
+                            border: InputBorder.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (!idle && !desktop)
+                      IconButton(
+                        tooltip: 'New tab',
+                        onPressed: widget.onNewTab,
+                        icon: const Icon(Icons.add, color: Colors.white70),
+                      ),
+                    if (idle || desktop)
+                      IconButton(
+                        tooltip: 'Menu',
+                        onPressed: widget.onOpenMenu,
+                        icon: const Icon(Icons.more_horiz, color: Colors.white),
+                      ),
+                  ],
                 ),
+              ),
+              Expanded(
+                child: switch (_state) {
+                  NewTabState.focused => _buildRecentSearchesList(context),
+                  NewTabState.typing => _buildSuggestionsList(context),
+                  NewTabState.idle => SingleChildScrollView(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: desktop ? 48 : 20,
+                      vertical: desktop ? 16 : 8,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 6),
+                        _buildShortcutsGrid(context),
+                        if (widget.newsFeedService != null) ...[
+                          const SizedBox(height: 24),
+                          _buildDiscoverHeader(context),
+                          const SizedBox(height: 14),
+                          DiscoverNewsFeedWidget(
+                            service: widget.newsFeedService!,
+                            onArticleSelected: _openArticle,
+                          ),
+                        ],
+                        const SizedBox(height: 20),
+                      ],
+                    ),
+                  ),
+                },
               ),
             ],
           ),
@@ -295,43 +356,6 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
     );
   }
 
-  void _focusOmnibox() {
-    setState(() => _state = NewTabState.focused);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNode.requestFocus();
-    });
-  }
-
-  Widget _buildChromeSearchBar(BuildContext context) {
-    return InkWell(
-      onTap: _focusOmnibox,
-      borderRadius: BorderRadius.circular(24),
-      child: Container(
-        height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: _card,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: Colors.white.withOpacity(0.16)),
-        ),
-        child: const Row(
-          children: [
-            Icon(Icons.search, color: Colors.white38, size: 18),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Search Google or type a URL',
-                style: TextStyle(color: Colors.white54, fontSize: 13),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildShortcutsGrid(BuildContext context) {
     final allTiles = <Widget>[
       for (final s in widget.shortcuts)
@@ -350,14 +374,11 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
     }
 
     if (pages.length <= 1) {
-      return Wrap(
-        spacing: 18,
-        runSpacing: 14,
-        children: pages[0],
-      );
+      return Wrap(spacing: 18, runSpacing: 14, children: pages[0]);
     }
 
-    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final isLandscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
     final gridHeight = isLandscape ? 190.0 : 280.0;
     final safePageIndex = _shortcutsPageIndex.clamp(0, pages.length - 1);
 
@@ -394,95 +415,15 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
               height: 6,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(3),
-                color: safePageIndex == idx
-                    ? const Color(0xFF00A7C2)
-                    : Colors.white24,
+                color:
+                    safePageIndex == idx
+                        ? const Color(0xFF00A7C2)
+                        : Colors.white24,
               ),
             ),
           ),
         ),
       ],
-    );
-  }
-
-  // ── FOCUSED ───────────────────────────────────────────────────────────────
-  Widget _buildInputView(BuildContext context) {
-    final typing = _state == NewTabState.typing;
-    return ColoredBox(
-      color: _surface,
-      child: Material(
-        color: Colors.transparent,
-        child: SafeArea(
-          child: Column(
-            children: [
-              _buildInputHeader(context),
-              Expanded(
-                child: typing
-                    ? _buildSuggestionsList(context)
-                    : _buildRecentSearchesList(context),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // Header with the omnibox centered in it. The same TextField (stable key)
-  // survives the focused <-> typing transition so the soft keyboard never drops.
-  Widget _buildInputHeader(BuildContext context) {
-    final typing = _state == NewTabState.typing;
-    return Container(
-      color: const Color(0xFF0B1120),
-      padding: const EdgeInsets.fromLTRB(4, 2, 12, 10),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: 'Back',
-            icon: const Icon(Icons.close, color: Colors.white70),
-            onPressed: typing ? _clearTyping : _exitInput,
-          ),
-          Expanded(
-            child: Container(
-              height: 46,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: _card,
-                borderRadius: BorderRadius.circular(23),
-                border: Border.all(color: Colors.white.withOpacity(0.12)),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.search, color: Colors.white.withOpacity(0.4), size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('nt-omnibox-field'),
-                      controller: _controller,
-                      focusNode: _focusNode,
-                      onChanged: _onTextChanged,
-                      onSubmitted: (_) => _submit(),
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                      textInputAction: TextInputAction.go,
-                      decoration: InputDecoration(
-                        hintText: 'Search Google or type a URL',
-                        hintStyle: TextStyle(color: Colors.white.withOpacity(0.35), fontSize: 14),
-                        border: InputBorder.none,
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'New tab',
-                    icon: const Icon(Icons.add, color: Colors.white70, size: 20),
-                    onPressed: widget.onNewTab,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -517,18 +458,29 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
               padding: const EdgeInsets.symmetric(vertical: 16),
               child: Text(
                 'Your recent searches will show up here.',
-                style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 13),
+                style: TextStyle(
+                  color: Colors.white.withOpacity(0.4),
+                  fontSize: 13,
+                ),
               ),
             )
           else
             ..._recentSearches.map(
               (r) => ListTile(
-                leading: const Icon(Icons.history, color: Colors.white54, size: 20),
+                leading: const Icon(
+                  Icons.history,
+                  color: Colors.white54,
+                  size: 20,
+                ),
                 title: Text(
                   r.query,
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                 ),
-                trailing: const Icon(Icons.north_west, color: Colors.white38, size: 18),
+                trailing: const Icon(
+                  Icons.north_west,
+                  color: Colors.white38,
+                  size: 18,
+                ),
                 onTap: () => _submit(r.query),
               ),
             ),
@@ -549,7 +501,10 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
               child: SizedBox(
                 width: 22,
                 height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white38),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  color: Colors.white38,
+                ),
               ),
             ),
           )
@@ -568,7 +523,9 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
             (s) => ListTile(
               dense: true,
               leading: Icon(
-                s.kind == SearchSuggestionKind.recent ? Icons.history : Icons.search,
+                s.kind == SearchSuggestionKind.recent
+                    ? Icons.history
+                    : Icons.search,
                 color: Colors.white54,
                 size: 20,
               ),
@@ -576,19 +533,22 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView> {
                 s.query,
                 style: const TextStyle(color: Colors.white, fontSize: 14),
               ),
-              subtitle: s.kind == SearchSuggestionKind.recent
-                  ? null
-                  : Text(
-                      'google.com',
-                      style: TextStyle(color: Colors.white.withOpacity(0.35), fontSize: 11),
-                    ),
+              subtitle:
+                  s.kind == SearchSuggestionKind.recent
+                      ? null
+                      : Text(
+                        'google.com',
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.35),
+                          fontSize: 11,
+                        ),
+                      ),
               onTap: () => _submit(s.query),
             ),
           ),
       ],
     );
   }
-
 }
 
 class _ShortcutTile extends StatelessWidget {
@@ -604,9 +564,9 @@ class _ShortcutTile extends StatelessWidget {
   }) : isEdit = false;
 
   const _ShortcutTile.edit({required this.onTap})
-      : label = null,
-        url = null,
-        isEdit = true;
+    : label = null,
+      url = null,
+      isEdit = true;
 
   @override
   Widget build(BuildContext context) {
@@ -627,9 +587,14 @@ class _ShortcutTile extends StatelessWidget {
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: Colors.white.withOpacity(0.08)),
               ),
-              child: isEdit
-                  ? const Icon(Icons.edit_outlined, color: Color(0xFF60A5FA), size: 22)
-                  : _SiteIcon(url: url!, label: label!),
+              child:
+                  isEdit
+                      ? const Icon(
+                        Icons.edit_outlined,
+                        color: Color(0xFF60A5FA),
+                        size: 22,
+                      )
+                      : _SiteIcon(url: url!, label: label!),
             ),
             const SizedBox(height: 10),
             Text(
@@ -658,11 +623,20 @@ class _SiteIcon extends StatelessWidget {
     final uri = Uri.tryParse(url.startsWith('http') ? url : 'https://$url');
     final host = uri?.host.isNotEmpty == true ? uri!.host : label;
     final displayHost = host.toUpperCase();
-    final letter = displayHost.isNotEmpty ? displayHost[0] : (label.isNotEmpty ? label[0].toUpperCase() : '?');
+    final letter =
+        displayHost.isNotEmpty
+            ? displayHost[0]
+            : (label.isNotEmpty ? label[0].toUpperCase() : '?');
     final palette = [
-      const Color(0xFF00635D), const Color(0xFF1E5B87), const Color(0xFF5C2B86),
-      const Color(0xFF7A4E00), const Color(0xFF6B5B00), const Color(0xFF00703C),
-      const Color(0xFF90140F), const Color(0xFF6B1F54), const Color(0xFF0062A3),
+      const Color(0xFF00635D),
+      const Color(0xFF1E5B87),
+      const Color(0xFF5C2B86),
+      const Color(0xFF7A4E00),
+      const Color(0xFF6B5B00),
+      const Color(0xFF00703C),
+      const Color(0xFF90140F),
+      const Color(0xFF6B1F54),
+      const Color(0xFF0062A3),
     ];
     final color = palette[displayHost.hashCode.abs() % palette.length];
 
@@ -686,7 +660,8 @@ class _SiteIcon extends StatelessWidget {
     if (host.isEmpty) return fallbackLetter();
 
     final targetUrl = url.startsWith('http') ? url : 'https://$url';
-    final faviconUrl = 'https://www.google.com/s2/favicons?sz=128&domain_url=${Uri.encodeComponent(targetUrl)}';
+    final faviconUrl =
+        'https://www.google.com/s2/favicons?sz=128&domain_url=${Uri.encodeComponent(targetUrl)}';
 
     return Container(
       width: 36,

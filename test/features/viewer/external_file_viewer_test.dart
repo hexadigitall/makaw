@@ -1,0 +1,172 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:makaw/features/viewer/presentation/external_file_viewer.dart';
+import 'package:makaw/features/viewer/presentation/pages/text_viewer_page.dart';
+import 'package:xml/xml.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.hexadigitall.makaw/external_file');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  var finishes = 0;
+  setUp(() {
+    finishes = 0;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemNavigator.pop') finishes++;
+      return null;
+    });
+  });
+  tearDown(() {
+    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    messenger.setMockMethodCallHandler(channel, null);
+  });
+
+  test('every advertised MIME resolves on the non-launcher Activity', () {
+    final manifest = XmlDocument.parse(
+      File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+    );
+    final activities = manifest.findAllElements('activity');
+    final declared = <String>{};
+    for (final activity in activities) {
+      for (final filter in activity.findElements('intent-filter')) {
+        final actions = filter
+            .findElements('action')
+            .map((e) => e.getAttribute('android:name'));
+        if (actions.contains('android.intent.action.MAIN')) {
+          expect(activity.getAttribute('android:name'), '.MainActivity');
+        }
+        if (!actions.contains('android.intent.action.VIEW')) continue;
+        expect(activity.getAttribute('android:name'), '.ExternalFileActivity');
+        expect(activity.getAttribute('android:launchMode'), 'standard');
+        expect(activity.getAttribute('android:excludeFromRecents'), 'true');
+        final data = filter.findElements('data');
+        expect(
+          data.map((e) => e.getAttribute('android:scheme')),
+          containsAll(['file', 'content']),
+        );
+        declared.addAll(
+          data
+              .map((e) => e.getAttribute('android:mimeType'))
+              .whereType<String>(),
+        );
+      }
+    }
+    const types = {
+      'application/pdf': AttachmentFormat.pdf,
+      'application/epub+zip': AttachmentFormat.epub,
+      'application/msword': AttachmentFormat.word,
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+          AttachmentFormat.wordXml,
+      'application/vnd.oasis.opendocument.text': AttachmentFormat.openDocument,
+      'application/rtf': AttachmentFormat.richText,
+      'text/rtf': AttachmentFormat.richText,
+      'text/plain': AttachmentFormat.plainText,
+      'image/*': AttachmentFormat.image,
+      'audio/*': AttachmentFormat.audio,
+      'video/*': AttachmentFormat.video,
+    };
+    expect(declared, types.keys.toSet());
+    for (final entry in types.entries) {
+      expect(
+        AttachmentFormat.forMime(entry.key.replaceFirst('*', 'example')),
+        entry.value,
+      );
+    }
+    expect(
+      AttachmentFormat.forMime('TEXT/PLAIN; charset=utf-8'),
+      AttachmentFormat.plainText,
+    );
+    expect(AttachmentFormat.forMime('image/svg+xml'), AttachmentFormat.svg);
+    expect(AttachmentFormat.audio.stagingSuffix, isNull);
+    expect(AttachmentFormat.video.stagingSuffix, isNull);
+  });
+
+  testWidgets(
+    'chooser delivery opens a single reader; Back dismisses its menu before finishing',
+    (tester) async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'describe') {
+          return {
+            'mime': 'text/plain',
+            'uri': 'content://fixture/opaque-id',
+            'title': 'Example without suffix',
+          };
+        }
+        expect(call.arguments, {'suffix': 'txt'});
+        return 'test/fixtures/external-reader.txt';
+      });
+      await tester.pumpWidget(const ExternalFileViewerApp());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(TextViewerPage), findsOneWidget);
+      final nav = tester.state<NavigatorState>(find.byType(Navigator));
+      expect(nav.canPop(), isFalse);
+      await tester.tap(find.byTooltip('Reader Options'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(nav.canPop(), isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(TextViewerPage), findsOneWidget);
+      expect(finishes, 0);
+      await tester.binding.handlePopRoute();
+      expect(finishes, 1);
+      // An external reader's visible toolbar exit must also be discoverable
+      // by TalkBack and close this Activity, not the launcher workspace.
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pump();
+      expect(finishes, 2);
+      expect(calls, ['describe', 'stage']);
+    },
+  );
+
+  testWidgets(
+    'Back during preparation and toolbar close on denied grant both finish the viewer',
+    (tester) async {
+      final pending = Completer<Object?>();
+      messenger.setMockMethodCallHandler(channel, (_) => pending.future);
+      await tester.pumpWidget(const ExternalFileViewerApp());
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      expect(finishes, 1);
+      pending.completeError(
+        PlatformException(code: 'unreadable', message: 'Access expired.'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Access expired.'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      expect(finishes, 2);
+    },
+  );
+
+  testWidgets(
+    'unsupported is a closeable error, never another chooser or Home',
+    (tester) async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return {
+          'mime': 'application/unknown',
+          'uri': 'content://fixture/1',
+          'title': 'Looks like a PDF.pdf',
+        };
+      });
+      await tester.pumpWidget(const ExternalFileViewerApp());
+      await tester.pumpAndSettle();
+      expect(find.text('Unsupported file type.'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      expect(finishes, 1);
+      expect(calls, ['describe']);
+    },
+  );
+}

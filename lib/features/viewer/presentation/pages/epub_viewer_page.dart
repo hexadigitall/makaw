@@ -367,12 +367,14 @@ class EpubReaderWidget extends StatefulWidget {
   final String filePath;
   final String title;
   final VoidCallback? onClose;
+  final bool temporary; // A borrowed attachment has no durable reading-state key.
 
   const EpubReaderWidget({
     super.key,
     required this.filePath,
     this.title = '',
     this.onClose,
+    this.temporary = false,
   });
 
   @override
@@ -439,6 +441,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
   }
 
   Future<void> _savePosition() async {
+    if (widget.temporary) return;
     final total = _book?.chapters.length ?? 1;
     final current = _chapterIdx + 1;
     final chFrac = _paginatedMode && _totalPagesInChapter > 1
@@ -517,7 +520,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
         return;
       }
 
-      final savedState = await DocumentStateService.getState(widget.filePath);
+      final savedState = widget.temporary ? null : await DocumentStateService.getState(widget.filePath);
       var restoredIdx = 0;
       if (savedState != null && parsed.chapters.isNotEmpty) {
         restoredIdx = (savedState.currentPage - 1).clamp(0, parsed.chapters.length - 1);
@@ -527,7 +530,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
       }
       try {
         final prefs = await SharedPreferences.getInstance();
-        final rawPref = prefs.getString('doc_pos_${widget.filePath.hashCode}');
+        final rawPref = widget.temporary ? null : prefs.getString('doc_pos_${widget.filePath.hashCode}');
         if (rawPref != null && parsed.chapters.isNotEmpty) {
           final map = jsonDecode(rawPref) as Map<String, dynamic>;
           if (savedState == null) {
@@ -545,7 +548,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
             _bookmarks = (map['bookmarks'] as List).whereType<int>().toList();
           }
         }
-        final rawHl = prefs.getString('epub_hl_${widget.filePath.hashCode}');
+        final rawHl = widget.temporary ? null : prefs.getString('epub_hl_${widget.filePath.hashCode}');
         if (rawHl != null) {
           final list = jsonDecode(rawHl) as List;
           _highlights = list.whereType<Map<String, dynamic>>().map(_EpubHighlight.fromJson).toList();
@@ -1719,7 +1722,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
     final headerSubFg = _isLightPaper ? const Color(0xFF4F46E5) : const Color(0xFFA78BFA);
     final isBookmarked = _bookmarks.contains(_chapterIdx);
 
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: _surfaceBg,
       body: Stack(
         children: [
@@ -1797,7 +1800,8 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                     children: [
                       IconButton(
                         icon: Icon(Icons.arrow_back_rounded, color: headerFg),
-                        onPressed: widget.onClose ?? () => Navigator.of(context).pop(),
+                        tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                        onPressed: widget.temporary && _selectedQuote.isNotEmpty ? () => setState(() => _selectedQuote = '') : widget.onClose ?? () => Navigator.of(context).pop(),
                       ),
                       Expanded(
                         child: GestureDetector(
@@ -2010,6 +2014,10 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
         ],
       ),
     );
+    if (!widget.temporary) return page;
+    return PopScope(canPop: _selectedQuote.isEmpty, onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) setState(() => _selectedQuote = '');
+    }, child: page);
   }
 
   Widget _selToolBtn(IconData icon, String label, VoidCallback onTap) => InkWell(
@@ -2047,7 +2055,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                 style: const TextStyle(color: Colors.white70, fontSize: 13.5),
               ),
               const SizedBox(height: 14),
-              ElevatedButton.icon(
+              if (!widget.temporary) ElevatedButton.icon(
                 onPressed: () => OpenFilex.open(widget.filePath),
                 icon: const Icon(Icons.open_in_new_rounded, size: 18),
                 label: const Text('Open Externally'),

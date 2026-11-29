@@ -1,5 +1,3 @@
-import 'package:flutter/widgets.dart';
-
 class BrowserTab {
   final int id;
   String url;
@@ -8,7 +6,6 @@ class BrowserTab {
   String? snapshotPath;
   List<String> historyStack;
   int historyIndex;
-  final GlobalKey webViewKey = GlobalKey();
 
   BrowserTab({
     required this.id,

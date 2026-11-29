@@ -49,8 +49,9 @@ class MakawPdfViewerPage extends StatefulWidget {
   final String filePath;
   final String title;
   final VoidCallback? onClose;
+  final bool temporary; // A borrowed attachment has no durable reading-state key.
 
-  const MakawPdfViewerPage({super.key, required this.filePath, this.title = '', this.onClose});
+  const MakawPdfViewerPage({super.key, required this.filePath, this.title = '', this.onClose, this.temporary = false});
 
   @override
   State<MakawPdfViewerPage> createState() => _MakawPdfViewerPageState();
@@ -150,6 +151,7 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
   bool _positionRestored = false;
 
   Future<void> _restorePosition() async {
+    if (widget.temporary) return;
     if (_positionRestored) return;
     _positionRestored = true;
     try {
@@ -208,6 +210,7 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
   }
 
   Future<void> _savePosition() async {
+    if (widget.temporary) return;
     try {
       final progress = _fileProgress > 0
           ? _fileProgress
@@ -247,11 +250,13 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
   }
 
   Future<void> _saveBookmarks() async {
+    if (widget.temporary) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('pdf_bm_${widget.filePath.hashCode}', jsonEncode(_bookmarks));
   }
 
   Future<void> _loadBookmarks() async {
+    if (widget.temporary) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final data = prefs.getString('pdf_bm_${widget.filePath.hashCode}');
@@ -393,13 +398,13 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
         appBar: AppBar(
           title: Text(widget.title, style: const TextStyle(fontSize: 14)),
           backgroundColor: _kCard,
-          leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: widget.onClose ?? () => Navigator.pop(context)),
+          leading: IconButton(tooltip: MaterialLocalizations.of(context).backButtonTooltip, icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _hasAttachmentOverlay ? _dismissAttachmentOverlay : widget.onClose ?? () => Navigator.pop(context)),
         ),
         body: const Center(child: Text('File not found', style: TextStyle(color: Colors.white54))),
       );
     }
 
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: _kDark,
       body: Builder(
         builder: (context) {
@@ -583,6 +588,20 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
         },
       ),
     );
+    if (!widget.temporary) return page;
+    return PopScope(canPop: !_hasAttachmentOverlay, onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) _dismissAttachmentOverlay();
+    }, child: page);
+  }
+
+  bool get _hasAttachmentOverlay => widget.temporary &&
+      (_showTtsHud || _showSelectionMenu || _showSidebar || _isSearchActive);
+
+  void _dismissAttachmentOverlay() {
+    if (_showTtsHud) { _dismissTtsHud(); }
+    else if (_showSelectionMenu) { _clearSelectionAndMenu(); }
+    else if (_showSidebar) { setState(() => _showSidebar = false); }
+    else if (_isSearchActive) { _toggleSearch(); }
   }
 
   // ── Top Bar ────────────────────────────────────────────────────────────
@@ -609,7 +628,8 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                       const SizedBox(width: 4),
                       IconButton(
                         icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 20),
-                        onPressed: widget.onClose ?? () => Navigator.pop(context),
+                        tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                        onPressed: _hasAttachmentOverlay ? _dismissAttachmentOverlay : widget.onClose ?? () => Navigator.pop(context),
                         splashRadius: 20,
                       ),
                       const SizedBox(width: 4),

@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/download_manager_provider.dart';
 import '../providers/download_service.dart';
 
-class DownloadsWidget extends ConsumerStatefulWidget {
+class DownloadsWidget extends ConsumerWidget {
   final void Function(String url, String filename, String? savePath) onOpenDownload;
   final void Function(String url, String filename, String? savePath) onOpenLocation;
 
@@ -15,50 +15,23 @@ class DownloadsWidget extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<DownloadsWidget> createState() => _DownloadsWidgetState();
-}
-
-class _DownloadsWidgetState extends ConsumerState<DownloadsWidget> {
-  DownloadService? _manager;
-
-  @override
-  void initState() {
-    super.initState();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final mgr = ref.read(downloadServiceProvider);
-    if (mgr != null && mgr != _manager) {
-      _manager?.removeListener(_onChanged);
-      _manager = mgr;
-      _manager!.addListener(_onChanged);
-    }
-  }
-
-  @override
-  void dispose() {
-    _manager?.removeListener(_onChanged);
-    super.dispose();
-  }
-
-  void _onChanged() {
-    if (mounted) setState(() {});
-  }
-
-  DownloadService? get _mgr => _manager;
-
-  @override
-  Widget build(BuildContext context) {
-    final mgr = _mgr;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mgr = ref.watch(downloadServiceProvider);
     if (mgr == null) {
       return const Center(
         child: Text('Download manager not available', style: TextStyle(color: Color(0xFF94A3B8))),
       );
     }
 
+    return ListenableBuilder(
+      listenable: mgr,
+      builder: (context, _) => _buildList(context, mgr),
+    );
+  }
+
+  Widget _buildList(BuildContext context, DownloadService mgr) {
     final dl = mgr.downloads;
+    final paused = dl.where((d) => d.state == DownloadState.paused).toList();
     return Column(
       children: [
         _buildHeader(context, mgr),
@@ -71,6 +44,10 @@ class _DownloadsWidgetState extends ConsumerState<DownloadsWidget> {
                     if (mgr.activeDownloads.isNotEmpty) ...[
                       _buildSectionLabel('Active (${mgr.activeDownloads.length})'),
                       ...mgr.activeDownloads.map((d) => _buildDownloadItem(context, d, mgr)),
+                    ],
+                    if (paused.isNotEmpty) ...[
+                      _buildSectionLabel('Paused (${paused.length})'),
+                      ...paused.map((d) => _buildDownloadItem(context, d, mgr)),
                     ],
                     if (mgr.completedDownloads.isNotEmpty) ...[
                       _buildSectionLabel('Completed (${mgr.completedDownloads.length})'),
@@ -98,7 +75,7 @@ class _DownloadsWidgetState extends ConsumerState<DownloadsWidget> {
         children: [
           Container(
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: const Color(0xFFFB923C).withOpacity(0.15), borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(color: const Color(0xFFFB923C).withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
             child: const Icon(Icons.download, color: Color(0xFFFB923C), size: 22),
           ),
           const SizedBox(width: 12),
@@ -117,8 +94,8 @@ class _DownloadsWidgetState extends ConsumerState<DownloadsWidget> {
           if (mgr.completedDownloads.isNotEmpty)
             TextButton(
               onPressed: mgr.clearCompleted,
-              child: const Text('Clear', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
               style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 28)),
+              child: const Text('Clear completed history', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
             ),
         ],
       ),
@@ -152,7 +129,7 @@ class _DownloadsWidgetState extends ConsumerState<DownloadsWidget> {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: canOpen ? () => widget.onOpenDownload(item.url, item.filename, item.savePath) : null,
+        onTap: canOpen ? () => onOpenDownload(item.url, item.filename, item.savePath) : null,
         borderRadius: BorderRadius.circular(10),
         child: Container(
           margin: const EdgeInsets.only(bottom: 6),
@@ -279,23 +256,23 @@ class _DownloadsWidgetState extends ConsumerState<DownloadsWidget> {
       case DownloadState.downloading:
         return _smallBtn(Icons.pause, 'Pause', () => mgr.pause(item));
       case DownloadState.queued:
-        return _smallBtn(Icons.close, 'Remove', () => mgr.remove(item));
+        return _smallBtn(Icons.close, 'Cancel download', () => mgr.cancel(item));
       case DownloadState.paused:
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             _smallBtn(Icons.play_arrow, 'Resume', () => mgr.resume(item)),
             const SizedBox(width: 4),
-            _smallBtn(Icons.close, 'Remove', () => mgr.remove(item)),
+            _smallBtn(Icons.close, 'Cancel download', () => mgr.cancel(item)),
           ],
         );
       case DownloadState.completed:
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _smallBtn(Icons.folder_open, 'Open location', () => widget.onOpenLocation(item.url, item.filename, item.savePath)),
+            _smallBtn(Icons.folder_open, 'Open location', () => onOpenLocation(item.url, item.filename, item.savePath)),
             const SizedBox(width: 4),
-            _smallBtn(Icons.delete_outline, 'Remove', () => mgr.remove(item)),
+            _smallBtn(Icons.clear, 'Remove from history (keep file)', () => mgr.removeFromHistory(item)),
           ],
         );
       case DownloadState.failed:
@@ -304,7 +281,7 @@ class _DownloadsWidgetState extends ConsumerState<DownloadsWidget> {
           children: [
             _smallBtn(Icons.refresh, 'Retry', () => mgr.retry(item)),
             const SizedBox(width: 4),
-            _smallBtn(Icons.close, 'Remove', () => mgr.remove(item)),
+            _smallBtn(Icons.clear, 'Remove from history', () => mgr.removeFromHistory(item)),
           ],
         );
     }
@@ -312,7 +289,7 @@ class _DownloadsWidgetState extends ConsumerState<DownloadsWidget> {
 
   Widget _smallBtn(IconData icon, String tooltip, VoidCallback? onPressed) {
     return SizedBox(
-      width: 36, height: 36,
+      width: 48, height: 48,
       child: IconButton(
         icon: Icon(icon, size: 16, color: const Color(0xFF94A3B8)),
         onPressed: onPressed,
