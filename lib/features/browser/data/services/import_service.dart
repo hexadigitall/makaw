@@ -1,5 +1,7 @@
 import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
+
 import 'password_service.dart';
 
 class ImportResult {
@@ -18,7 +20,10 @@ class ImportResult {
     final parts = <String>[];
     if (bookmarksImported > 0) parts.add('$bookmarksImported bookmarks');
     if (passwordsImported > 0) parts.add('$passwordsImported passwords');
-    if (parts.isEmpty && errors.isEmpty) return 'Nothing imported';
+    if (parts.isEmpty) {
+      if (hasErrors) return errors.first;
+      return 'Nothing imported';
+    }
     final result = 'Imported ${parts.join(', ')}';
     if (hasErrors) return '$result (${errors.length} errors)';
     return result;
@@ -26,6 +31,11 @@ class ImportResult {
 }
 
 class ImportService {
+  ImportService({PasswordService? passwords})
+    : _passwords = passwords ?? passwordService;
+
+  final PasswordService _passwords;
+
   Future<ImportResult> pickAndImportBookmarks() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -40,6 +50,11 @@ class ImportService {
   }
 
   Future<ImportResult> pickAndImportPasswords() async {
+    if (_passwords.isLocked) {
+      return ImportResult(
+        errors: ['Passwords are locked. Unlock Passwords before importing.'],
+      );
+    }
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['csv'],
@@ -49,7 +64,7 @@ class ImportService {
     }
     final file = File(result.files.single.path!);
     final content = await file.readAsString();
-    return _parsePasswordsCsv(content);
+    return importPasswordsCsv(content);
   }
 
   ImportResult _parseBookmarksHtml(String html) {
@@ -78,38 +93,60 @@ class ImportService {
     return ImportResult(bookmarksImported: count, errors: errors);
   }
 
-  ImportResult _parsePasswordsCsv(String csv) {
+  Future<ImportResult> importPasswordsCsv(String csv) async {
+    if (_passwords.isLocked) {
+      return ImportResult(
+        errors: ['Passwords are locked. Unlock Passwords before importing.'],
+      );
+    }
     int count = 0;
     final errors = <String>[];
     final lines = csv.split('\n');
     if (lines.isEmpty) return ImportResult();
 
-    final headerLine = lines[0].trim().toLowerCase();
-    final headers = headerLine.split(',').map((s) => s.trim().replaceAll('"', '')).toList();
+    final rawHeader = lines[0].endsWith('\r')
+        ? lines[0].substring(0, lines[0].length - 1)
+        : lines[0];
+    final headers = _parseCsvLine(
+      rawHeader,
+    ).map((s) => s.trim().toLowerCase()).toList();
 
     final urlIdx = headers.indexWhere((h) => h == 'url' || h == 'site');
     final usernameIdx = headers.indexWhere((h) => h.contains('user'));
     final passwordIdx = headers.indexWhere((h) => h.contains('pass'));
 
     if (urlIdx < 0 || usernameIdx < 0 || passwordIdx < 0) {
-      return ImportResult(errors: ['Unrecognized CSV format. Expected columns: url, username, password']);
+      return ImportResult(
+        errors: [
+          'Unrecognized CSV format. Expected columns: url, username, password',
+        ],
+      );
     }
 
     for (int i = 1; i < lines.length; i++) {
-      final line = lines[i].trim();
-      if (line.isEmpty) continue;
+      final rawLine = lines[i].endsWith('\r')
+          ? lines[i].substring(0, lines[i].length - 1)
+          : lines[i];
+      if (rawLine.trim().isEmpty) continue;
       try {
-        final cols = _parseCsvLine(line);
+        final cols = _parseCsvLine(rawLine);
         final url = cols[urlIdx].trim();
         final username = cols[usernameIdx].trim();
-        final password = cols[passwordIdx].trim();
+        // Preserve exact password characters (including leading/trailing spaces).
+        final password = cols[passwordIdx];
         if (url.isNotEmpty && username.isNotEmpty && password.isNotEmpty) {
-          final domain = Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? url;
-          passwordService.importPassword(domain, url, username, password);
+          final parsedHost = Uri.tryParse(url)?.host ?? '';
+          final domain = parsedHost.isNotEmpty
+              ? parsedHost.replaceFirst('www.', '')
+              : url;
+          await _passwords.importPassword(domain, url, username, password);
           count++;
         }
+      } on PasswordVaultLockedException {
+        errors.add('Passwords were locked before import finished.');
+        break;
       } catch (e) {
-        errors.add('Error parsing line ${i + 1}: $e');
+        errors.add('Error importing line ${i + 1}: $e');
       }
     }
 
@@ -123,7 +160,12 @@ class ImportService {
     for (int i = 0; i < line.length; i++) {
       final char = line[i];
       if (char == '"') {
-        inQuotes = !inQuotes;
+        if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+          current.write('"');
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
       } else if (char == ',' && !inQuotes) {
         result.add(current.toString());
         current = StringBuffer();

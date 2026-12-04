@@ -1088,9 +1088,6 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   bool _homeInitialized = false;
   bool _typeViewFromHome = false;
   DateTime? _lastPopupToast;
-  String _pendingPasswordUrl = '';
-  String _pendingPasswordUsername = '';
-  String _pendingPasswordPassword = '';
   late final TextEditingController _urlController;
   late final TextEditingController _searchController;
 
@@ -1347,6 +1344,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Do NOT save on `inactive`: Windows fires it during startup, before the
     // saved screen has been restored, which would overwrite it with defaults.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      passwordService.lock();
+    }
     if (state == AppLifecycleState.paused) {
       _saveSession();
     }
@@ -1354,6 +1355,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       // Do NOT re-initialize shortcuts, feeds, or services — they persist in memory
     }
     if (state == AppLifecycleState.detached) {
+      passwordService.lock();
       _saveSession();
       MediaNotificationService.instance.hide();
     }
@@ -6130,7 +6132,14 @@ TappableIcon(
                     leading: Icon(Icons.lock, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), size: 20),
                     title: Text('Passwords', style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 14)),
                     trailing: Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), size: 20),
-                    onTap: () { Navigator.of(ctx2).pop(); _showPasswordSettings(); },
+                    onTap: () {
+                      Navigator.of(ctx2).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PasswordsPage(),
+                        ),
+                      );
+                    },
                   ),
                   ListTile(
                     dense: true,
@@ -6998,31 +7007,6 @@ TappableIcon(
         if (!view.attach(ctrl)) return;
         trace?.mark(NewTabMark.viewAttached);
 
-        ctrl.addJavaScriptHandler(handlerName: 'PasswordSaveChannel', callback: (args) {
-          if (!inFront()) return;
-          try {
-            final data = args.isNotEmpty ? jsonDecode(args[0] as String) as Map : {};
-            _pendingPasswordUrl = data['url'] ?? '';
-            _pendingPasswordUsername = data['username'] ?? '';
-            _pendingPasswordPassword = data['password'] ?? '';
-            if (_pendingPasswordUrl.isNotEmpty && _pendingPasswordPassword.isNotEmpty) {
-              _showSavePasswordDialog();
-            }
-          } catch (_) {}
-        });
-
-        ctrl.addJavaScriptHandler(handlerName: 'PasswordAutofillChannel', callback: (args) {
-          if (!inFront()) return;
-          try {
-            final data = args.isNotEmpty ? jsonDecode(args[0] as String) as Map : {};
-            final url = data['url'] as String? ?? '';
-            final domain = data['domain'] as String? ?? '';
-            if (domain.isNotEmpty) {
-              _autofillPassword(ctrl, url, domain);
-            }
-          } catch (_) {}
-        });
-
         if (!tab.incognito) {
           ctrl.addJavaScriptHandler(handlerName: 'MakawMediaSnifferChannel', callback: (args) {
             if (!view.isCurrent) return;
@@ -7309,7 +7293,6 @@ TappableIcon(
               .evaluateJavascript(source: _checkedScript('blocker', cbScript))
               .catchError((_) {});
         }
-        _injectPasswordScripts(ctrl, url.toString());
         _injectFilePickerScript(ctrl);
         if (!skipBlocker && !tab.incognito) {
           _injectMediaSnifferScript(ctrl);
@@ -7378,57 +7361,6 @@ TappableIcon(
   String _checkedScript(String name, String source) {
     return '(function(){try{eval(${jsonEncode(source)});}catch(e){'
         "console.log('MAKAW-SCRIPT-ERR $name: '+(e&&e.message?e.message:e));}})();";
-  }
-
-  void _injectPasswordScripts(InAppWebViewController c, String url) {
-    final escapedUrl = url.replaceAll("'", "\\'");
-    c.evaluateJavascript(source: _checkedScript('password-save', '''
-(function() {
-  if (window._makawPwdSave) return;
-  window._makawPwdSave = true;
-  document.addEventListener('submit', function(e) {
-    var f = e.target;
-    var pwd = f.querySelector('input[type="password"]');
-    if (!pwd || !pwd.value) return;
-    var user = f.querySelector('input[type="email"], input[name*="user"], input[name*="email"], input[name*="login"], input[type="text"]:not([type="hidden"])');
-    PasswordSaveChannel.postMessage(JSON.stringify({
-      username: user ? user.value : '',
-      password: pwd.value,
-      url: '$escapedUrl'
-    }));
-  });
-})();
-''')).catchError((_) {});
-
-    final domain = Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? '';
-    if (domain.isNotEmpty) {
-      c.evaluateJavascript(source: _checkedScript('password-autofill', '''
-try {
-  PasswordAutofillChannel.postMessage(JSON.stringify({
-    url: '$escapedUrl',
-    domain: '$domain'
-  }));
-} catch(e) {}
-''')).catchError((_) {});
-    }
-  }
-
-  void _autofillPassword(InAppWebViewController c, String url, String domain) async {
-    final entries = await passwordService.getForUrl(url);
-    if (entries.isEmpty) return;
-    final entry = entries.first;
-    final escUser = entry.username.replaceAll("'", "\\'").replaceAll('\n', '\\n');
-    final escPass = entry.password.replaceAll("'", "\\'").replaceAll('\n', '\\n');
-    c.evaluateJavascript(source: '''
-(function(u, p) {
-  var pwd = document.querySelector('input[type="password"]');
-  if (!pwd) return;
-  var f = pwd.closest('form');
-  if (!f) return;
-  var user = f.querySelector('input[type="email"], input[name*="user"], input[name*="email"], input[name*="login"], input[type="text"]:not([type="hidden"])');
-  if (user) { user.value = u; }
-  pwd.value = p;
-  })('$escUser', '$escPass');''').catchError((_) {});
   }
 
   void _injectFilePickerScript(InAppWebViewController c) {
@@ -7904,150 +7836,6 @@ try {
   if (document.body) obs.observe(document.body, {childList: true, subtree: true});
 })();
 ''')).catchError((_) {});
-  }
-
-  void _showSavePasswordDialog() {
-    final domain = Uri.tryParse(_pendingPasswordUrl)?.host ?? _pendingPasswordUrl;
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceElevated,
-        title: Text('Save Password?', style: TextStyle(color: Colors.white)),
-        content: Text('Save login for $domain?', style: TextStyle(color: kTextSecondary)),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _pendingPasswordUrl = '';
-              _pendingPasswordUsername = '';
-              _pendingPasswordPassword = '';
-            },
-            child: Text('Never', style: TextStyle(color: kTextSecondary)),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _pendingPasswordUrl = '';
-              _pendingPasswordUsername = '';
-              _pendingPasswordPassword = '';
-            },
-            child: Text('Not now', style: TextStyle(color: kTextSecondary)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF14B8A6)),
-            onPressed: () {
-              passwordService.save(
-                _pendingPasswordUrl,
-                _pendingPasswordUsername,
-                _pendingPasswordPassword,
-              );
-              Navigator.of(ctx).pop();
-              _pendingPasswordUrl = '';
-              _pendingPasswordUsername = '';
-              _pendingPasswordPassword = '';
-              _showToast('Password saved');
-            },
-            child: Text('Save', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showPasswordSettings() async {
-    final entries = await passwordService.getAll();
-    final fixedEntries = List<PasswordEntry>.from(entries);
-    if (!context.mounted) return;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: kSurfaceElevated,
-      isScrollControlled: true,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            return DraggableScrollableSheet(
-              initialChildSize: 0.8,
-              minChildSize: 0.4,
-              maxChildSize: 0.95,
-              expand: false,
-              builder: (ctx, scrollController) {
-                return Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          Text('Saved Passwords', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
-                          Spacer(),
-                          if (fixedEntries.isNotEmpty)
-                            TextButton(
-                              onPressed: () async {
-                                for (final e in fixedEntries) { await passwordService.delete(e.id); }
-                                setSheetState(() { fixedEntries.clear(); });
-                                _showToast('All passwords cleared');
-                              },
-                              child: Text('Clear All', style: TextStyle(color: Color(0xFFEF4444))),
-                            ),
-                          IconButton(
-                            icon: Icon(Icons.close, color: Colors.white),
-                            onPressed: () => Navigator.of(ctx).pop(),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (fixedEntries.isEmpty)
-                      Expanded(
-                        child: Center(
-                          child: Text('No saved passwords', style: TextStyle(color: kTextSecondary)),
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: ListView.builder(
-                          controller: scrollController,
-                          itemCount: fixedEntries.length,
-                          itemBuilder: (ctx, i) {
-                            final entry = fixedEntries[i];
-                            return ListTile(
-                              title: Text(entry.domain, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w500)),
-                              subtitle: Text(entry.username, style: TextStyle(color: kTextSecondary)),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    icon: Icon(Icons.copy, color: kTextSecondary, size: 18),
-                                    onPressed: () {
-                                      Navigator.of(ctx).pop();
-                                      _showToast('Password copied');
-                                    },
-                                  ),
-                                  IconButton(
-                                    icon: Icon(Icons.delete_outline, color: Color(0xFFEF4444), size: 18),
-                                    onPressed: () async {
-                                      await passwordService.delete(entry.id);
-                                      setSheetState(() {
-                                        fixedEntries.removeAt(i);
-                                      });
-                                    },
-                                  ),
-                                ],
-                              ),
-                              onTap: () {
-                                _showToast('Username: ${entry.username}');
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                );
-              },
-            );
-          },
-        );
-      },
-    );
   }
 
   Future<void> _showImportDialog() async {
