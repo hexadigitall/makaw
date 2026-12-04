@@ -157,23 +157,18 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
               ),
               child: const Icon(Icons.video_collection_outlined, color: _accent, size: 18),
             ),
-            const SizedBox(width: 12),
-            const Text(
-              'Media Library',
-              style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.bold, fontSize: 18),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'Media Library',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.bold, fontSize: 18),
+              ),
             ),
           ],
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded, color: Colors.white70),
-            tooltip: 'Refresh Media Library',
-            onPressed: () {
-              widget.musicService.scanAllSongs(force: true);
-              widget.videoService.scanAllVideos(force: true);
-              widget.imageService.scanAllImages();
-            },
-          ),
           IconButton(
             icon: const Icon(Icons.smart_display_rounded, color: Color(0xFF38BDF8)),
             tooltip: 'Open Video Tool',
@@ -184,7 +179,30 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
             tooltip: 'Open Music Tool',
             onPressed: widget.onOpenMusicPlayer,
           ),
-          const SizedBox(width: 8),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded, color: Colors.white70),
+            tooltip: 'Library options',
+            onSelected: (value) {
+              if (value == 'refresh') {
+                widget.musicService.scanAllSongs(force: true);
+                widget.videoService.scanAllVideos(force: true);
+                widget.imageService.scanAllImages();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem<String>(
+                value: 'refresh',
+                child: Row(
+                  children: [
+                    Icon(Icons.sync_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('Refresh Library'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: 4),
         ],
       ),
       body: SafeArea(

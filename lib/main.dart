@@ -1042,9 +1042,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   bool _drainingNav = false;
   ViewMode _viewMode = ViewMode.home;
   BrowserSubView _browserSubView = BrowserSubView.browsing;
-  bool get _isBrowserNewTab => !_isMakawHome && _browserSubView == BrowserSubView.newTab;
+  bool get _isRootHomeSurface => _viewMode == ViewMode.home && _currentView == 'browser';
+  bool get _isBrowserNewTab => !_isRootHomeSurface && _browserSubView == BrowserSubView.newTab;
   bool get _showHomeScreen => _viewMode == ViewMode.home || _viewMode == ViewMode.newTab;
-  bool get _isMakawHome => !_appRouteObserver.hasPushedRoutes && _viewMode == ViewMode.home && _currentView == 'browser';
+  bool get _isMakawHome => !_appRouteObserver.hasPushedRoutes && _isRootHomeSurface;
   bool _ready = false;
   bool _miniPlayerDismissed = false;
   int? _lastMusicSongId;
@@ -1148,7 +1149,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     // so Back returns straight to the active regular or Incognito tab.
     // Launching top-level tools from Makaw Home still returns to Makaw Home.
     final launchedFromBrowser =
-        _currentView == 'browser' && !_isMakawHome;
+        _currentView == 'browser' && !_isRootHomeSurface;
     final prevViewMode = _viewMode;
     final prevSubView = _browserSubView;
     final prevTabId = _activeBrowserTabId;
@@ -3623,7 +3624,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
             canPop: false,
             onPopInvokedWithResult: _handleRootBackPress,
             child: SafeArea(
-              bottom: !_isMakawHome,
+              bottom: !_isRootHomeSurface,
               child: _currentView == 'browser' ? _buildBrowserContent() : SizedBox.shrink(),
             ),
           ),
@@ -4805,7 +4806,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     }
 
     // Makaw Home: incognito toggle (left) | spacer | overflow (right). NO tab counter, NO omnibox pill.
-    if (_isMakawHome) {
+    if (_isRootHomeSurface) {
       return Container(
         color: headerBg,
         padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -5223,7 +5224,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   // ─── Browser Content ──────────────────────────────────────────────────────
 
   Widget _buildBrowserContent() {
-    final showDesktopChrome = _usesDesktopBrowser && !_isFullscreen && !_isMakawHome;
+    final showDesktopChrome = _usesDesktopBrowser && !_isFullscreen && !_isRootHomeSurface;
     Widget surface = _isBrowserNewTab
         ? ColoredBox(color: kSurfaceBase, child: _buildBrowserNewTabSurface())
         : _buildBrowsingSurface();
@@ -5450,13 +5451,13 @@ TappableIcon(
     // navigations never destroy/recreate platform views. Unmounting+remounting
     // them on every surface transition churns the inappwebview text-input
     // client and crashes on Windows ("view ID is null" attach storm).
-    if (_isMakawHome) {
+    if (_isRootHomeSurface) {
       return _buildHomeContent();
     }
 
     return Column(
       children: [
-        if (!_isFullscreen && !_isMakawHome) _buildBrowserHeader(),
+        if (!_isFullscreen && !_isRootHomeSurface) _buildBrowserHeader(),
         Expanded(
           child: BrowserActivePage(
             progress: progress / 100.0,

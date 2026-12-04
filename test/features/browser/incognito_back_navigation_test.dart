@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/features/browser/presentation/pages/browser_active_page.dart';
 import 'package:makaw/features/browser/presentation/pages/browser_new_tab_view.dart';
+import 'package:makaw/features/media/presentation/pages/media_library_page.dart';
 import 'package:makaw/features/portal/presentation/pages/makaw_home_portal_page.dart';
 import 'package:makaw/features/manager/presentation/pages/downloads_page.dart';
 import 'package:makaw/main.dart';
@@ -201,6 +202,65 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(systemCalls.where((c) => c == 'moveTaskToBack').length, 1);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Home -> Media Library transition never flashes Browser surface and hides bare refresh icon in header',
+    (tester) async {
+      await _bootApp(tester);
+      expect(find.byType(MakawHomePortalPage), findsOneWidget);
+      expect(find.byType(BrowserActivePage), findsNothing);
+      expect(find.byType(BrowserNewTabView), findsNothing);
+
+      tester
+          .widget<MakawHomePortalPage>(find.byType(MakawHomePortalPage))
+          .onNavigate('media');
+
+      // Pump through the 200ms fade transition: Browser chrome must NEVER mount underneath.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(BrowserActivePage), findsNothing);
+      expect(find.byType(BrowserNewTabView), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(BrowserActivePage), findsNothing);
+      expect(find.byType(BrowserNewTabView), findsNothing);
+      expect(find.byType(MediaLibraryPage), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaLibraryPage), findsOneWidget);
+      expect(find.byType(BrowserActivePage), findsNothing);
+      expect(find.byType(BrowserNewTabView), findsNothing);
+
+      // Media Library AppBar no longer renders a bare Browser-style refresh icon.
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byIcon(Icons.refresh_rounded),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byIcon(Icons.more_vert_rounded),
+        ),
+        findsOneWidget,
+      );
+
+      // Reverse fade back to Makaw Home must also stay isolated from Browser chrome.
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 75));
+      expect(find.byType(BrowserActivePage), findsNothing);
+      expect(find.byType(BrowserNewTabView), findsNothing);
+
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaLibraryPage), findsNothing);
+      expect(find.byType(MakawHomePortalPage), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
     },
