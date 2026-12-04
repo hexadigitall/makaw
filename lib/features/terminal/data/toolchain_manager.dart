@@ -2,15 +2,93 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-/// Status of a language/package toolchain probed on the current device.
+/// Execution target class for a Terminal session.
+enum ExecutionTargetPlatform {
+  windowsLocal,
+  linuxLocal,
+  macosLocal,
+  androidLocal,
+  wsl,
+  remote,
+  unknown,
+}
+
+/// Snapshot of the active Terminal session that owns a Developer Hub action.
+class TerminalExecutionTarget {
+  const TerminalExecutionTarget({
+    required this.sessionId,
+    required this.generation,
+    required this.platform,
+    required this.label,
+    required this.cwd,
+    required this.isAlive,
+  });
+
+  final int? sessionId;
+  final int? generation;
+  final ExecutionTargetPlatform platform;
+  final String label;
+  final String cwd;
+  final bool isAlive;
+
+  bool get supportsLocalManagedInstall =>
+      platform == ExecutionTargetPlatform.windowsLocal ||
+      platform == ExecutionTargetPlatform.linuxLocal ||
+      platform == ExecutionTargetPlatform.macosLocal;
+
+  bool get supportsNativeGitClone =>
+      platform != ExecutionTargetPlatform.androidLocal &&
+      platform != ExecutionTargetPlatform.unknown &&
+      isAlive;
+
+  bool get supportsLocalAiCli =>
+      platform != ExecutionTargetPlatform.androidLocal &&
+      platform != ExecutionTargetPlatform.unknown &&
+      isAlive;
+
+  static ExecutionTargetPlatform classify({
+    required String targetType,
+    required String shellId,
+    String? hostOsOverride,
+  }) {
+    final normalizedTarget = targetType.trim().toLowerCase();
+    final normalizedShell = shellId.trim().toLowerCase();
+    if (normalizedTarget == 'ssh' ||
+        normalizedShell == 'ssh' ||
+        normalizedShell == 'workstation') {
+      return ExecutionTargetPlatform.remote;
+    }
+    if (normalizedTarget == 'wsl' || normalizedShell.startsWith('wsl')) {
+      return ExecutionTargetPlatform.wsl;
+    }
+    final os = (hostOsOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem))
+        .toLowerCase();
+    switch (os) {
+      case 'android':
+      case 'ios':
+        return ExecutionTargetPlatform.androidLocal;
+      case 'windows':
+        return ExecutionTargetPlatform.windowsLocal;
+      case 'linux':
+        return ExecutionTargetPlatform.linuxLocal;
+      case 'macos':
+        return ExecutionTargetPlatform.macosLocal;
+      default:
+        return ExecutionTargetPlatform.unknown;
+    }
+  }
+}
+
+/// Status of a language/package toolchain probed on a specific target.
 class ToolchainStatus {
   final String id;
   final String name;
   final String executable;
   final bool installed;
   final String version;
-  final String installCommand;
-  final String updateCommand;
+  final String? installCommand;
+  final String? updateCommand;
+  final String? unavailableReason;
 
   const ToolchainStatus({
     required this.id,
@@ -18,8 +96,9 @@ class ToolchainStatus {
     required this.executable,
     required this.installed,
     this.version = '',
-    required this.installCommand,
-    required this.updateCommand,
+    this.installCommand,
+    this.updateCommand,
+    this.unavailableReason,
   });
 }
 
@@ -28,14 +107,21 @@ class ToolchainStatus {
 class ToolchainManager {
   ToolchainManager._();
 
+  static const androidUnavailableNote =
+      'Desktop package managers (apt, brew, winget) cannot run natively on Android. Connect an SSH host or Workstation Companion session to install toolchains remotely.';
+
+  static const remoteUnavailableNote =
+      'Managed installs on remote/WSL targets require the T1 job runner. Run your target distro package manager directly in this terminal session.';
+
   static const List<({
     String id,
     String name,
     String exe,
     List<String> versionArgs,
     String winInstall,
-    String posixInstall,
-    String updateCmd,
+    String? linuxInstall,
+    String? macosInstall,
+    String? updateCmd,
   })> _registry = [
     (
       id: 'git',
@@ -43,8 +129,9 @@ class ToolchainManager {
       exe: 'git',
       versionArgs: ['--version'],
       winInstall: 'winget install --id Git.Git -e',
-      posixInstall: 'sudo apt install -y git || brew install git',
-      updateCmd: 'git --version',
+      linuxInstall: 'sudo apt install -y git',
+      macosInstall: 'brew install git',
+      updateCmd: null,
     ),
     (
       id: 'flutter',
@@ -52,7 +139,8 @@ class ToolchainManager {
       exe: 'flutter',
       versionArgs: ['--version'],
       winInstall: 'winget install --id Google.Flutter -e',
-      posixInstall: 'brew install --cask flutter',
+      linuxInstall: null,
+      macosInstall: 'brew install --cask flutter',
       updateCmd: 'flutter upgrade',
     ),
     (
@@ -61,8 +149,9 @@ class ToolchainManager {
       exe: 'dart',
       versionArgs: ['--version'],
       winInstall: 'winget install --id Google.DartSDK -e',
-      posixInstall: 'brew install dart-sdk',
-      updateCmd: 'dart pub upgrade',
+      linuxInstall: null,
+      macosInstall: 'brew install dart-sdk',
+      updateCmd: null,
     ),
     (
       id: 'node',
@@ -70,8 +159,9 @@ class ToolchainManager {
       exe: 'node',
       versionArgs: ['-v'],
       winInstall: 'winget install OpenJS.NodeJS.LTS',
-      posixInstall: 'sudo apt install -y nodejs npm || brew install node',
-      updateCmd: 'npm install -g npm@latest',
+      linuxInstall: 'sudo apt install -y nodejs npm',
+      macosInstall: 'brew install node',
+      updateCmd: null,
     ),
     (
       id: 'python',
@@ -79,8 +169,9 @@ class ToolchainManager {
       exe: 'python',
       versionArgs: ['--version'],
       winInstall: 'winget install Python.Python.3.12',
-      posixInstall: 'sudo apt install -y python3 python3-pip || brew install python',
-      updateCmd: 'python -m pip install --upgrade pip',
+      linuxInstall: 'sudo apt install -y python3 python3-pip',
+      macosInstall: 'brew install python',
+      updateCmd: null,
     ),
     (
       id: 'cargo',
@@ -88,7 +179,8 @@ class ToolchainManager {
       exe: 'cargo',
       versionArgs: ['--version'],
       winInstall: 'winget install Rustlang.Rustup',
-      posixInstall: 'curl https://sh.rustup.rs -sSf | sh',
+      linuxInstall: null,
+      macosInstall: 'brew install rustup',
       updateCmd: 'rustup update',
     ),
     (
@@ -97,8 +189,9 @@ class ToolchainManager {
       exe: 'go',
       versionArgs: ['version'],
       winInstall: 'winget install GoLang.Go',
-      posixInstall: 'sudo apt install -y golang || brew install go',
-      updateCmd: 'go version',
+      linuxInstall: 'sudo apt install -y golang',
+      macosInstall: 'brew install go',
+      updateCmd: null,
     ),
     (
       id: 'docker',
@@ -106,26 +199,93 @@ class ToolchainManager {
       exe: 'docker',
       versionArgs: ['--version'],
       winInstall: 'winget install Docker.DockerDesktop',
-      posixInstall: 'curl -fsSL https://get.docker.com | sh',
-      updateCmd: 'docker system df',
+      linuxInstall: null,
+      macosInstall: 'brew install --cask docker',
+      updateCmd: null,
     ),
   ];
 
-  static Future<List<ToolchainStatus>> probeAll() async {
+  static String? _installCommandFor(
+    ({
+      String id,
+      String name,
+      String exe,
+      List<String> versionArgs,
+      String winInstall,
+      String? linuxInstall,
+      String? macosInstall,
+      String? updateCmd,
+    })
+    spec,
+    ExecutionTargetPlatform platform,
+  ) {
+    switch (platform) {
+      case ExecutionTargetPlatform.windowsLocal:
+        return spec.winInstall;
+      case ExecutionTargetPlatform.linuxLocal:
+        return spec.linuxInstall;
+      case ExecutionTargetPlatform.macosLocal:
+        return spec.macosInstall;
+      case ExecutionTargetPlatform.androidLocal:
+      case ExecutionTargetPlatform.wsl:
+      case ExecutionTargetPlatform.remote:
+      case ExecutionTargetPlatform.unknown:
+        return null;
+    }
+  }
+
+  static Future<List<ToolchainStatus>> probeAll({
+    ExecutionTargetPlatform? targetPlatform,
+  }) async {
     final results = <ToolchainStatus>[];
     if (kIsWeb) return results;
+
+    final platform =
+        targetPlatform ??
+        TerminalExecutionTarget.classify(targetType: 'local', shellId: '');
+
+    // Never run local desktop Process.run probes for Android local, WSL, or remote tabs.
+    if (platform == ExecutionTargetPlatform.androidLocal) {
+      return [
+        for (final spec in _registry)
+          ToolchainStatus(
+            id: spec.id,
+            name: spec.name,
+            executable: spec.exe,
+            installed: false,
+            unavailableReason: androidUnavailableNote,
+          ),
+      ];
+    }
+    if (platform == ExecutionTargetPlatform.remote ||
+        platform == ExecutionTargetPlatform.wsl ||
+        platform == ExecutionTargetPlatform.unknown) {
+      return [
+        for (final spec in _registry)
+          ToolchainStatus(
+            id: spec.id,
+            name: spec.name,
+            executable: spec.exe,
+            installed: false,
+            unavailableReason: remoteUnavailableNote,
+          ),
+      ];
+    }
 
     for (final spec in _registry) {
       var installed = false;
       var version = '';
-      // On stock Android, Process.run probing non-existent binaries safely returns not found.
       try {
-        final exeName = (Platform.isLinux || Platform.isMacOS || Platform.isAndroid) &&
+        final exeName =
+            (platform == ExecutionTargetPlatform.linuxLocal ||
+                    platform == ExecutionTargetPlatform.macosLocal) &&
                 spec.exe == 'python'
             ? 'python3'
             : spec.exe;
-        final res = await Process.run(exeName, spec.versionArgs)
-            .timeout(const Duration(seconds: 2));
+        final res = await Process.run(
+          exeName,
+          spec.versionArgs,
+        ).timeout(const Duration(seconds: 2));
         if (res.exitCode == 0) {
           installed = true;
           final raw = ((res.stdout as String).trim().isNotEmpty
@@ -136,15 +296,21 @@ class ToolchainManager {
         }
       } catch (_) {}
 
-      results.add(ToolchainStatus(
-        id: spec.id,
-        name: spec.name,
-        executable: spec.exe,
-        installed: installed,
-        version: version,
-        installCommand: Platform.isWindows ? spec.winInstall : spec.posixInstall,
-        updateCommand: spec.updateCmd,
-      ));
+      final installCmd = _installCommandFor(spec, platform);
+      results.add(
+        ToolchainStatus(
+          id: spec.id,
+          name: spec.name,
+          executable: spec.exe,
+          installed: installed,
+          version: version,
+          installCommand: installCmd,
+          updateCommand: spec.updateCmd,
+          unavailableReason: installCmd == null
+              ? 'Use the official vendor installer for ${spec.name} on this platform.'
+              : null,
+        ),
+      );
     }
     return results;
   }

@@ -24,11 +24,13 @@ import 'terminal_models_tab.dart';
 class DevEcosystemSheet extends StatefulWidget {
   final TerminalRuntimeManager manager;
   final int initialTab;
+  final String? hostOsOverride;
 
   const DevEcosystemSheet({
     super.key,
     required this.manager,
     this.initialTab = 0,
+    this.hostOsOverride,
   });
 
   @override
@@ -40,6 +42,7 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
   late final TabController _tabs =
       TabController(length: 5, vsync: this, initialIndex: widget.initialTab);
 
+  TerminalExecutionTarget? _target;
   List<ToolchainStatus>? _toolchains;
   List<AiToolConnector> _connectors = [];
   List<CompanionPairing> _pairings = [];
@@ -68,12 +71,25 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
   }
 
   Future<void> _loadAll() async {
+    final target = widget.manager.describeActiveTarget(
+      hostOsOverride: widget.hostOsOverride,
+    );
+    final effectivePlatform =
+        target?.platform ??
+        TerminalExecutionTarget.classify(
+          targetType: 'local',
+          shellId: '',
+          hostOsOverride: widget.hostOsOverride,
+        );
     final conns = await widget.manager.aiVault.loadConnectors();
     final savedPairs = await WorkstationCompanionClient.loadSaved();
     final snap = await widget.manager.continuum.loadLocalSnapshot();
-    final chains = await ToolchainManager.probeAll();
+    final chains = await ToolchainManager.probeAll(
+      targetPlatform: effectivePlatform,
+    );
     if (!mounted) return;
     setState(() {
+      _target = target;
       _connectors = conns;
       _pairings = savedPairs;
       _lastSnap = snap;
@@ -82,9 +98,24 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
     });
   }
 
-  void _runInActiveTerminal(String command) {
+  void _runForTarget(String command) {
+    final target = _target;
+    if (target == null || !target.isAlive) {
+      MakawToast.warning(
+        context,
+        'No active terminal session matches this target.',
+      );
+      return;
+    }
+    final ok = widget.manager.runCommandForTarget(target, command);
+    if (!ok) {
+      MakawToast.warning(
+        context,
+        'Active terminal tab changed or disconnected. Action cancelled.',
+      );
+      return;
+    }
     Navigator.of(context).pop();
-    widget.manager.runQuickCommand(command);
   }
 
   Future<void> _configureAiKey(AiToolConnector c) async {
@@ -292,10 +323,113 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
     );
   }
 
+  Widget _buildTargetBanner(ExecutionTargetPlatform platform) {
+    final label = _target?.label ??
+        (platform == ExecutionTargetPlatform.androidLocal
+            ? 'On this phone (makaw-sh)'
+            : 'No active terminal session');
+    final isAndroid = platform == ExecutionTargetPlatform.androidLocal;
+    final isRemoteOrWsl =
+        platform == ExecutionTargetPlatform.remote ||
+        platform == ExecutionTargetPlatform.wsl;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E293B),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isAndroid
+              ? const Color(0xFFF59E0B).withValues(alpha: 0.45)
+              : const Color(0xFF38BDF8).withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isAndroid
+                    ? Icons.phone_android
+                    : (isRemoteOrWsl ? Icons.dns_outlined : Icons.terminal),
+                color: isAndroid
+                    ? const Color(0xFFFBBF24)
+                    : const Color(0xFF38BDF8),
+                size: 16,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Target: $label',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (isAndroid) ...[
+            const SizedBox(height: 6),
+            const Text(
+              ToolchainManager.androidUnavailableNote,
+              style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+            ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => _tabs.animateTo(2),
+                icon: const Icon(
+                  Icons.computer_rounded,
+                  size: 15,
+                  color: Color(0xFF38BDF8),
+                ),
+                label: const Text(
+                  'Open Workstation / Remote tab',
+                  style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12),
+                ),
+              ),
+            ),
+          ] else if (isRemoteOrWsl) ...[
+            const SizedBox(height: 6),
+            const Text(
+              ToolchainManager.remoteUnavailableNote,
+              style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildPackagesTab() {
+    final effectivePlatform =
+        _target?.platform ??
+        TerminalExecutionTarget.classify(
+          targetType: 'local',
+          shellId: '',
+          hostOsOverride: widget.hostOsOverride,
+        );
+    final canClone = _target?.supportsNativeGitClone ?? false;
+    final isAndroid = effectivePlatform == ExecutionTargetPlatform.androidLocal;
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        _buildTargetBanner(effectivePlatform),
         const Text('Quick Clone Git Repository',
             style: TextStyle(
                 color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
@@ -305,9 +439,12 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
             Expanded(
               child: TextField(
                 controller: _cloneCtrl,
+                enabled: canClone,
                 style: const TextStyle(color: Colors.white, fontSize: 13),
                 decoration: InputDecoration(
-                  hintText: 'owner/repo or https://github.com/...',
+                  hintText: isAndroid
+                      ? 'Connect SSH or Workstation to run git clone'
+                      : 'owner/repo or https://github.com/...',
                   hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
                   filled: true,
                   fillColor: const Color(0xFF1E293B),
@@ -320,16 +457,23 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
             ),
             const SizedBox(width: 8),
             FilledButton(
-              onPressed: () {
-                final target =
-                    ToolchainManager.normalizeGitCloneTarget(_cloneCtrl.text);
-                if (target == null) {
-                  MakawToast.warning(context, 'Enter a valid GitHub/Git repo');
-                  return;
-                }
-                _runInActiveTerminal(
-                    'git clone "${target.url}" && cd "${target.folderName}"');
-              },
+              onPressed: canClone
+                  ? () {
+                      final target = ToolchainManager.normalizeGitCloneTarget(
+                        _cloneCtrl.text,
+                      );
+                      if (target == null) {
+                        MakawToast.warning(
+                          context,
+                          'Enter a valid GitHub/Git repo',
+                        );
+                        return;
+                      }
+                      _runForTarget(
+                        'git clone "${target.url}" && cd "${target.folderName}"',
+                      );
+                    }
+                  : null,
               child: const Text('Clone'),
             ),
           ],
@@ -353,10 +497,16 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
               child: ListTile(
                 dense: true,
                 leading: Icon(
-                  t.installed ? Icons.check_circle : Icons.download_for_offline_outlined,
+                  t.installed
+                      ? Icons.check_circle
+                      : (t.installCommand != null
+                          ? Icons.download_for_offline_outlined
+                          : Icons.info_outline),
                   color: t.installed
                       ? const Color(0xFF34D399)
-                      : const Color(0xFFFBBF24),
+                      : (t.installCommand != null
+                          ? const Color(0xFFFBBF24)
+                          : const Color(0xFF94A3B8)),
                 ),
                 title: Text(t.name,
                     style: const TextStyle(
@@ -366,29 +516,65 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
                 subtitle: Text(
                   t.installed
                       ? (t.version.isNotEmpty ? t.version : 'Installed')
-                      : t.installCommand,
+                      : (t.installCommand ??
+                          (isAndroid
+                              ? 'Requires SSH or Workstation session'
+                              : (t.unavailableReason ?? 'Manual install required'))),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                 ),
-                trailing: OutlinedButton(
-                  onPressed: () => _runInActiveTerminal(
-                      t.installed ? t.updateCommand : t.installCommand),
-                  child: Text(t.installed ? 'Update' : 'Install',
-                      style: const TextStyle(fontSize: 11.5)),
-                ),
+                trailing: _buildToolchainAction(t, isAndroid),
               ),
             ),
       ],
     );
   }
 
+  Widget? _buildToolchainAction(ToolchainStatus t, bool isAndroid) {
+    if (t.installed) {
+      final updateCmd = t.updateCommand;
+      if (updateCmd == null) {
+        return const Text(
+          'Installed',
+          style: TextStyle(color: Color(0xFF34D399), fontSize: 11.5),
+        );
+      }
+      return OutlinedButton(
+        onPressed: _target != null ? () => _runForTarget(updateCmd) : null,
+        child: const Text('Update', style: TextStyle(fontSize: 11.5)),
+      );
+    }
+    final installCmd = t.installCommand;
+    if (installCmd == null) {
+      return Text(
+        isAndroid ? 'Remote only' : 'Manual',
+        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+      );
+    }
+    return OutlinedButton(
+      onPressed: _target != null ? () => _runForTarget(installCmd) : null,
+      child: const Text('Install', style: TextStyle(fontSize: 11.5)),
+    );
+  }
+
   Widget _buildAiTab() {
+    final effectivePlatform =
+        _target?.platform ??
+        TerminalExecutionTarget.classify(
+          targetType: 'local',
+          shellId: '',
+          hostOsOverride: widget.hostOsOverride,
+        );
+    final canRunCli = _target?.supportsLocalAiCli ?? false;
+    final isAndroid = effectivePlatform == ExecutionTargetPlatform.androidLocal;
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        _buildTargetBanner(effectivePlatform),
         const Text(
-          'API keys & endpoints are encrypted with FlutterSecureStorage and injected into terminal environment variables automatically.',
+          'API keys & endpoints are encrypted with FlutterSecureStorage. CLI launch requires the tool to be installed on the active target.',
           style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
         ),
         const SizedBox(height: 10),
@@ -405,7 +591,11 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600)),
               subtitle: Text(
-                '${c.envVarName} · cli: ${c.cliCommand}',
+                isAndroid
+                    ? '${c.envVarName} · Connect SSH/Workstation to run ${c.cliCommand}'
+                    : '${c.envVarName} · cli: ${c.cliCommand}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
               ),
               trailing: Row(
@@ -418,7 +608,9 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
                     onPressed: () => _configureAiKey(c),
                   ),
                   FilledButton(
-                    onPressed: () => _runInActiveTerminal(c.cliCommand),
+                    onPressed: canRunCli
+                        ? () => _runForTarget(c.cliCommand)
+                        : null,
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF818CF8),
                       foregroundColor: Colors.white,

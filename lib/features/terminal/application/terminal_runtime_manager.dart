@@ -14,6 +14,7 @@ import '../data/project_runbook_service.dart';
 import '../data/shell_discovery.dart';
 import '../data/ssh_terminal_transport.dart';
 import '../data/ssh_vault_service.dart';
+import '../data/toolchain_manager.dart';
 import '../data/workstation_companion_service.dart';
 import '../domain/terminal_models.dart';
 
@@ -69,6 +70,8 @@ class TerminalSessionRuntime {
     this.isPinned = false,
     this.state = TerminalSessionState.idle,
   });
+
+  int get generation => _generation;
 
   bool get isAlive =>
       _pty != null ||
@@ -785,8 +788,16 @@ class TerminalRuntimeManager extends ChangeNotifier {
         _ => TerminalCursorType.block,
       };
 
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     unawaited(_companionHost?.stop());
     for (final rt in _runtimes.values) {
       rt.dispose();
@@ -879,6 +890,46 @@ class TerminalRuntimeManager extends ChangeNotifier {
     final envMap = await aiVault.buildSessionEnv();
     active._hybrid?.env.addAll(envMap);
     notifyListeners();
+  }
+
+  TerminalExecutionTarget? describeActiveTarget({String? hostOsOverride}) {
+    final active = activeSession;
+    if (active == null) return null;
+    final platform = TerminalExecutionTarget.classify(
+      targetType: active.targetType,
+      shellId: active.shellId,
+      hostOsOverride: hostOsOverride,
+    );
+    final label = switch (platform) {
+      ExecutionTargetPlatform.androidLocal => 'On this phone (${active.shellLabel})',
+      ExecutionTargetPlatform.windowsLocal => 'Local Windows (${active.shellLabel})',
+      ExecutionTargetPlatform.linuxLocal => 'Local Linux (${active.shellLabel})',
+      ExecutionTargetPlatform.macosLocal => 'Local macOS (${active.shellLabel})',
+      ExecutionTargetPlatform.wsl => 'WSL: ${active.shellLabel}',
+      ExecutionTargetPlatform.remote => 'Remote: ${active.name}',
+      ExecutionTargetPlatform.unknown => active.shellLabel,
+    };
+    return TerminalExecutionTarget(
+      sessionId: active.id,
+      generation: active.generation,
+      platform: platform,
+      label: label,
+      cwd: active.cwd,
+      isAlive: active.isAlive,
+    );
+  }
+
+  /// Sends [cmd] only if the active session still matches [expected] in ID,
+  /// generation, and live transport state (prevents cross-tab execution).
+  bool runCommandForTarget(TerminalExecutionTarget expected, String cmd) {
+    final active = activeSession;
+    if (active == null || !active.isAlive) return false;
+    if (active.id != expected.sessionId ||
+        active.generation != expected.generation) {
+      return false;
+    }
+    active.writeString('$cmd\r');
+    return true;
   }
 
   void runQuickCommand(String cmd) {
