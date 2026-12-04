@@ -9,12 +9,15 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import '../../../../core/platform/session_paths.dart';
 import '../../../../core/platform/platform_paths.dart';
+import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../application/video_library_organizer.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
 import '../../../music/data/services/music_player_service.dart';
@@ -2908,7 +2911,31 @@ class VideoPlayerWidget extends ConsumerStatefulWidget {
   ConsumerState<VideoPlayerWidget> createState() => _VideoPlayerWidgetState();
 }
 
+enum _VideoDisplayMode {
+  details('Details', Icons.article_outlined),
+  list('List', Icons.list),
+  grid('Grid', Icons.grid_view);
+
+  const _VideoDisplayMode(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+enum _VideoBrowseMode {
+  smart('Smart', Icons.auto_awesome_mosaic_outlined),
+  folders('Folders', Icons.folder_outlined),
+  all('All', Icons.video_library_outlined);
+
+  const _VideoBrowseMode(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
 class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
+  static const _displayModeKey = 'video_library_display_mode';
+  static const _browseModeKey = 'video_library_browse_mode';
+  static const _sortModeKey = 'video_library_sort_mode';
+
   VideoPlayerService? _boundService;
   VideoPlayerService get _service => _boundService ?? ref.read(videoPlayerServiceProvider) ?? VideoPlayerService();
   String _page = 'home';
@@ -2916,7 +2943,13 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   String _browseSection = 'favourites';
   String _searchQuery = '';
   int _playIndex = 0;
-  String _displayMode = 'grid';
+  int _customPlayIndex = 0;
+  _VideoDisplayMode _displayMode = _VideoDisplayMode.details;
+  _VideoBrowseMode _browseMode = _VideoBrowseMode.smart;
+  String? _openVirtualFolderId;
+  bool _displayModeChanged = false;
+  bool _browseModeChanged = false;
+  bool _sortModeChanged = false;
   String _sortMode = 'name_az';
   bool _selectMode = false;
   final Set<String> _selectedVideoPaths = {};
@@ -2945,8 +2978,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   final _kCard = const Color(0xFF1A1A2E);
   final _kMuted = const Color(0xFF666680);
 
-  List<VideoFileInfo> get _sortedVideos {
-    final list = List<VideoFileInfo>.from(_service.allVideos);
+  List<VideoFileInfo> get _sortedVideos => _sortVideoList(_service.allVideos);
+
+  List<VideoFileInfo> _sortVideoList(List<VideoFileInfo> source) {
+    final list = List<VideoFileInfo>.from(source);
     switch (_sortMode) {
       case 'name_az':
         list.sort((a, b) => naturalCompare(a.fileName, b.fileName));
@@ -2973,15 +3008,118 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     return list;
   }
 
+  List<VideoVirtualFolder> _virtualFoldersForMode(_VideoBrowseMode mode) {
+    final videos = _service.allVideos;
+    if (mode == _VideoBrowseMode.folders) {
+      return VideoLibraryOrganizer.buildStorageFolders(
+        videos,
+        isWatched: _service.hasResume,
+        isNew: _service.isNewFile,
+      );
+    }
+    final durMap = <String, int>{
+      for (final v in videos)
+        if (_service.videoDuration(v.filePath) > 0)
+          v.filePath: _service.videoDuration(v.filePath),
+    };
+    return VideoLibraryOrganizer.buildSmartFolders(
+      videos,
+      isWatched: _service.hasResume,
+      isNew: _service.isNewFile,
+      durationMsByPath: durMap,
+    );
+  }
+
+  VideoVirtualFolder? _resolveOpenFolder() {
+    final id = _openVirtualFolderId;
+    if (id == null) return null;
+    final mode = _browseMode == _VideoBrowseMode.folders
+        ? _VideoBrowseMode.folders
+        : _VideoBrowseMode.smart;
+    for (final f in _virtualFoldersForMode(mode)) {
+      if (f.id == id) return f;
+    }
+    return null;
+  }
+
+  List<VideoFileInfo> get _currentVisibleVideos {
+    final openFolder = _resolveOpenFolder();
+    if (openFolder != null) return _sortVideoList(openFolder.videos);
+    return _sortedVideos;
+  }
+
   @override
   void initState() {
     super.initState();
     _boundService = ref.read(videoPlayerServiceProvider) ?? VideoPlayerService();
     _service.addListener(_onServiceChanged);
+    unawaited(_restoreLibraryPrefs());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _service.scanAllVideos(force: false);
     });
+  }
+
+  Future<void> _restoreLibraryPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      var updated = false;
+      if (!_displayModeChanged) {
+        final rawMode = prefs.getString(_displayModeKey);
+        final saved = _VideoDisplayMode.values.where((m) => m.name == rawMode).firstOrNull;
+        if (saved != null && saved != _displayMode) {
+          _displayMode = saved;
+          updated = true;
+        }
+      }
+      if (!_browseModeChanged) {
+        final rawBrowse = prefs.getString(_browseModeKey);
+        final saved = _VideoBrowseMode.values.where((m) => m.name == rawBrowse).firstOrNull;
+        if (saved != null && saved != _browseMode) {
+          _browseMode = saved;
+          updated = true;
+        }
+      }
+      if (!_sortModeChanged) {
+        final rawSort = prefs.getString(_sortModeKey);
+        if (rawSort != null && rawSort.isNotEmpty && rawSort != _sortMode) {
+          _sortMode = rawSort;
+          updated = true;
+        }
+      }
+      if (updated && mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  Future<void> _setDisplayMode(_VideoDisplayMode mode) async {
+    _displayModeChanged = true;
+    setState(() => _displayMode = mode);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_displayModeKey, mode.name);
+    } catch (_) {}
+  }
+
+  Future<void> _setBrowseMode(_VideoBrowseMode mode) async {
+    _browseModeChanged = true;
+    setState(() {
+      _browseMode = mode;
+      _openVirtualFolderId = null;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_browseModeKey, mode.name);
+    } catch (_) {}
+  }
+
+  Future<void> _setSortMode(String mode) async {
+    _sortModeChanged = true;
+    setState(() => _sortMode = mode);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sortModeKey, mode);
+    } catch (_) {}
   }
 
   void _onServiceChanged() {
@@ -3018,7 +3156,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     return ListTile(
       title: Text(label, style: TextStyle(color: _sortMode == mode ? _kAccent : Colors.white, fontSize: 14)),
       trailing: _sortMode == mode ? const Icon(Icons.check, color: Color(0xFF818CF8), size: 18) : null,
-      onTap: () { setState(() => _sortMode = mode); Navigator.pop(ctx); },
+      onTap: () { Navigator.pop(ctx); unawaited(_setSortMode(mode)); },
     );
   }
 
@@ -3058,6 +3196,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           setState(() => _page = 'home');
           return;
         }
+        if (_openVirtualFolderId != null) {
+          setState(() => _openVirtualFolderId = null);
+          return;
+        }
         if (widget.onHome != null) {
           widget.onHome!();
         } else {
@@ -3073,7 +3215,14 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 60),
                 child: FloatingActionButton(
                   backgroundColor: _kAccent,
-                  onPressed: () => setState(() { _page = 'player'; }),
+                  onPressed: () {
+                    final visible = _currentVisibleVideos;
+                    if (visible.isNotEmpty) {
+                      _playVideoFromList(visible, 0);
+                    } else {
+                      setState(() { _page = 'player'; });
+                    }
+                  },
                   child: const Icon(Icons.play_arrow, color: Colors.black),
                 ),
               )
@@ -3086,6 +3235,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     final isHome = _page == 'home';
     final isBrowse = _page == 'browse';
     final isSearch = _page == 'search';
+    final openFolder = isHome && _homeTab == 'videos' ? _resolveOpenFolder() : null;
     String title;
     if (isSearch) title = 'Search Videos';
     else if (isBrowse) title = 'Browse';
@@ -3093,6 +3243,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     else if (_page == 'more') title = 'More';
     else if (_page == 'settings') title = 'Settings';
     else if (_page == 'history') title = 'History';
+    else if (openFolder != null) title = openFolder.title;
     else title = 'Makaw Video';
 
     return AppBar(
@@ -3108,6 +3259,14 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           ? IconButton(
               icon: const Icon(Icons.arrow_back, color: Colors.white),
               onPressed: () {
+                if (_selectMode) {
+                  _exitVideoSelectMode();
+                  return;
+                }
+                if (_openVirtualFolderId != null) {
+                  setState(() => _openVirtualFolderId = null);
+                  return;
+                }
                 if (widget.onHome != null) {
                   widget.onHome!();
                 } else {
@@ -3136,13 +3295,15 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   Widget _buildFullPlayer() {
     final queue = _customPlayQueue;
     if (queue != null && queue.isNotEmpty) {
+      final safeIdx = _customPlayIndex.clamp(0, queue.length - 1);
       return DirectVideoPlayer(
-        filePath: queue.first,
-        title: queue.first.split('\\').last.split('/').last,
+        filePath: queue[safeIdx],
+        title: queue[safeIdx].split('\\').last.split('/').last,
         playlist: queue,
-        initialIndex: 0,
+        initialIndex: safeIdx,
         onClose: () => setState(() {
           _customPlayQueue = null;
+          _customPlayIndex = 0;
           _page = 'home';
         }),
       );
@@ -3156,27 +3317,55 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     );
   }
 
+  void _playVideoFromList(List<VideoFileInfo> list, int index) {
+    if (list.isEmpty) return;
+    final clamped = index.clamp(0, list.length - 1);
+    setState(() {
+      _customPlayQueue = list.map((v) => v.filePath).toList();
+      _customPlayIndex = clamped;
+      _page = 'player';
+    });
+  }
+
   Widget _buildVideoToolbar() {
     if (_selectMode) return _buildVideoSelectionBar();
+    final visibleCount = _openVirtualFolderId != null
+        ? (_resolveOpenFolder()?.videos.length ?? _service.allVideos.length)
+        : _service.allVideos.length;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: Row(
         children: [
-          IconButton(
-            icon: Icon(_displayMode == 'grid' ? Icons.grid_view : _displayMode == 'list' ? Icons.list : Icons.article,
-                color: Colors.white, size: 20),
-            onPressed: () {
-              setState(() {
-                _displayMode = _displayMode == 'grid' ? 'list' : _displayMode == 'list' ? 'details' : 'grid';
-              });
-            },
+          PopupMenuButton<_VideoDisplayMode>(
+            tooltip: 'View mode: ${_displayMode.label}',
+            color: _kCard,
+            onSelected: (mode) => unawaited(_setDisplayMode(mode)),
+            icon: Icon(_displayMode.icon, color: Colors.white, size: 20),
+            itemBuilder: (_) => [
+              for (final mode in _VideoDisplayMode.values)
+                PopupMenuItem<_VideoDisplayMode>(
+                  value: mode,
+                  child: Row(
+                    children: [
+                      Icon(mode.icon, color: _displayMode == mode ? _kAccent : Colors.white70, size: 18),
+                      const SizedBox(width: 10),
+                      Text(mode.label, style: TextStyle(color: _displayMode == mode ? _kAccent : Colors.white, fontWeight: _displayMode == mode ? FontWeight.w600 : FontWeight.normal)),
+                      if (_displayMode == mode) ...[
+                        const Spacer(),
+                        const Icon(Icons.check, color: Color(0xFF818CF8), size: 16),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
           ),
-          IconButton(icon: const Icon(Icons.sort, color: Colors.white, size: 20), onPressed: _showSortMenu),
+          IconButton(icon: const Icon(Icons.sort, color: Colors.white, size: 20), tooltip: 'Sort videos', onPressed: _showSortMenu),
           const SizedBox(width: 4),
-          Text('${_service.allVideos.length} videos', style: const TextStyle(color: Color(0xFF666680), fontSize: 12)),
+          Text('$visibleCount videos', style: const TextStyle(color: Color(0xFF666680), fontSize: 12)),
           const Spacer(),
           IconButton(
             icon: const Icon(Icons.search, color: Colors.white),
+            tooltip: 'Search videos',
             onPressed: () => setState(() { _page = 'search'; _searchCtrl.clear(); _searchQuery = ''; }),
           ),
           PopupMenuButton<String>(
@@ -3184,8 +3373,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             onSelected: (v) {
               if (v == 'refresh') _service.scanAllVideos(force: true);
               else if (v == 'select') setState(() => _selectMode = true);
+              else if (v == 'organize') _showOrganizeMoviesDialog();
             },
             itemBuilder: (_) => const [
+              PopupMenuItem(value: 'organize', child: ListTile(leading: Icon(Icons.drive_file_move_outlined), title: Text('Organize movies into folders…'))),
               PopupMenuItem(value: 'select', child: ListTile(leading: Icon(Icons.checklist), title: Text('Select'))),
               PopupMenuItem(value: 'refresh', child: ListTile(leading: Icon(Icons.refresh), title: Text('Refresh'))),
             ],
@@ -3196,7 +3387,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   }
 
   Widget _buildVideoSelectionBar() {
-    final selected = _sortedVideos.where((v) => _selectedVideoPaths.contains(v.filePath)).toList();
+    final visible = _currentVisibleVideos;
+    final selected = visible.where((v) => _selectedVideoPaths.contains(v.filePath)).toList();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       color: const Color(0xFF1E293B),
@@ -3211,7 +3403,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           IconButton(
             icon: const Icon(Icons.select_all_rounded, color: Colors.white70, size: 20),
             tooltip: 'Select All',
-            onPressed: () => setState(() => _selectedVideoPaths.addAll(_sortedVideos.map((v) => v.filePath))),
+            onPressed: () => setState(() => _selectedVideoPaths.addAll(visible.map((v) => v.filePath))),
           ),
           IconButton(
             icon: const Icon(Icons.play_arrow_rounded, color: Color(0xFF38BDF8), size: 24),
@@ -3222,11 +3414,17 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     final paths = selected.map((v) => v.filePath).toList();
                     setState(() {
                       _customPlayQueue = paths;
+                      _customPlayIndex = 0;
                       _selectMode = false;
                       _selectedVideoPaths.clear();
                       _page = 'player';
                     });
                   },
+          ),
+          IconButton(
+            icon: const Icon(Icons.drive_file_move_outlined, color: Color(0xFFFBBF24), size: 21),
+            tooltip: 'Move to folder',
+            onPressed: selected.isEmpty ? null : () => _moveVideosWithPicker(selected),
           ),
           IconButton(
             icon: const Icon(Icons.playlist_add_rounded, color: Color(0xFF818CF8), size: 22),
@@ -3328,6 +3526,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
 
   // ─── Home Page ─────────────────────────────────────────────────────────────
   Widget _buildHomePage() {
+    final openFolder = _openVirtualFolderId != null ? _resolveOpenFolder() : null;
     return Column(
       children: [
         if (_service.isScanning && _service.allVideos.isNotEmpty)
@@ -3338,17 +3537,22 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           ),
         // Toolbar
         if (_homeTab == 'videos') _buildVideoToolbar(),
-        // Tabs
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            children: [
-              _tabBtn('Videos', _homeTab == 'videos'),
-              const SizedBox(width: 12),
-              _tabBtn('Playlists', _homeTab == 'playlists'),
-            ],
+        // Tabs + Browse Grouping Selector
+        if (openFolder == null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                _tabBtn('Videos', _homeTab == 'videos'),
+                const SizedBox(width: 12),
+                _tabBtn('Playlists', _homeTab == 'playlists'),
+              ],
+            ),
           ),
-        ),
+        if (_homeTab == 'videos' && openFolder == null && _service.allVideos.isNotEmpty)
+          _buildBrowseModeStrip(),
+        if (_homeTab == 'videos' && openFolder != null && openFolder.kind == VideoFolderKind.movies)
+          _buildOrganizeMoviesBanner(),
         Expanded(child: _homeTab == 'videos' ? _buildVideosTab() : _buildPlaylistsTab()),
         // Footer nav
         _buildFooter(),
@@ -3356,9 +3560,82 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     );
   }
 
+  Widget _buildBrowseModeStrip() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final mode in _VideoBrowseMode.values) ...[
+              if (mode != _VideoBrowseMode.values.first) const SizedBox(width: 8),
+              ChoiceChip(
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(mode.icon, size: 15, color: _browseMode == mode ? Colors.black : Colors.white70),
+                    const SizedBox(width: 6),
+                    Text(mode.label),
+                  ],
+                ),
+                selected: _browseMode == mode,
+                selectedColor: _kAccent,
+                backgroundColor: _kCard,
+                labelStyle: TextStyle(
+                  color: _browseMode == mode ? Colors.black : Colors.white70,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: BorderSide(color: _browseMode == mode ? _kAccent : const Color(0xFF2D3748)),
+                ),
+                showCheckmark: false,
+                onSelected: (_) => unawaited(_setBrowseMode(mode)),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOrganizeMoviesBanner() {
+    final plan = _service.buildOrganizeMoviesPlan();
+    if (plan.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E293B),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _kAccent.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.drive_file_move_outlined, color: Color(0xFF818CF8), size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '${plan.length} item${plan.length == 1 ? '' : 's'} can be moved into Movies folder',
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+          ),
+          TextButton(
+            onPressed: _showOrganizeMoviesDialog,
+            child: const Text('Organize…', style: TextStyle(color: Color(0xFF818CF8), fontWeight: FontWeight.w700, fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _tabBtn(String label, bool active) {
     return GestureDetector(
-      onTap: () => setState(() => _homeTab = label.toLowerCase()),
+      onTap: () => setState(() {
+        _homeTab = label.toLowerCase();
+        _openVirtualFolderId = null;
+      }),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         decoration: BoxDecoration(color: active ? _kAccent : _kCard, borderRadius: BorderRadius.circular(20)),
@@ -3390,20 +3667,162 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         ),
       );
     }
+
+    final openFolder = _resolveOpenFolder();
+    if (_openVirtualFolderId != null && openFolder != null) {
+      final videos = _sortVideoList(openFolder.videos);
+      return RefreshIndicator(
+        color: _kAccent,
+        backgroundColor: _kCard,
+        onRefresh: () async => await _service.scanAllVideos(force: true),
+        child: _renderVideosByDisplayMode(videos),
+      );
+    }
+
+    if (_browseMode == _VideoBrowseMode.all) {
+      return RefreshIndicator(
+        color: _kAccent,
+        backgroundColor: _kCard,
+        onRefresh: () async => await _service.scanAllVideos(force: true),
+        child: _renderVideosByDisplayMode(_sortedVideos),
+      );
+    }
+
+    final folders = _virtualFoldersForMode(_browseMode);
     return RefreshIndicator(
       color: _kAccent,
       backgroundColor: _kCard,
       onRefresh: () async => await _service.scanAllVideos(force: true),
-      child: _displayMode == 'grid'
-          ? _buildGridVideos()
-          : _displayMode == 'list'
-              ? _buildListVideos()
-              : _buildDetailsVideos(),
+      child: _buildVirtualFolderList(folders),
     );
   }
 
-  Widget _buildGridVideos() {
-    final videos = _sortedVideos;
+  Widget _renderVideosByDisplayMode(List<VideoFileInfo> videos) {
+    switch (_displayMode) {
+      case _VideoDisplayMode.grid:
+        return _buildGridVideos(videos);
+      case _VideoDisplayMode.list:
+        return _buildListVideos(videos);
+      case _VideoDisplayMode.details:
+        return _buildDetailsVideos(videos);
+    }
+  }
+
+  Widget _buildVirtualFolderList(List<VideoVirtualFolder> folders) {
+    return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+      itemCount: folders.length,
+      itemBuilder: (_, i) {
+        final f = folders[i];
+        final IconData icon;
+        final Color badgeColor;
+        switch (f.kind) {
+          case VideoFolderKind.movies:
+            icon = Icons.movie_creation_outlined;
+            badgeColor = const Color(0xFF818CF8);
+            break;
+          case VideoFolderKind.series:
+            icon = Icons.tv_rounded;
+            badgeColor = const Color(0xFF38BDF8);
+            break;
+          case VideoFolderKind.clips:
+          case VideoFolderKind.storageFolder:
+            icon = Icons.folder_outlined;
+            badgeColor = const Color(0xFFFBBF24);
+            break;
+        }
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          decoration: BoxDecoration(
+            color: _kCard,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFF2D3748), width: 0.6),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(12),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            leading: Container(
+              width: 52,
+              height: 44,
+              decoration: BoxDecoration(
+                color: badgeColor.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: badgeColor.withValues(alpha: 0.45)),
+              ),
+              child: Icon(icon, color: badgeColor, size: 24),
+            ),
+            title: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    f.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                if (f.newCount > 0) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: const Color(0xFF10B981), width: 0.8),
+                    ),
+                    child: Text(
+                      '${f.newCount} NEW',
+                      style: const TextStyle(color: Color(0xFF10B981), fontSize: 9.5, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                '${f.videos.length} video${f.videos.length == 1 ? '' : 's'}  •  ${_fmtSize(f.totalSizeBytes)}${f.watchedCount > 0 ? '  •  ${f.watchedCount} watched' : ''}',
+                style: TextStyle(color: _kMuted, fontSize: 12),
+              ),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_vert, color: Colors.white54, size: 19),
+                  onSelected: (opt) {
+                    if (opt == 'play_all') {
+                      _playVideoFromList(f.videos, 0);
+                    } else if (opt == 'queue') {
+                      _service.addToQueue(f.videos);
+                      _toast('Added ${f.videos.length} videos to queue');
+                    } else if (opt == 'move') {
+                      _moveVideosWithPicker(f.videos);
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'play_all', child: Text('Play all')),
+                    PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
+                    PopupMenuItem(value: 'move', child: Text('Move folder videos…')),
+                  ],
+                ),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+              ],
+            ),
+            onTap: () => setState(() => _openVirtualFolderId = f.id),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildGridVideos([List<VideoFileInfo>? sourceVideos]) {
+    final videos = sourceVideos ?? _sortedVideos;
     return LayoutBuilder(builder: (context, constraints) {
       final cols = _videoColumns(constraints.maxWidth);
       return GridView.builder(
@@ -3413,7 +3832,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           crossAxisCount: cols, crossAxisSpacing: 8, mainAxisSpacing: 8, childAspectRatio: 0.85,
         ),
         itemCount: videos.length,
-        itemBuilder: (_, i) => _gridCard(videos[i], i),
+        itemBuilder: (_, i) => _gridCard(videos[i], i, videos),
       );
     });
   }
@@ -3430,13 +3849,14 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     return 2;
   }
 
-  Widget _gridCard(VideoFileInfo v, int index) {
+  Widget _gridCard(VideoFileInfo v, int index, List<VideoFileInfo> sourceList) {
     final isCurrent = _service.activeVideoPath == v.filePath;
     final isPlaying = isCurrent && _service.isVideoPlaying;
     final isNew = _service.isNewFile(v.filePath);
     _service.markVideoSighted(v.filePath);
     final progress = _service.resumeProgress(v.filePath);
     final selected = _selectedVideoPaths.contains(v.filePath);
+    final parsed = VideoTitleParser.parse(v);
 
     return GestureDetector(
       onLongPress: () => _toggleSelectVideo(v),
@@ -3445,8 +3865,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           _toggleSelectVideo(v);
           return;
         }
-        final actualIdx = _service.allVideos.indexOf(v);
-        setState(() { _playIndex = actualIdx >= 0 ? actualIdx : index; _page = 'player'; });
+        _playVideoFromList(sourceList, index);
       },
       child: Container(
         decoration: BoxDecoration(
@@ -3517,7 +3936,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                   else
                     Positioned(top: 4, right: 4, child: PopupMenuButton<String>(
                       icon: const Icon(Icons.more_vert, color: Colors.white, size: 18),
-                      onSelected: (opt) => _videoMenuAction(opt, v),
+                      onSelected: (opt) => _videoMenuAction(opt, v, sourceVideos: sourceList),
                       itemBuilder: (_) => const [
                         PopupMenuItem(value: 'play', child: Text('Play')),
                         PopupMenuItem(value: 'play_start', child: Text('Play from the start')),
@@ -3526,6 +3945,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                         PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
                         PopupMenuItem(value: 'subtitle', child: Text('Download subtitle')),
                         PopupMenuItem(value: 'info', child: Text('Information')),
+                        PopupMenuItem(value: 'move', child: Text('Move to folder…')),
                         PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
                         PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
                         PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -3555,7 +3975,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-              child: Text(v.fileName, style: TextStyle(color: isCurrent ? _kAccent : Colors.white, fontSize: 12, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500), maxLines: 2, overflow: TextOverflow.ellipsis),
+              child: Text(parsed.displayTitle, style: TextStyle(color: isCurrent ? _kAccent : Colors.white, fontSize: 12, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500), maxLines: 2, overflow: TextOverflow.ellipsis),
             ),
           ],
         ),
@@ -3563,8 +3983,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     );
   }
 
-  Widget _buildListVideos() {
-    final videos = _sortedVideos;
+  Widget _buildListVideos([List<VideoFileInfo>? sourceVideos]) {
+    final videos = sourceVideos ?? _sortedVideos;
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(8),
@@ -3574,9 +3994,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         final isCurrent = _service.activeVideoPath == v.filePath;
         final isPlaying = isCurrent && _service.isVideoPlaying;
         final isNew = _service.isNewFile(v.filePath);
-    _service.markVideoSighted(v.filePath);
+        _service.markVideoSighted(v.filePath);
         final progress = _service.resumeProgress(v.filePath);
         final selected = _selectedVideoPaths.contains(v.filePath);
+        final parsed = VideoTitleParser.parse(v);
 
         return Container(
           margin: const EdgeInsets.only(bottom: 6),
@@ -3592,8 +4013,12 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               width: (selected || isCurrent) ? 1.5 : 0.5,
             ),
           ),
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(10),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             onLongPress: () => _toggleSelectVideo(v),
             leading: Stack(
               alignment: Alignment.center,
@@ -3615,7 +4040,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               children: [
                 Expanded(
                   child: Text(
-                    v.fileName,
+                    parsed.displayTitle,
                     style: TextStyle(color: isCurrent ? _kAccent : Colors.white, fontSize: 14, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -3663,7 +4088,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                   )
                 : PopupMenuButton<String>(
                     icon: const Icon(Icons.more_vert, color: Colors.white54, size: 20),
-                    onSelected: (opt) => _videoMenuAction(opt, v),
+                    onSelected: (opt) => _videoMenuAction(opt, v, sourceVideos: videos),
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'play', child: Text('Play')),
                       PopupMenuItem(value: 'play_start', child: Text('Play from the start')),
@@ -3672,6 +4097,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
                       PopupMenuItem(value: 'subtitle', child: Text('Download subtitle')),
                       PopupMenuItem(value: 'info', child: Text('Information')),
+                      PopupMenuItem(value: 'move', child: Text('Move to folder…')),
                       PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
                       PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
                       PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -3683,17 +4109,17 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 _toggleSelectVideo(v);
                 return;
               }
-              final actualIdx = _service.allVideos.indexOf(v);
-              setState(() { _playIndex = actualIdx >= 0 ? actualIdx : i; _page = 'player'; });
+              _playVideoFromList(videos, i);
             },
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _buildDetailsVideos() {
-    final videos = _sortedVideos;
+  Widget _buildDetailsVideos([List<VideoFileInfo>? sourceVideos]) {
+    final videos = sourceVideos ?? _sortedVideos;
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(8),
@@ -3703,9 +4129,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         final isCurrent = _service.activeVideoPath == v.filePath;
         final isPlaying = isCurrent && _service.isVideoPlaying;
         final isNew = _service.isNewFile(v.filePath);
-    _service.markVideoSighted(v.filePath);
+        _service.markVideoSighted(v.filePath);
         final progress = _service.resumeProgress(v.filePath);
         final selected = _selectedVideoPaths.contains(v.filePath);
+        final parsed = VideoTitleParser.parse(v);
 
         return Container(
           margin: const EdgeInsets.only(bottom: 8),
@@ -3729,8 +4156,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 _toggleSelectVideo(v);
                 return;
               }
-              final actualIdx = _service.allVideos.indexOf(v);
-              setState(() { _playIndex = actualIdx >= 0 ? actualIdx : i; _page = 'player'; });
+              _playVideoFromList(videos, i);
             },
             child: Padding(
               padding: const EdgeInsets.all(10),
@@ -3762,7 +4188,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                           children: [
                             Expanded(
                               child: Text(
-                                v.fileName,
+                                parsed.displayTitle,
                                 style: TextStyle(color: isCurrent ? _kAccent : Colors.white, fontSize: 14, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w600),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -3813,7 +4239,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                   ),
                   PopupMenuButton<String>(
                     icon: const Icon(Icons.more_vert, color: Colors.white54, size: 20),
-                    onSelected: (opt) => _videoMenuAction(opt, v),
+                    onSelected: (opt) => _videoMenuAction(opt, v, sourceVideos: videos),
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'play', child: Text('Play')),
                       PopupMenuItem(value: 'play_start', child: Text('Play from the start')),
@@ -3822,6 +4248,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
                       PopupMenuItem(value: 'subtitle', child: Text('Download subtitle')),
                       PopupMenuItem(value: 'info', child: Text('Information')),
+                      PopupMenuItem(value: 'move', child: Text('Move to folder…')),
                       PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
                       PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
                       PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -3837,19 +4264,39 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     );
   }
 
-  void _videoMenuAction(String opt, VideoFileInfo v) {
-    final idx = _service.allVideos.indexOf(v);
-    if (opt == 'play') setState(() { _playIndex = idx; _page = 'player'; });
-    else if (opt == 'play_start') setState(() { _playIndex = idx; _page = 'player'; });
-    else if (opt == 'play_all') setState(() { _playIndex = 0; _page = 'player'; });
-    else if (opt == 'favorite') { _service.toggleFavorite(v.id); _toast(_service.isFavorite(v.id) ? 'Added to favourites' : 'Removed from favourites'); }
-    else if (opt == 'share') Share.shareXFiles([XFile(v.filePath)]);
-    else if (opt == 'delete') _deleteDialog(v);
-    else if (opt == 'info') _infoDialog(v);
-    else if (opt == 'playlist') _addToPlaylistSheet(v);
-    else if (opt == 'queue') _toast('Added to play queue');
-    else if (opt == 'subtitle') _subtitleDownloadDialog(v);
-    else if (opt == 'audio') _toast('Play as audio coming soon');
+  void _videoMenuAction(String opt, VideoFileInfo v, {List<VideoFileInfo>? sourceVideos}) {
+    final queue = sourceVideos ?? _sortedVideos;
+    final listIdx = queue.indexOf(v);
+    final playList = listIdx >= 0 ? queue : _service.allVideos;
+    final playIdx = listIdx >= 0 ? listIdx : _service.allVideos.indexOf(v).clamp(0, _service.allVideos.length - 1);
+    if (opt == 'play') {
+      _playVideoFromList(playList, playIdx);
+    } else if (opt == 'play_start') {
+      _service.clearResume(v.filePath);
+      _playVideoFromList(playList, playIdx);
+    } else if (opt == 'play_all') {
+      _playVideoFromList(playList, 0);
+    } else if (opt == 'favorite') {
+      _service.toggleFavorite(v.id);
+      _toast(_service.isFavorite(v.id) ? 'Added to favourites' : 'Removed from favourites');
+    } else if (opt == 'share') {
+      Share.shareXFiles([XFile(v.filePath)]);
+    } else if (opt == 'delete') {
+      _deleteDialog(v);
+    } else if (opt == 'info') {
+      _infoDialog(v);
+    } else if (opt == 'move') {
+      _moveVideosWithPicker([v]);
+    } else if (opt == 'playlist') {
+      _addToPlaylistSheet(v);
+    } else if (opt == 'queue') {
+      _service.addToQueue([v]);
+      _toast('Added to play queue');
+    } else if (opt == 'subtitle') {
+      _subtitleDownloadDialog(v);
+    } else if (opt == 'audio') {
+      _toast('Play as audio coming soon');
+    }
   }
 
   void _deleteDialog(VideoFileInfo v) {
@@ -3859,9 +4306,173 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         backgroundColor: _kCard, title: const Text('Delete this video?', style: TextStyle(color: Colors.white, fontSize: 15)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: Colors.white70))),
-          TextButton(onPressed: () { try { File(v.filePath).deleteSync(); _service.scanAllVideos(); } catch (_) {} Navigator.pop(ctx); }, child: const Text('Delete', style: TextStyle(color: Colors.redAccent))),
+          TextButton(onPressed: () { try { File(v.filePath).deleteSync(); _service.scanAllVideos(force: true); } catch (_) {} Navigator.pop(ctx); }, child: const Text('Delete', style: TextStyle(color: Colors.redAccent))),
         ],
       ),
+    );
+  }
+
+  Future<void> _showOrganizeMoviesDialog() async {
+    var targetDir = _service.defaultMoviesDirectory();
+    var plan = _service.buildOrganizeMoviesPlan(targetMoviesDir: targetDir);
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        var executing = false;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: _kCard,
+              title: const Text(
+                'Organize Movies into Folders',
+                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              content: SizedBox(
+                width: 440,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Destination: $targetDir',
+                            style: TextStyle(color: _kMuted, fontSize: 11),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton(
+                          onPressed: executing
+                              ? null
+                              : () async {
+                                  final picked = await MakawFolderPicker.pickDirectory(
+                                    ctx,
+                                    title: 'Choose Movies Folder',
+                                    initialPath: targetDir,
+                                  );
+                                  if (picked != null && picked.isNotEmpty) {
+                                    setDialogState(() {
+                                      targetDir = picked;
+                                      plan = _service.buildOrganizeMoviesPlan(targetMoviesDir: targetDir);
+                                    });
+                                  }
+                                },
+                          child: Text('Change', style: TextStyle(color: _kAccent, fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (plan.isEmpty)
+                      Text(
+                        'All recognized movies and series episodes are already inside organized folders.',
+                        style: TextStyle(color: _kMuted, fontSize: 13),
+                      )
+                    else ...[
+                      Text(
+                        '${plan.length} video${plan.length == 1 ? '' : 's'} will be moved with matching subtitles. Watch progress, favorites, and playlists stay linked.',
+                        style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 10),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 240),
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: plan.length,
+                          separatorBuilder: (_, __) => const Divider(color: Color(0xFF2D3748), height: 1),
+                          itemBuilder: (_, i) {
+                            final item = plan[i];
+                            final rel = p.relative(item.destinationPath, from: targetDir);
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.displayTitle,
+                                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '→ $rel${item.sidecarMoves.isNotEmpty ? ' (+${item.sidecarMoves.length} sub)' : ''}',
+                                    style: TextStyle(color: _kAccent.withValues(alpha: 0.9), fontSize: 11),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: executing ? null : () => Navigator.pop(ctx),
+                  child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+                ),
+                if (plan.isNotEmpty)
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: _kAccent),
+                    onPressed: executing
+                        ? null
+                        : () async {
+                            setDialogState(() => executing = true);
+                            final res = await _service.executeMovePlan(plan);
+                            if (!mounted) return;
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            setState(() {
+                              _openVirtualFolderId = null;
+                            });
+                            if (_selectMode) _exitVideoSelectMode();
+                            _toast(
+                              'Moved ${res.movedCount} video${res.movedCount == 1 ? '' : 's'}'
+                              '${res.failedCount > 0 ? ' (${res.failedCount} failed)' : ''}',
+                            );
+                          },
+                    child: Text(
+                      executing
+                          ? 'Moving…'
+                          : 'Move ${plan.length} File${plan.length == 1 ? '' : 's'}',
+                    ),
+                  ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _moveVideosWithPicker(List<VideoFileInfo> videos) async {
+    if (videos.isEmpty) return;
+    final initialDir = p.dirname(videos.first.filePath);
+    final destDir = await MakawFolderPicker.pickDirectory(
+      context,
+      title: 'Move to folder',
+      initialPath: initialDir.isNotEmpty ? initialDir : _service.defaultMoviesDirectory(),
+    );
+    if (destDir == null || destDir.isEmpty || !mounted) return;
+    final plan = _service.buildMoveVideosPlan(videos, destDir);
+    if (plan.isEmpty) {
+      _toast('Videos are already in that folder');
+      return;
+    }
+    final res = await _service.executeMovePlan(plan);
+    if (!mounted) return;
+    if (_selectMode) _exitVideoSelectMode();
+    setState(() {});
+    _toast(
+      'Moved ${res.movedCount} video${res.movedCount == 1 ? '' : 's'}'
+      '${res.failedCount > 0 ? ' (${res.failedCount} failed)' : ''}',
     );
   }
 

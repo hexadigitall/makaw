@@ -180,6 +180,28 @@ class MediaFreshnessTracker {
     return true;
   }
 
+  /// Migrates freshness metadata when a user explicitly moves a file on disk.
+  void migratePath(String oldPath, String newPath) {
+    if (oldPath == newPath || oldPath.isEmpty || _isExcluded(newPath)) return;
+    var changed = false;
+    void moveInt(Map<String, int> map) {
+      if (map.containsKey(oldPath)) {
+        final val = map.remove(oldPath)!;
+        map.putIfAbsent(newPath, () => val);
+        changed = true;
+      }
+    }
+
+    moveInt(_openedAtMs);
+    moveInt(_firstDiscoveredAtMs);
+    moveInt(_firstSightedAtMs);
+    moveInt(_downloadedAtMs);
+    if (_knownModified.containsKey(oldPath)) {
+      _knownModified[newPath] = _knownModified.remove(oldPath);
+    }
+    if (changed) _scheduleSave();
+  }
+
   void _scheduleSave() {
     _dirty = true;
     if (_saveScheduled) return;

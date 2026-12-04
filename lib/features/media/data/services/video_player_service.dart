@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../application/media_freshness_tracker.dart';
+import '../../application/video_library_organizer.dart';
 import '../../domain/entities/video_file_info.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
@@ -571,4 +573,324 @@ class VideoPlayerService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('video_playlists', jsonEncode(_playlists));
   }
+
+  static const List<String> _subtitleSidecarExts = [
+    '.srt',
+    '.vtt',
+    '.ass',
+    '.ssa',
+    '.sub',
+  ];
+
+  String defaultMoviesDirectory() {
+    if (Platform.isAndroid) {
+      return '/storage/emulated/0/Movies';
+    }
+    final home = PlatformPaths.home();
+    if (home.isNotEmpty) {
+      return p.join(home, 'Movies');
+    }
+    return p.join(Directory.current.path, 'Movies');
+  }
+
+  List<VideoMovePlanItem> buildOrganizeMoviesPlan({
+    String? targetMoviesDir,
+    bool groupSeriesInSubfolders = true,
+  }) {
+    final targetRoot = targetMoviesDir ?? defaultMoviesDirectory();
+    final reserved = <String>{};
+    final plan = <VideoMovePlanItem>[];
+
+    for (final v in _allVideos) {
+      if (FileExclusionFilter.isPrivateManagedPath(v.filePath) ||
+          FileExclusionFilter.shouldExclude(v.filePath)) {
+        continue;
+      }
+      final dur = videoDuration(v.filePath);
+      final parsed = VideoTitleParser.parse(
+        v,
+        durationMs: dur > 0 ? dur : null,
+      );
+      if (parsed.category != VideoCategory.movie &&
+          parsed.category != VideoCategory.series) {
+        continue;
+      }
+
+      final destDir = (parsed.category == VideoCategory.series &&
+              groupSeriesInSubfolders &&
+              parsed.seriesDisplayName != null)
+          ? p.join(
+              targetRoot,
+              VideoTitleParser.sanitizeFolderSegment(parsed.seriesDisplayName!),
+            )
+          : targetRoot;
+
+      if (p.normalize(p.dirname(v.filePath)).toLowerCase() ==
+          p.normalize(destDir).toLowerCase()) {
+        continue;
+      }
+
+      final item = _buildPlanItem(
+        video: v,
+        parsed: parsed,
+        destDir: destDir,
+        reservedPaths: reserved,
+      );
+      plan.add(item);
+    }
+
+    return plan;
+  }
+
+  List<VideoMovePlanItem> buildMoveVideosPlan(
+    List<VideoFileInfo> videos,
+    String destinationDir,
+  ) {
+    final reserved = <String>{};
+    final plan = <VideoMovePlanItem>[];
+    final targetNorm = p.normalize(destinationDir).toLowerCase();
+
+    for (final v in videos) {
+      if (FileExclusionFilter.isPrivateManagedPath(v.filePath) ||
+          FileExclusionFilter.shouldExclude(v.filePath)) {
+        continue;
+      }
+      if (p.normalize(p.dirname(v.filePath)).toLowerCase() == targetNorm) {
+        continue;
+      }
+      final dur = videoDuration(v.filePath);
+      final parsed = VideoTitleParser.parse(
+        v,
+        durationMs: dur > 0 ? dur : null,
+      );
+      plan.add(
+        _buildPlanItem(
+          video: v,
+          parsed: parsed,
+          destDir: destinationDir,
+          reservedPaths: reserved,
+        ),
+      );
+    }
+    return plan;
+  }
+
+  VideoMovePlanItem _buildPlanItem({
+    required VideoFileInfo video,
+    required ParsedVideoTitle parsed,
+    required String destDir,
+    required Set<String> reservedPaths,
+  }) {
+    final destPath = _uniqueDestinationPath(
+      destDir,
+      p.basename(video.filePath),
+      reservedPaths,
+    );
+    reservedPaths.add(destPath.toLowerCase());
+
+    final srcDir = p.dirname(video.filePath);
+    final srcBase = p.basenameWithoutExtension(video.filePath);
+    final dstBase = p.basenameWithoutExtension(destPath);
+    final sidecars = <({String source, String destination})>[];
+
+    for (final ext in _subtitleSidecarExts) {
+      for (final suffix in [ext, ext.toUpperCase()]) {
+        final cand = p.join(srcDir, '$srcBase$suffix');
+        if (File(cand).existsSync()) {
+          final dstSidecar = p.join(destDir, '$dstBase$suffix');
+          sidecars.add((source: cand, destination: dstSidecar));
+          break;
+        }
+      }
+    }
+
+    return VideoMovePlanItem(
+      sourcePath: video.filePath,
+      destinationPath: destPath,
+      sidecarMoves: sidecars,
+      displayTitle: parsed.displayTitle,
+      category: parsed.category,
+      video: video,
+    );
+  }
+
+  String _uniqueDestinationPath(
+    String destDir,
+    String fileName,
+    Set<String> reservedLower,
+  ) {
+    final ext = p.extension(fileName);
+    final base = p.basenameWithoutExtension(fileName);
+    var candidate = p.join(destDir, fileName);
+    var counter = 1;
+    while (reservedLower.contains(candidate.toLowerCase()) ||
+        File(candidate).existsSync()) {
+      candidate = p.join(destDir, '$base ($counter)$ext');
+      counter++;
+    }
+    return candidate;
+  }
+
+  Future<void> _safeMoveFile(String sourcePath, String destinationPath) async {
+    final srcFile = File(sourcePath);
+    try {
+      await srcFile.rename(destinationPath);
+      return;
+    } on FileSystemException {
+      final srcLength = await srcFile.length();
+      final copied = await srcFile.copy(destinationPath);
+      final dstLength = await copied.length();
+      if (dstLength != srcLength) {
+        try {
+          if (await copied.exists()) await copied.delete();
+        } catch (_) {}
+        throw FileSystemException(
+          'Size verification failed while moving file',
+          destinationPath,
+        );
+      }
+      await srcFile.delete();
+    }
+  }
+
+  Future<VideoMoveResult> executeMovePlan(List<VideoMovePlanItem> plan) async {
+    var moved = 0;
+    var skipped = 0;
+    var failed = 0;
+    final errors = <String>[];
+    final movedMap = <String, String>{};
+    var resumeDirty = false;
+    var favsDirty = false;
+    var playlistsDirty = false;
+
+    for (final item in plan) {
+      final srcFile = File(item.sourcePath);
+      if (!srcFile.existsSync()) {
+        skipped++;
+        continue;
+      }
+
+      try {
+        await Directory(p.dirname(item.destinationPath)).create(recursive: true);
+        await _safeMoveFile(item.sourcePath, item.destinationPath);
+
+        for (final sidecar in item.sidecarMoves) {
+          if (File(sidecar.source).existsSync()) {
+            try {
+              await _safeMoveFile(sidecar.source, sidecar.destination);
+            } catch (_) {}
+          }
+        }
+
+        final oldPath = item.sourcePath;
+        final newPath = item.destinationPath;
+        final oldId = item.video.id;
+        final newId = newPath.hashCode;
+
+        if (_resumeData.containsKey(oldPath)) {
+          _resumeData[newPath] = _resumeData.remove(oldPath)!;
+          resumeDirty = true;
+        }
+        if (_activeVideoPath == oldPath) {
+          _activeVideoPath = newPath;
+        }
+        if (_recentlyAddedPathsRemove(oldPath)) {
+          _knownModifiedByPath[newPath] = item.video.dateTime;
+        }
+
+        final favIdx = _favoriteIds.indexOf(oldId);
+        if (favIdx >= 0) {
+          _favoriteIds[favIdx] = newId;
+          favsDirty = true;
+        }
+
+        for (final pl in _playlists) {
+          final ids = pl['videoIds'];
+          if (ids is List) {
+            final idx = ids.indexOf(oldId);
+            if (idx >= 0) {
+              ids[idx] = newId;
+              playlistsDirty = true;
+            }
+          }
+        }
+
+        MediaFreshnessTracker.instance.migratePath(oldPath, newPath);
+
+        final listIdx = _allVideos.indexWhere((v) => v.filePath == oldPath);
+        final updatedFolder = p.basename(p.dirname(newPath));
+        final updatedInfo = item.video.copyWith(
+          id: newId,
+          filePath: newPath,
+          fileName: p.basename(newPath),
+          folder: updatedFolder,
+        );
+        if (listIdx >= 0) {
+          _allVideos[listIdx] = updatedInfo;
+        }
+
+        movedMap[oldPath] = newPath;
+        moved++;
+      } catch (e) {
+        failed++;
+        errors.add('${p.basename(item.sourcePath)}: $e');
+      }
+    }
+
+    if (moved > 0) {
+      _organize();
+      await _saveVideosToCache();
+      if (resumeDirty) await _saveResumePositions();
+      if (favsDirty) await _saveFavorites();
+      if (playlistsDirty) await _savePlaylists();
+      await MediaFreshnessTracker.instance.flush();
+      notifyListeners();
+    }
+
+    return VideoMoveResult(
+      movedCount: moved,
+      skippedCount: skipped,
+      failedCount: failed,
+      errors: errors,
+      movedPathMap: movedMap,
+    );
+  }
+
+  bool _recentlyAddedPathsRemove(String path) {
+    return _knownModifiedByPath.remove(path) != null;
+  }
+}
+
+class VideoMovePlanItem {
+  final String sourcePath;
+  final String destinationPath;
+  final List<({String source, String destination})> sidecarMoves;
+  final String displayTitle;
+  final VideoCategory category;
+  final VideoFileInfo video;
+
+  const VideoMovePlanItem({
+    required this.sourcePath,
+    required this.destinationPath,
+    required this.sidecarMoves,
+    required this.displayTitle,
+    required this.category,
+    required this.video,
+  });
+}
+
+class VideoMoveResult {
+  final int movedCount;
+  final int skippedCount;
+  final int failedCount;
+  final List<String> errors;
+  final Map<String, String> movedPathMap;
+
+  const VideoMoveResult({
+    required this.movedCount,
+    required this.skippedCount,
+    required this.failedCount,
+    required this.errors,
+    required this.movedPathMap,
+  });
 }

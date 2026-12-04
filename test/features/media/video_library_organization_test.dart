@@ -1,0 +1,243 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:makaw/app/providers/service_providers.dart';
+import 'package:makaw/features/media/application/media_freshness_tracker.dart';
+import 'package:makaw/features/media/application/video_library_organizer.dart';
+import 'package:makaw/features/media/data/services/media_thumbnail_service.dart';
+import 'package:makaw/features/media/data/services/video_player_service.dart';
+import 'package:makaw/features/media/presentation/pages/video_player_page.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+void _writeDummyFile(String filePath, {int sizeBytes = 4096}) {
+  final file = File(filePath);
+  file.parent.createSync(recursive: true);
+  file.writeAsBytesSync(List<int>.filled(sizeBytes, 0x2A));
+}
+
+VideoFileInfo _makeVideo(
+  String path, {
+  int id = 1,
+  int fileSize = 5000000,
+  String? folder,
+  DateTime? dateTime,
+}) {
+  return VideoFileInfo(
+    id: id,
+    filePath: path,
+    fileName: p.basename(path),
+    folder: folder ?? p.basename(p.dirname(path)),
+    dateTime: dateTime ?? DateTime(2026, 12, 4, 12, 0),
+    fileSize: fileSize,
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    MediaFreshnessTracker.instance.resetForTest(clock: DateTime.now);
+    MediaThumbnailService.instance.clearCache();
+  });
+
+  group('ML2-G VideoTitleParser & VideoLibraryOrganizer', () {
+    test('cleans movie release filenames, collates series episodes, and keeps personal clips grouped by folder', () {
+      final movie = _makeVideo(
+        '/storage/emulated/0/Download/Dune.Part.Two.2024.1080p.WEB-DL.x264.mp4',
+        id: 1,
+        fileSize: 1800 * 1024 * 1024,
+      );
+      final ep2 = _makeVideo(
+        '/storage/emulated/0/Download/Silo.S01E02.720p.WEB-DL.mp4',
+        id: 2,
+        fileSize: 420 * 1024 * 1024,
+      );
+      final ep1 = _makeVideo(
+        '/storage/emulated/0/Download/Silo.S01E01.1080p.WEB-DL.mkv',
+        id: 3,
+        fileSize: 600 * 1024 * 1024,
+      );
+      final clip = _makeVideo(
+        '/storage/emulated/0/DCIM/Camera/VID_20261204_101500.mp4',
+        id: 4,
+        fileSize: 18 * 1024 * 1024,
+        folder: 'Camera',
+      );
+
+      final parsedMovie = VideoTitleParser.parse(movie);
+      expect(parsedMovie.category, VideoCategory.movie);
+      expect(parsedMovie.cleanTitle, 'Dune Part Two');
+      expect(parsedMovie.year, 2024);
+      expect(parsedMovie.displayTitle, 'Dune Part Two (2024)');
+
+      final parsedEp1 = VideoTitleParser.parse(ep1);
+      expect(parsedEp1.category, VideoCategory.series);
+      expect(parsedEp1.seriesDisplayName, 'Silo');
+      expect(parsedEp1.season, 1);
+      expect(parsedEp1.episode, 1);
+      expect(parsedEp1.displayTitle, 'Silo · S01E01');
+
+      final smartFolders = VideoLibraryOrganizer.buildSmartFolders(
+        [movie, ep2, ep1, clip],
+        isWatched: (_) => false,
+        isNew: (_) => true,
+      );
+
+      expect(smartFolders.map((f) => f.title), ['Movies', 'Silo', 'Camera']);
+      expect(smartFolders[0].kind, VideoFolderKind.movies);
+      expect(smartFolders[0].videos, [movie]);
+
+      expect(smartFolders[1].kind, VideoFolderKind.series);
+      // Series episodes naturally ordered S01E01 -> S01E02.
+      expect(smartFolders[1].videos, [ep1, ep2]);
+
+      expect(smartFolders[2].kind, VideoFolderKind.clips);
+      expect(smartFolders[2].videos, [clip]);
+    });
+  });
+
+  group('FA3-V Safe Physical Disk Organizer & Move Plan', () {
+    late Directory tempDir;
+
+    setUp(() {
+      tempDir = Directory.systemTemp.createTempSync('makaw_fa3v_test_');
+    });
+
+    tearDown(() {
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    });
+
+    test('moves movie + .srt sidecar cleanly and migrates resume, favorites, playlists, and freshness state', () async {
+      final downloadDir = Directory(p.join(tempDir.path, 'Download'))..createSync();
+      final moviesDir = Directory(p.join(tempDir.path, 'Movies'));
+
+      final movieSrc = p.join(downloadDir.path, 'Arrival.2016.1080p.WEB-DL.mp4');
+      final srtSrc = p.join(downloadDir.path, 'Arrival.2016.1080p.WEB-DL.srt');
+      final clipSrc = p.join(downloadDir.path, 'Camera', 'short_clip.mp4');
+
+      // Write >= 150 MB sparse? No — filename already includes year + release tags!
+      _writeDummyFile(movieSrc, sizeBytes: 4096);
+      File(srtSrc).writeAsStringSync('1\n00:00:01,000 --> 00:00:03,000\nHello');
+      _writeDummyFile(clipSrc, sizeBytes: 2048);
+
+      final service = VideoPlayerService();
+      await service.scanAllVideos(force: true, scanRootsOverride: [tempDir.path]);
+
+      final movieInfo = service.allVideos.firstWhere((v) => v.filePath == movieSrc);
+      service.saveResume(movieSrc, 90000, 180000);
+      service.toggleFavorite(movieInfo.id);
+      service.createPlaylist('Sci-Fi');
+      service.addToPlaylist('Sci-Fi', movieInfo.id);
+      MediaFreshnessTracker.instance.markSighted(movieSrc);
+
+      final plan = service.buildOrganizeMoviesPlan(targetMoviesDir: moviesDir.path);
+      expect(plan.length, 1);
+      expect(plan.first.sourcePath, movieSrc);
+      expect(p.dirname(plan.first.destinationPath), moviesDir.path);
+      expect(plan.first.sidecarMoves.length, 1);
+      expect(plan.first.sidecarMoves.first.source, srtSrc);
+
+      final result = await service.executeMovePlan(plan);
+      expect(result.movedCount, 1);
+      expect(result.failedCount, 0);
+
+      final movieDest = result.movedPathMap[movieSrc]!;
+      final srtDest = p.setExtension(movieDest, '.srt');
+      expect(File(movieSrc).existsSync(), isFalse);
+      expect(File(srtSrc).existsSync(), isFalse);
+      expect(File(movieDest).existsSync(), isTrue);
+      expect(File(srtDest).existsSync(), isTrue);
+
+      // Resume position and playlist/favorite links survive the move.
+      expect(service.resumePosition(movieSrc), 0);
+      expect(service.resumePosition(movieDest), 90000);
+
+      final movedInfo = service.allVideos.firstWhere((v) => v.filePath == movieDest);
+      expect(service.isFavorite(movedInfo.id), isTrue);
+      final sciFi = service.playlists.firstWhere((pl) => pl['name'] == 'Sci-Fi');
+      expect((sciFi['videoIds'] as List).contains(movedInfo.id), isTrue);
+      // Clip in Download/Camera was untouched.
+      expect(File(clipSrc).existsSync(), isTrue);
+    });
+  });
+
+  group('ML2-V + ML2-G VideoPlayerWidget defaults, persistence, and navigation', () {
+    late Directory tempDir;
+
+    setUp(() {
+      tempDir = Directory.systemTemp.createTempSync('makaw_video_ui_test_');
+    });
+
+    tearDown(() {
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    });
+
+    testWidgets('opens in Smart browse + Details view by default, unwinds folder on Back, and persists display mode', (tester) async {
+      final downloadDir = Directory(p.join(tempDir.path, 'Download'))..createSync();
+      final moviePath = p.join(downloadDir.path, 'Inception.2010.1080p.WEB-DL.mp4');
+      _writeDummyFile(moviePath, sizeBytes: 8192);
+
+      final service = VideoPlayerService();
+      await tester.runAsync(() => service.scanAllVideos(force: true, scanRootsOverride: [tempDir.path]));
+
+      Widget buildApp() {
+        return ProviderScope(
+          overrides: [
+            videoPlayerServiceProvider.overrideWith((ref) => service),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: VideoPlayerWidget(),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(buildApp());
+      await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
+
+      // Top-level Smart browse chips + Movies smart folder appear immediately.
+      expect(find.text('Smart'), findsOneWidget);
+      expect(find.text('Folders'), findsOneWidget);
+      expect(find.text('All'), findsOneWidget);
+      expect(find.text('Movies'), findsOneWidget);
+      expect(find.byTooltip('View mode: Details'), findsOneWidget);
+
+      // Drill into Movies smart folder -> rich Details card rendered by default.
+      await tester.tap(find.text('Movies'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
+      expect(find.text('Inception (2010)'), findsOneWidget);
+      expect(find.byTooltip('View mode: Details'), findsOneWidget);
+
+      // AppBar back button unwinds the open folder back to Smart folder overview.
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
+      expect(find.text('Smart'), findsOneWidget);
+      expect(find.text('Movies'), findsOneWidget);
+
+      // Re-open Movies and switch view mode to List -> persisted across rebuild.
+      await tester.tap(find.text('Movies'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
+      await tester.tap(find.byTooltip('View mode: Details'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
+      await tester.tap(find.text('List').last);
+      await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
+      expect(find.byTooltip('View mode: List'), findsOneWidget);
+
+      // Remount widget with fresh Widget tree and verify List preference persisted.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
+      await tester.pumpWidget(buildApp());
+      await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
+      expect(find.byTooltip('View mode: List'), findsOneWidget);
+    });
+  });
+}
