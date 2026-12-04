@@ -1857,6 +1857,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _viewMode = ViewMode.browsing;
       _browserSubView = BrowserSubView.browsing;
       if (lastScroll > 0) _pendingScrollRestore[tab.id] = lastScroll;
+      _syncUrlController();
     } else {
       // Makaw always defaults to Makaw Home on cold launch. You should only be
       // able to reach the browser explicitly from Makaw Home.
@@ -2006,7 +2007,16 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   }
 
   void _onBrowserNavigation(BrowserTab tab, String url) {
-    if (url.isEmpty || url == 'about:blank' || tab.url == url) return;
+    if (url.isEmpty || url == 'about:blank') return;
+    if (tab.url == url) {
+      if (tab.id == _activeBrowserTabId &&
+          _viewMode == ViewMode.browsing &&
+          !_urlFocusNode.hasFocus &&
+          _urlController.text != url) {
+        _syncUrlController();
+      }
+      return;
+    }
     tab.url = url;
     tab.title = url;
     tab.pushHistory(url);
@@ -2022,6 +2032,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _urlController.text = tab.isEmpty ? '' : tab.url;
     }
     _ignoreUrlChanges = false;
+    if (!mounted) return;
     setState(() {
       _searchSuggestions = [];
       _suggestions = [];
