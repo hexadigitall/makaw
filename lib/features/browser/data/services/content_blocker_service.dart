@@ -257,30 +257,29 @@ class ContentBlockerService {
 ''';
   }
 
+  // Leave consent UI to the site and user. Hiding a live modal can leave the
+  // rest of the document inert, with no visible way to make a choice.
+  static const _annoyanceSelectors = [
+    '.newsletter-popup',
+    '.subscribe-popup',
+    '.email-popup',
+    '.signup-popup',
+    '.app-download-banner',
+    '.app-promo',
+    '.mobile-app-banner',
+  ];
+
   String _annoyanceFilters() {
+    final selectors = jsonEncode([
+      ..._annoyanceSelectors,
+      '.survey-popup',
+      '.feedback-popup',
+      '.rating-popup',
+      '.review-popup',
+    ]);
     return '''
 (function(){
-  const annoy = [
-    '.cookie-banner','.cookie-notice','.cookie-consent','.cc-window','.cookies-popup',
-    '#cookie-law','#cookie-notice','.eu-cookie','.gdpr-cookie','.cookie-bar',
-    '.newsletter-popup','.subscribe-popup','.email-popup','.signup-popup',
-    '.app-download-banner','.app-promo','.mobile-app-banner',
-    '.survey-popup','.feedback-popup','.rating-popup','.review-popup',
-    // OneTrust
-    '#onetrust-consent-sdk','#onetrust-banner-sdk','.optanon-alert-box-wrapper',
-    // Cookiebot
-    '#CybotCookiebotDialog','#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll',
-    // Quantcast / CMP
-    '.qc-cmp2-container','.qc-cmp-ui-container',
-    // Didomi
-    '#didomi-popup','#didomi-notice',
-    // TrustArc
-    '.truste_box_overlay','.truste_overlay','#truste-consent-track',
-    // Generic consent frameworks (specific, not broad)
-    '[class*="consent-banner"]','[id*="consent-banner"]',
-    '[class*="gdpr-banner"]','[id*="gdpr-banner"]',
-    '[class*="cookie-wall"]','[id*="cookie-wall"]',
-  ];
+  const annoy = $selectors;
   function hide(sel) {
     document.querySelectorAll(sel).forEach(el => { if(el && el.style) el.style.display = 'none'; });
   }
@@ -355,21 +354,8 @@ iframe[src*="analytics"],
 ''';
   }
 
-  String _annoyanceCss() {
-    return '''
-.cookie-banner, .cookie-notice, .cookie-consent, .cc-window, .cookies-popup,
-#cookie-law, #cookie-notice, .eu-cookie, .gdpr-cookie, .cookie-bar,
-.newsletter-popup, .subscribe-popup, .email-popup, .signup-popup,
-.app-download-banner, .app-promo, .mobile-app-banner,
-#onetrust-consent-sdk, #onetrust-banner-sdk, .optanon-alert-box-wrapper,
-#CybotCookiebotDialog, .qc-cmp2-container, .qc-cmp-ui-container,
-#didomi-popup, #didomi-notice,
-.truste_box_overlay, .truste_overlay, #truste-consent-track,
-div[class*="consent-banner"], div[id*="consent-banner"],
-div[class*="gdpr-banner"], div[id*="gdpr-banner"],
-div[class*="cookie-wall"], div[id*="cookie-wall"] { display: none !important; }
-''';
-  }
+  String _annoyanceCss() =>
+      '${_annoyanceSelectors.join(', ')} { display: none !important; }';
 
   // ── Content blocker rules (JSON) ──────────────────────────────────────────
 
