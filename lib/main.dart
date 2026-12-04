@@ -351,7 +351,15 @@ void main() async {
 
   try { await globalMusicService.init(); } catch (_) {}
   try { await _initMediaNotification(); } catch (_) {}
-  runApp(ProviderScope(child: MakawApp()));
+  String initialThemeMode = 'system';
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString('app_theme_mode');
+    if (saved == 'light' || saved == 'dark' || saved == 'system') {
+      initialThemeMode = saved!;
+    }
+  } catch (_) {}
+  runApp(ProviderScope(child: MakawApp(initialThemeMode: initialThemeMode)));
 }
 
 final MusicPlayerService globalMusicService = MusicPlayerService();
@@ -414,19 +422,22 @@ Future<void> _requestNotificationPermission() async {
 }
 
 class MakawApp extends ConsumerStatefulWidget {
-  const MakawApp({super.key});
+  final String initialThemeMode;
+  const MakawApp({super.key, this.initialThemeMode = 'system'});
   @override
   ConsumerState<MakawApp> createState() => _MakawAppState();
 }
 
 class _MakawAppState extends ConsumerState<MakawApp> with WidgetsBindingObserver {
   static const String _themePrefKey = 'app_theme_mode';
-  String _themeMode = 'system';
-  final ValueNotifier<String> _themeModeNotifier = ValueNotifier<String>('system');
+  late String _themeMode;
+  late final ValueNotifier<String> _themeModeNotifier;
 
   @override
   void initState() {
     super.initState();
+    _themeMode = widget.initialThemeMode;
+    _themeModeNotifier = ValueNotifier<String>(_themeMode);
     WidgetsBinding.instance.addObserver(this);
     _updateSystemUi(_effectiveBrightness());
     _loadSavedThemeMode();
@@ -1236,7 +1247,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         return SettingsPage(
           themeMode: widget.themeMode,
           themeModeListenable: widget.themeModeListenable,
-          onThemeChanged: (m) => widget.onThemeChanged?.call(m),
+          onThemeChanged: (m) {
+            widget.onThemeChanged?.call(m);
+            unawaited(_exportAppData());
+          },
           onDownloadLocationChanged: (path) {
             if (path.isNotEmpty && mounted) {
               setState(() {
@@ -3335,7 +3349,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       final data = {
         'shortcuts': _shortcuts.map((s) => [s.$1, s.$2]).toList(),
         'history': _browserHistory,
-        'themeMode': widget.themeMode,
+        'themeMode': widget.themeModeListenable?.value ?? widget.themeMode,
         'downloadLocation': _downloadLocation,
         'exportedAt': DateTime.now().toIso8601String(),
       };
@@ -3361,7 +3375,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       }
       // History is loaded from SQLite DB; do not revive cleared history from JSON
       if (data['themeMode'] is String) {
-        widget.onThemeChanged?.call(data['themeMode'] as String);
+        final prefs = await SharedPreferences.getInstance();
+        final existing = prefs.getString('app_theme_mode');
+        if (existing == null || existing.isEmpty) {
+          widget.onThemeChanged?.call(data['themeMode'] as String);
+        }
       }
     } catch (_) {}
   }

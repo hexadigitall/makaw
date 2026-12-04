@@ -1,11 +1,16 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/core/storage/settings_service.dart';
 import 'package:makaw/core/theme/makaw_color_utils.dart';
 import 'package:makaw/core/theme/makaw_theme.dart';
 import 'package:makaw/features/browser/data/services/content_blocker_service.dart';
 import 'package:makaw/features/manager/presentation/pages/settings_page.dart';
+import 'package:makaw/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart' show databaseFactoryOrNull, databaseFactorySqflitePlugin;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -215,6 +220,44 @@ void main() {
       final remaining = await tester.runAsync(() => SettingsService.getString('sample.key'));
       expect(remaining, isNull);
       await tester.runAsync(() => db.close());
+    });
+
+    testWidgets('MakawApp preserves persisted dark/light app_theme_mode across fresh instance rebuilds', (tester) async {
+      final previousFactory = databaseFactoryOrNull;
+      databaseFactoryOrNull = databaseFactorySqflitePlugin;
+      final channels = <String, Future<Object?> Function(MethodCall)>{
+        'com.tekartik.sqflite': (_) => Completer<Object?>().future,
+        'plugins.flutter.io/path_provider': (_) => Completer<Object?>().future,
+        'com.hexadigitall.makaw/system': (_) async => null,
+      };
+      final messenger = tester.binding.defaultBinaryMessenger;
+      channels.forEach(
+        (name, handler) => messenger.setMockMethodCallHandler(MethodChannel(name), handler),
+      );
+      addTearDown(() {
+        for (final name in channels.keys) {
+          messenger.setMockMethodCallHandler(MethodChannel(name), null);
+        }
+        databaseFactoryOrNull = previousFactory;
+      });
+
+      SharedPreferences.setMockInitialValues({'app_theme_mode': 'dark'});
+      await tester.pumpWidget(const ProviderScope(child: MakawApp(initialThemeMode: 'dark')));
+      await tester.pump();
+
+      MaterialApp app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(app.themeMode, ThemeMode.dark);
+      await tester.pump(const Duration(seconds: 4));
+
+      // Re-mount a fresh MakawApp without initialThemeMode (relies on SharedPreferences)
+      // and confirm it restores persisted 'light' mode instead of reverting to 'system'.
+      SharedPreferences.setMockInitialValues({'app_theme_mode': 'light'});
+      await tester.pumpWidget(const ProviderScope(child: MakawApp(key: ValueKey('fresh_mount'))));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+
+      app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(app.themeMode, ThemeMode.light);
     });
   });
 }
