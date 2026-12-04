@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+
+import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../domain/document_reader_contract.dart';
 
 class DocumentCollection {
@@ -119,6 +121,7 @@ class DocumentStateService {
     ReadingStatus? readingStatus,
     bool? isPinned,
   }) async {
+    if (FileExclusionFilter.isPrivateManagedPath(filePath)) return;
     final existing = await getState(filePath);
     final ext = p.extension(filePath);
     final resolvedTitle = (title != null && title.isNotEmpty)

@@ -7,11 +7,15 @@ import '../providers/download_service.dart';
 class DownloadsWidget extends ConsumerWidget {
   final void Function(String url, String filename, String? savePath) onOpenDownload;
   final void Function(String url, String filename, String? savePath) onOpenLocation;
+  final bool isPrivate;
+  final Future<void> Function(DownloadItem item)? onExportPrivate;
 
   const DownloadsWidget({
     super.key,
     required this.onOpenDownload,
     required this.onOpenLocation,
+    this.isPrivate = false,
+    this.onExportPrivate,
   });
 
   @override
@@ -30,32 +34,36 @@ class DownloadsWidget extends ConsumerWidget {
   }
 
   Widget _buildList(BuildContext context, DownloadService mgr) {
-    final dl = mgr.downloads;
+    final dl = isPrivate ? mgr.privateDownloads : mgr.downloads;
+    final active = isPrivate ? mgr.activePrivateDownloads : mgr.activeDownloads;
+    final completed = isPrivate ? mgr.completedPrivateDownloads : mgr.completedDownloads;
+    final failed = isPrivate ? mgr.failedPrivateDownloads : mgr.failedDownloads;
     final paused = dl.where((d) => d.state == DownloadState.paused).toList();
     return Column(
       children: [
-        _buildHeader(context, mgr),
+        _buildHeader(context, mgr, active: active, completed: completed),
+        if (isPrivate) _buildPrivacyBanner(),
         Expanded(
           child: dl.isEmpty
               ? _buildEmptyState()
               : ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   children: [
-                    if (mgr.activeDownloads.isNotEmpty) ...[
-                      _buildSectionLabel('Active (${mgr.activeDownloads.length})'),
-                      ...mgr.activeDownloads.map((d) => _buildDownloadItem(context, d, mgr)),
+                    if (active.isNotEmpty) ...[
+                      _buildSectionLabel('Active (${active.length})'),
+                      ...active.map((d) => _buildDownloadItem(context, d, mgr)),
                     ],
                     if (paused.isNotEmpty) ...[
                       _buildSectionLabel('Paused (${paused.length})'),
                       ...paused.map((d) => _buildDownloadItem(context, d, mgr)),
                     ],
-                    if (mgr.completedDownloads.isNotEmpty) ...[
-                      _buildSectionLabel('Completed (${mgr.completedDownloads.length})'),
-                      ...mgr.completedDownloads.map((d) => _buildDownloadItem(context, d, mgr)),
+                    if (completed.isNotEmpty) ...[
+                      _buildSectionLabel('Completed (${completed.length})'),
+                      ...completed.map((d) => _buildDownloadItem(context, d, mgr)),
                     ],
-                    if (mgr.failedDownloads.isNotEmpty) ...[
-                      _buildSectionLabel('Failed (${mgr.failedDownloads.length})'),
-                      ...mgr.failedDownloads.map((d) => _buildDownloadItem(context, d, mgr)),
+                    if (failed.isNotEmpty) ...[
+                      _buildSectionLabel('Failed (${failed.length})'),
+                      ...failed.map((d) => _buildDownloadItem(context, d, mgr)),
                     ],
                     const SizedBox(height: 16),
                   ],
@@ -65,9 +73,37 @@ class DownloadsWidget extends ConsumerWidget {
     );
   }
 
-  Widget _buildHeader(BuildContext context, DownloadService mgr) {
-    final active = mgr.activeDownloads;
+  Widget _buildPrivacyBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: const BoxDecoration(
+        color: Color(0xFF1A1630),
+        border: Border(bottom: BorderSide(color: Color(0xFF312E81), width: 0.7)),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.shield_outlined, color: Color(0xFFA78BFA), size: 17),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Saved in app-private storage. Hidden from Makaw Home, Media Library, and Search.',
+              style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5, height: 1.35),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader(
+    BuildContext context,
+    DownloadService mgr, {
+    required List<DownloadItem> active,
+    required List<DownloadItem> completed,
+  }) {
     final totalSpeed = active.fold<int>(0, (s, d) => s + d.speed.round());
+    final accent = isPrivate ? const Color(0xFFA78BFA) : const Color(0xFFFB923C);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       color: const Color(0xFF1E293B),
@@ -75,8 +111,8 @@ class DownloadsWidget extends ConsumerWidget {
         children: [
           Container(
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: const Color(0xFFFB923C).withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
-            child: const Icon(Icons.download, color: Color(0xFFFB923C), size: 22),
+            decoration: BoxDecoration(color: accent.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+            child: Icon(isPrivate ? Icons.lock_outline_rounded : Icons.download, color: accent, size: 22),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -87,13 +123,14 @@ class DownloadsWidget extends ConsumerWidget {
                   Text('${active.length} active${totalSpeed > 0 ? '  •  ${_fmtSpeed(totalSpeed)}' : ''}',
                     style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)))
                 else
-                  const Text('All downloads', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+                  Text(isPrivate ? 'Private downloads' : 'All downloads',
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
               ],
             ),
           ),
-          if (mgr.completedDownloads.isNotEmpty)
+          if (completed.isNotEmpty)
             TextButton(
-              onPressed: mgr.clearCompleted,
+              onPressed: () => mgr.clearCompleted(isPrivate: isPrivate),
               style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 28)),
               child: const Text('Clear completed history', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
             ),
@@ -103,15 +140,27 @@ class DownloadsWidget extends ConsumerWidget {
   }
 
   Widget _buildEmptyState() {
-    return const Center(
+    return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cloud_download_outlined, size: 56, color: Color(0xFF475569)),
-          SizedBox(height: 14),
-          Text('No downloads', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 15)),
-          SizedBox(height: 6),
-          Text('Downloads appear here when you download files', style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+          Icon(
+            isPrivate ? Icons.lock_outline_rounded : Icons.cloud_download_outlined,
+            size: 56,
+            color: const Color(0xFF475569),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            isPrivate ? 'No private downloads' : 'No downloads',
+            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 15),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            isPrivate
+                ? 'Files downloaded in Incognito stay in app-private storage'
+                : 'Downloads appear here when you download files',
+            style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+          ),
         ],
       ),
     );
@@ -267,6 +316,18 @@ class DownloadsWidget extends ConsumerWidget {
           ],
         );
       case DownloadState.completed:
+        if (isPrivate) {
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (onExportPrivate != null) ...[
+                _smallBtn(Icons.drive_file_move_outlined, 'Export copy to device', () => onExportPrivate!(item)),
+                const SizedBox(width: 4),
+              ],
+              _smallBtn(Icons.delete_outline_rounded, 'Delete private file', () => mgr.deletePrivateFile(item)),
+            ],
+          );
+        }
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [

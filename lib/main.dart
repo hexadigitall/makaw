@@ -27,6 +27,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'core/platform/file_exclusion_filter.dart';
 import 'core/platform/platform_paths.dart';
 import 'core/platform/system_launcher.dart';
 import 'dart:convert';
@@ -1173,7 +1174,14 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       case 'git': return _buildFeatureScaffold('Git', Icons.account_tree, _buildGitTab());
       case 'cloud': return _buildFeatureScaffold('Cloud Sync', Icons.cloud, _buildCloudTab());
       case 'terminal': return _buildTerminalPage();
-      case 'downloads': return _browserToolPage(DownloadsPage(onOpenFile: _openFile));
+      case 'downloads':
+        final openPrivate = _pendingDownloadsInitialPrivate || _isIncognitoActive;
+        _pendingDownloadsInitialPrivate = false;
+        return _browserToolPage(DownloadsPage(
+          initialPrivate: openPrivate,
+          onOpenFile: (path) => _openFile(path),
+          onOpenFileWithPrivacy: (path, {bool isPrivate = false}) => _openFile(path, isPrivate: isPrivate),
+        ));
       case 'media': return _buildMediaLibraryPage();
       case 'player': return VideoPlayerWidget(onOpenMusic: () => _switchToView('music'), onHome: () => Navigator.of(context).pop());
       case 'music': return _buildMusicPlayerPage();
@@ -1250,6 +1258,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   String? _pendingExplorerHighlightPath;
   bool _pendingExplorerAutoOpen = false;
   String? _pendingDocumentInitialTab;
+  bool _pendingDownloadsInitialPrivate = false;
   MediaCategory? _pendingMediaCategory;
 
   // VPN / Proxy
@@ -1440,7 +1449,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           },
           onComplete: (item) {
             final filePath = item.savePath ?? item.filePath;
-            if (filePath != null && filePath.isNotEmpty) {
+            final isPrivate = item.isPrivate ||
+                (filePath != null && FileExclusionFilter.isPrivateManagedPath(filePath));
+            if (!isPrivate && filePath != null && filePath.isNotEmpty) {
               final lower = filePath.toLowerCase();
               if (['.mp4', '.mkv', '.webm', '.avi', '.mov', '.flv', '.wmv', '.3gp', '.m4v', '.ts'].any((e) => lower.endsWith(e))) {
                 _videoService.registerNewDownload(filePath);
@@ -2142,20 +2153,13 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
 
   // ─── Media Sniffer & Downloads ───────────────────────────────────────────────
 
-  static const _incognitoSaveNotice = 'Saving files is unavailable in Incognito.';
+  static const _incognitoStitchNotice = 'Stream stitching is unavailable in Incognito.';
 
-  /// The existing file writers are public. Do not route private data to them
-  /// until there is a private store. The initiating tab is never inferred from
-  /// the current selection after a callback or dialog.
-  bool _canSaveBrowserFiles(BrowserTab source) {
-    if (!mounted || !_browserTabs.any((tab) => identical(tab, source))) {
-      return false;
-    }
-    if (source.incognito) {
-      if (_activeBrowserTabId == source.id) _showToast(_incognitoSaveNotice);
-      return false;
-    }
-    return true;
+  /// Checks that [source] is still mounted and alive in the tab strip.
+  /// Privacy is always derived from [source.incognito], never from the
+  /// currently selected tab after an async dialog or callback.
+  bool _isLiveBrowserTab(BrowserTab source) {
+    return mounted && _browserTabs.any((tab) => identical(tab, source));
   }
 
   /// Intercepts file download requests, checks if the file has already been downloaded,
@@ -2165,12 +2169,14 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     required BrowserTab source,
     String? filename,
   }) async {
-    if (!_canSaveBrowserFiles(source)) return;
+    if (!_isLiveBrowserTab(source)) return;
     final mgr = _downloadManager;
     if (mgr == null) return;
 
+    // Capture initiating tab privacy before any async dialog or tab switch.
+    final isPrivate = source.incognito;
     final resolvedFilename = mgr.resolveFilename(url, filename: filename);
-    final isDup = mgr.isDuplicate(url, filename: filename);
+    final isDup = mgr.isDuplicate(url, filename: filename, isPrivate: isPrivate);
 
     if (isDup && mounted) {
       final shouldDownload = await showDialog<bool>(
@@ -2196,15 +2202,15 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         ),
       );
 
-      if (shouldDownload != true || !_canSaveBrowserFiles(source)) {
+      if (shouldDownload != true || !_isLiveBrowserTab(source)) {
         return;
       }
 
-      await mgr.enqueue(url, filename: filename, forceNew: true);
+      await mgr.enqueue(url, filename: filename, forceNew: true, isPrivate: isPrivate);
       return;
     }
 
-    await mgr.enqueue(url, filename: filename);
+    await mgr.enqueue(url, filename: filename, isPrivate: isPrivate);
   }
 
   void _showDownloadBanner(DownloadItem item, {required bool completed, bool failed = false}) {
@@ -2213,17 +2219,27 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     if (messenger == null) return;
 
     final filePath = item.savePath ?? item.filePath;
+    final isPrivate = item.isPrivate ||
+        (filePath != null && FileExclusionFilter.isPrivateManagedPath(filePath));
     final accent = failed
         ? const Color(0xFFEF4444)
-        : (completed ? const Color(0xFF10B981) : const Color(0xFFFB923C));
+        : (completed
+            ? const Color(0xFF10B981)
+            : (isPrivate ? const Color(0xFFA78BFA) : const Color(0xFFFB923C)));
     final badgeText = failed
-        ? 'DOWNLOAD FAILED'
-        : (completed ? 'DOWNLOAD COMPLETED' : 'DOWNLOAD STARTED');
+        ? (isPrivate ? 'PRIVATE DOWNLOAD FAILED' : 'DOWNLOAD FAILED')
+        : (completed
+            ? (isPrivate ? 'PRIVATE DOWNLOAD COMPLETED' : 'DOWNLOAD COMPLETED')
+            : (isPrivate ? 'PRIVATE DOWNLOAD STARTED' : 'DOWNLOAD STARTED'));
     final subText = failed
         ? (item.error ?? 'Could not complete download')
         : (completed
-            ? '${item.sizeStr != '--' ? '${item.sizeStr}  \u2022  ' : ''}Saved to ${filePath != null ? p.basename(p.dirname(filePath)) : 'Downloads'}'
-            : 'Saving to ${filePath != null ? p.basename(p.dirname(filePath)) : 'Downloads'}');
+            ? (isPrivate
+                ? '${item.sizeStr != '--' ? '${item.sizeStr}  \u2022  ' : ''}Saved privately'
+                : '${item.sizeStr != '--' ? '${item.sizeStr}  \u2022  ' : ''}Saved to ${filePath != null ? p.basename(p.dirname(filePath)) : 'Downloads'}')
+            : (isPrivate
+                ? 'Saving to private storage'
+                : 'Saving to ${filePath != null ? p.basename(p.dirname(filePath)) : 'Downloads'}'));
 
     IconData fileIcon = Icons.insert_drive_file_rounded;
     final lower = item.filename.toLowerCase();
@@ -2337,7 +2353,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
                 InkWell(
                   onTap: () {
                     messenger.hideCurrentSnackBar();
-                    _openFile(filePath);
+                    _openFile(filePath, isPrivate: isPrivate);
                   },
                   borderRadius: BorderRadius.circular(10),
                   child: Container(
@@ -2350,25 +2366,44 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
                   ),
                 ),
                 const SizedBox(width: 6),
-                InkWell(
-                  onTap: () {
-                    messenger.hideCurrentSnackBar();
-                    _openFileExplorerAt(p.dirname(filePath), highlightFile: filePath);
-                  },
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
+                if (isPrivate)
+                  InkWell(
+                    onTap: () {
+                      messenger.hideCurrentSnackBar();
+                      _pendingDownloadsInitialPrivate = true;
+                      _switchToView('downloads');
+                    },
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.lock_outline_rounded, color: Colors.white, size: 17),
                     ),
-                    child: const Icon(Icons.folder_open_rounded, color: Colors.white, size: 17),
+                  )
+                else
+                  InkWell(
+                    onTap: () {
+                      messenger.hideCurrentSnackBar();
+                      _openFileExplorerAt(p.dirname(filePath), highlightFile: filePath);
+                    },
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.folder_open_rounded, color: Colors.white, size: 17),
+                    ),
                   ),
-                ),
               ] else if (!failed) ...[
                 InkWell(
                   onTap: () {
                     messenger.hideCurrentSnackBar();
+                    if (isPrivate) _pendingDownloadsInitialPrivate = true;
                     _switchToView('downloads');
                   },
                   borderRadius: BorderRadius.circular(10),
@@ -2391,7 +2426,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   }
 
   void _showMediaSnifferPage(BrowserTab source) {
-    if (!_canSaveBrowserFiles(source)) return;
+    if (!_isLiveBrowserTab(source)) return;
     final sourceMedia = _tabMedia[source.id];
     if (sourceMedia == null || sourceMedia.isEmpty) return;
     final items = List<MediaItem>.from(sourceMedia);
@@ -2412,7 +2447,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         },
         onDownloadAll: (items) async {
           for (final item in items) {
-            if (!_canSaveBrowserFiles(source)) return;
+            if (!_isLiveBrowserTab(source)) return;
             await _handleDownloadRequest(item.url, source: source, filename: item.url.split('/').last.split('?').first);
             sourceMedia.removeWhere((m) => m.url == item.url);
           }
@@ -2428,7 +2463,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           setState(() {});
         },
         onStitch: (item) async {
-          if (!_canSaveBrowserFiles(source)) return;
+          if (!_isLiveBrowserTab(source)) return;
+          if (source.incognito) {
+            _showToast(_incognitoStitchNotice);
+            return;
+          }
           final segs = item.segments ?? const [];
           if (segs.isEmpty) {
             _showToast('No stream segments to stitch');
@@ -5923,7 +5962,7 @@ TappableIcon(
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          '$_incognitoSaveNotice Bookmarks you add are still saved on this device.',
+                          'Files you download in Incognito are saved in app-private storage (Downloads \u2192 Private) and hidden from Home, Media Library, and Search. Bookmarks you add are still saved on this device.',
                           style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 14, height: 1.5),
                         ),
                         const SizedBox(height: 24),
@@ -6296,13 +6335,16 @@ TappableIcon(
     _switchToView('music');
   }
 
-  void _openFile(String filePath, {bool fromHome = false}) {
+  void _openFile(String filePath, {bool fromHome = false, bool isPrivate = false}) {
     final ext = DocumentFormatRegistry.normalizeExtension(filePath);
+    final privateFile = isPrivate || FileExclusionFilter.isPrivateManagedPath(filePath);
 
-    // Record the open so it surfaces in the Documents ecosystem's recent
-    // activity (best-effort, non-throwing).
-    _documentService.recordRecentOpen(filePath);
-    unawaited(_loadHomeRecentFiles());
+    // Record the open only for public files so private downloads never surface
+    // in Documents recents or Makaw Home recent activity.
+    if (!privateFile) {
+      _documentService.recordRecentOpen(filePath);
+      unawaited(_loadHomeRecentFiles());
+    }
 
     final goBack = () {
       if (mounted && Navigator.of(context).canPop()) {
@@ -6310,7 +6352,7 @@ TappableIcon(
       }
     };
 
-    final seedParent = fromHome && !_appRouteObserver.hasPushedRoutes;
+    final seedParent = !privateFile && fromHome && !_appRouteObserver.hasPushedRoutes;
     final title = filePath.split('\\').last.split('/').last;
 
     if (['mp4', 'mkv', 'webm', 'avi', 'mov', 'flv', 'wmv', '3gp'].contains(ext)) {
@@ -6329,7 +6371,7 @@ TappableIcon(
       return;
     }
     if (['mp3', 'wav', 'aac', 'flac', 'ogg', 'm4a', 'wma', 'opus'].contains(ext)) {
-      _playAudioFileFromIntent(filePath, fromHome: fromHome);
+      _playAudioFileFromIntent(filePath, fromHome: !privateFile && fromHome);
       return;
     }
     if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].contains(ext)) {
@@ -6341,6 +6383,10 @@ TappableIcon(
       return;
     }
     if (['zip', 'rar', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z'].contains(ext)) {
+      if (privateFile) {
+        _showToast('Export this archive to device storage to browse or extract it.');
+        return;
+      }
       _openFileExplorerAt(Directory(filePath).parent.path, highlightFile: filePath, autoOpen: true);
       return;
     }
@@ -6357,6 +6403,7 @@ TappableIcon(
             filePath: filePath,
             title: title,
             onClose: goBack,
+            temporary: privateFile,
           )));
           return;
         case DocumentViewerKind.epub:
@@ -7018,38 +7065,36 @@ TappableIcon(
         if (!view.attach(ctrl)) return;
         trace?.mark(NewTabMark.viewAttached);
 
-        if (!tab.incognito) {
-          ctrl.addJavaScriptHandler(handlerName: 'MakawMediaSnifferChannel', callback: (args) {
-            if (!view.isCurrent) return;
-            try {
-              final data = args.isNotEmpty && args[0] is List ? List<Map<String, dynamic>>.from(args[0]) : [];
-              final list = _tabMedia.putIfAbsent(tab.id, () => []);
-              for (final item in data) {
-                final url = item['url'] as String? ?? '';
-                final type = item['type'] as String? ?? '';
-                final title = item['title'] as String? ?? '';
-                final rawFormats = item['formats'] as List? ?? [];
-                final formats = rawFormats.map((f) {
-                  final fm = f as Map<String, dynamic>;
-                  return MediaFormat(
-                    label: fm['label'] as String? ?? '',
-                    url: fm['url'] as String? ?? '',
-                    mimeType: fm['mimeType'] as String? ?? '',
-                    height: fm['height'] as int?,
-                    bitrate: fm['bitrate'] as int?,
-                  );
-                }).toList();
-                if (url.isNotEmpty && type.isNotEmpty) {
-                  final exists = list.any((m) => m.url == url);
-                  if (!exists) {
-                    list.add(MediaItem(url: url, type: type, title: title, formats: formats));
-                  }
+        ctrl.addJavaScriptHandler(handlerName: 'MakawMediaSnifferChannel', callback: (args) {
+          if (!view.isCurrent) return;
+          try {
+            final data = args.isNotEmpty && args[0] is List ? List<Map<String, dynamic>>.from(args[0]) : [];
+            final list = _tabMedia.putIfAbsent(tab.id, () => []);
+            for (final item in data) {
+              final url = item['url'] as String? ?? '';
+              final type = item['type'] as String? ?? '';
+              final title = item['title'] as String? ?? '';
+              final rawFormats = item['formats'] as List? ?? [];
+              final formats = rawFormats.map((f) {
+                final fm = f as Map<String, dynamic>;
+                return MediaFormat(
+                  label: fm['label'] as String? ?? '',
+                  url: fm['url'] as String? ?? '',
+                  mimeType: fm['mimeType'] as String? ?? '',
+                  height: fm['height'] as int?,
+                  bitrate: fm['bitrate'] as int?,
+                );
+              }).toList();
+              if (url.isNotEmpty && type.isNotEmpty) {
+                final exists = list.any((m) => m.url == url);
+                if (!exists) {
+                  list.add(MediaItem(url: url, type: type, title: title, formats: formats));
                 }
               }
-              if (data.isNotEmpty) setState(() {});
-            } catch (_) {}
-          });
-        }
+            }
+            if (data.isNotEmpty) setState(() {});
+          } catch (_) {}
+        });
         ctrl.addJavaScriptHandler(handlerName: 'MakawFilePickerChannel', callback: (args) async {
           if (!inFront()) return [];
           final current = view.checkpoint();
@@ -7078,37 +7123,35 @@ TappableIcon(
           }
           return [];
         });
-        if (!tab.incognito) {
-          ctrl.addJavaScriptHandler(handlerName: 'MakawDownloadChannel', callback: (args) {
-            if (!view.isCurrent) return;
-            try {
-              final data = args.isNotEmpty && args[0] is String ? jsonDecode(args[0] as String) as Map<String, dynamic> : {};
-              final url = data['url'] as String? ?? '';
-              final filename = data['filename'] as String? ?? '';
-              if (url.isNotEmpty) {
-                final ext = url.split('?')[0].split('#')[0].split('.').last.toLowerCase();
-                String type;
-                if (['mp4','webm','mkv','avi','mov','flv','wmv','m3u8','mpd','ts'].contains(ext)) {
-                  type = 'video';
-                } else if (['mp3','wav','flac','ogg','aac','m4a','opus'].contains(ext)) {
-                  type = 'audio';
-                } else if (['jpg','jpeg','png','gif','webp','bmp','svg','ico','avif'].contains(ext)) {
-                  type = 'image';
-                } else if (['pdf','epub','doc','docx','odt','rtf','pages','xls','xlsx','ppt','pptx','txt','csv'].contains(ext)) {
-                  type = 'document';
-                } else {
-                  type = 'other';
-                }
-                final list = _tabMedia.putIfAbsent(tab.id, () => []);
-                final exists = list.any((m) => m.url == url);
-                if (!exists) {
-                  list.add(MediaItem(url: url, type: type, title: filename));
-                  setState(() {});
-                }
+        ctrl.addJavaScriptHandler(handlerName: 'MakawDownloadChannel', callback: (args) {
+          if (!view.isCurrent) return;
+          try {
+            final data = args.isNotEmpty && args[0] is String ? jsonDecode(args[0] as String) as Map<String, dynamic> : {};
+            final url = data['url'] as String? ?? '';
+            final filename = data['filename'] as String? ?? '';
+            if (url.isNotEmpty) {
+              final ext = url.split('?')[0].split('#')[0].split('.').last.toLowerCase();
+              String type;
+              if (['mp4','webm','mkv','avi','mov','flv','wmv','m3u8','mpd','ts'].contains(ext)) {
+                type = 'video';
+              } else if (['mp3','wav','flac','ogg','aac','m4a','opus'].contains(ext)) {
+                type = 'audio';
+              } else if (['jpg','jpeg','png','gif','webp','bmp','svg','ico','avif'].contains(ext)) {
+                type = 'image';
+              } else if (['pdf','epub','doc','docx','odt','rtf','pages','xls','xlsx','ppt','pptx','txt','csv'].contains(ext)) {
+                type = 'document';
+              } else {
+                type = 'other';
               }
-            } catch (_) {}
-          });
-        }
+              final list = _tabMedia.putIfAbsent(tab.id, () => []);
+              final exists = list.any((m) => m.url == url);
+              if (!exists) {
+                list.add(MediaItem(url: url, type: type, title: filename));
+                setState(() {});
+              }
+            }
+          } catch (_) {}
+        });
         ctrl.addJavaScriptHandler(handlerName: 'popupBlocked', callback: (args) {
           if (!inFront()) return;
           final now = DateTime.now();
@@ -7141,8 +7184,14 @@ TappableIcon(
         if (!inFront()) return;
         if (hitTestResult.type == InAppWebViewHitTestResultType.IMAGE_TYPE &&
             (hitTestResult.extra?.isNotEmpty ?? false) &&
-            _canSaveBrowserFiles(tab)) {
-          handleWebLongPress(context, hitTestResult);
+            _isLiveBrowserTab(tab)) {
+          handleWebLongPress(
+            context,
+            hitTestResult,
+            onSavePrivate: tab.incognito
+                ? (url) => _handleDownloadRequest(url, source: tab)
+                : null,
+          );
         }
       },
       shouldOverrideUrlLoading: (ctrl, navAction) async {
@@ -7305,7 +7354,7 @@ TappableIcon(
               .catchError((_) {});
         }
         _injectFilePickerScript(ctrl);
-        if (!skipBlocker && !tab.incognito) {
+        if (!skipBlocker) {
           _injectMediaSnifferScript(ctrl);
           _injectDownloadInterceptorScript(ctrl);
         }
@@ -8126,9 +8175,6 @@ TappableIcon(
 
   Widget _buildSnifferTab() {
     final source = _activeBrowserTab;
-    if (source.incognito) {
-      return const Center(child: Text(_incognitoSaveNotice));
-    }
     final items = _tabMedia[source.id] ?? <MediaItem>[];
     return Column(
       children: [
@@ -8137,9 +8183,15 @@ TappableIcon(
           color: kSurfaceElevated,
           child: Row(
             children: [
-              Icon(Icons.wifi_tethering, color: kPrimaryBlue),
+              Icon(
+                source.incognito ? Icons.lock_outline_rounded : Icons.wifi_tethering,
+                color: source.incognito ? const Color(0xFFA78BFA) : kPrimaryBlue,
+              ),
               SizedBox(width: 8),
-              Text('Media Detector', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              Text(
+                source.incognito ? 'Private Media Detector' : 'Media Detector',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
               Spacer(),
               if (items.isNotEmpty) ...[
                 TextButton(

@@ -7,6 +7,18 @@
 class FileExclusionFilter {
   FileExclusionFilter._();
 
+  /// App-managed, non-indexed directory used for Incognito / private downloads.
+  static const String privateDownloadsDirName = '.makaw_private_downloads';
+
+  /// Returns true if [pathOrName] lives inside Makaw's app-private download store.
+  static bool isPrivateManagedPath(String pathOrName) {
+    final normalized = pathOrName.replaceAll('\\', '/').toLowerCase();
+    for (final segment in normalized.split('/')) {
+      if (segment == privateDownloadsDirName) return true;
+    }
+    return false;
+  }
+
   /// Known OS system and metadata file basenames (case-insensitive).
   static const Set<String> _systemFileBasenames = {
     'desktop.ini',
@@ -110,7 +122,9 @@ class FileExclusionFilter {
 
   /// Returns true if the file should be excluded from search, scanner, and recents lists.
   static bool shouldExclude(String pathOrName) {
-    return isSystemOrHidden(pathOrName) || isSensitive(pathOrName);
+    return isPrivateManagedPath(pathOrName) ||
+        isSystemOrHidden(pathOrName) ||
+        isSensitive(pathOrName);
   }
 
   static String _basename(String path) {

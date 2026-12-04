@@ -1159,10 +1159,17 @@ Future<String> _webImageSaveDir() async {
 }
 
 /// Shows a bottom-sheet so the user can save a web image (from long-press).
-/// Returns true if a file was saved.
-Future<bool> promptSaveWebImage(BuildContext context, String url) async {
+/// When [onSavePrivate] is provided (e.g. from an Incognito tab), the sheet
+/// offers private app-scoped saving instead of writing to public device storage.
+/// Returns true if a file was saved or queued privately.
+Future<bool> promptSaveWebImage(
+  BuildContext context,
+  String url, {
+  Future<void> Function(String url)? onSavePrivate,
+}) async {
   if (url.isEmpty) return false;
   var saved = false;
+  final isPrivate = onSavePrivate != null;
   await showModalBottomSheet<void>(
     context: context,
     backgroundColor: const Color(0xFF1E293B),
@@ -1177,18 +1184,25 @@ Future<bool> promptSaveWebImage(BuildContext context, String url) async {
             height: 4,
             decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 14, 20, 8),
-            child: Text('Save Image',
-                style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+            child: Text(
+              isPrivate ? 'Save Image Privately' : 'Save Image',
+              style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+            ),
           ),
           const Divider(color: Color(0xFF2D3748), height: 1),
           TextActionTile(
-            icon: Icons.download_rounded,
-            label: 'Download to device',
-            color: const Color(0xFF38BDF8),
+            icon: isPrivate ? Icons.lock_outline_rounded : Icons.download_rounded,
+            label: isPrivate ? 'Save privately' : 'Download to device',
+            color: isPrivate ? const Color(0xFFA78BFA) : const Color(0xFF38BDF8),
             onTap: () async {
               Navigator.pop(ctx);
+              if (onSavePrivate != null) {
+                saved = true;
+                await onSavePrivate(url);
+                return;
+              }
               final messenger = ScaffoldMessenger.of(context);
               messenger.hideCurrentSnackBar();
               messenger.showSnackBar(const SnackBar(
@@ -1226,11 +1240,15 @@ Future<bool> promptSaveWebImage(BuildContext context, String url) async {
 
 /// Handles a webview long-press [InAppWebViewHitTestResult]; when the user
 /// presses on an image it opens the save-image menu. Returns true if handled.
-bool handleWebLongPress(BuildContext context, InAppWebViewHitTestResult hitTestResult) {
+bool handleWebLongPress(
+  BuildContext context,
+  InAppWebViewHitTestResult hitTestResult, {
+  Future<void> Function(String url)? onSavePrivate,
+}) {
   if (hitTestResult.type == InAppWebViewHitTestResultType.IMAGE_TYPE) {
     final url = hitTestResult.extra ?? '';
     if (url.isNotEmpty && context.mounted) {
-      promptSaveWebImage(context, url);
+      promptSaveWebImage(context, url, onSavePrivate: onSavePrivate);
       return true;
     }
   }

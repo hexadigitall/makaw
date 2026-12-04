@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../domain/entities/video_file_info.dart';
+import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/utils/natural_sort.dart';
 export '../../domain/entities/video_file_info.dart';
@@ -37,11 +38,13 @@ class VideoPlayerService extends ChangeNotifier {
   DateTime? _lastScanTime;
 
   void registerNewDownload(String path) {
+    if (FileExclusionFilter.isPrivateManagedPath(path)) return;
     _recentlyAddedPaths.add(path);
     scanAllVideos(force: true);
   }
 
   bool _isValidVideoFile(String path, int size) {
+    if (FileExclusionFilter.isPrivateManagedPath(path)) return false;
     if (size <= 1024) return false; // Exclude 0-byte or corrupted dud files
     final lower = path.toLowerCase();
     final fileName = lower.split(Platform.pathSeparator).last;
@@ -80,6 +83,7 @@ class VideoPlayerService extends ChangeNotifier {
     VoidCallback? onToggle,
     VoidCallback? onStop,
   }) {
+    if (FileExclusionFilter.isPrivateManagedPath(path)) return;
     _activeVideoPath = path;
     _activeVideoTitle = title;
     _isVideoPlaying = isPlaying;
@@ -184,6 +188,7 @@ class VideoPlayerService extends ChangeNotifier {
   }
 
   void saveResume(String filePath, int positionMs, int durationMs) {
+    if (FileExclusionFilter.isPrivateManagedPath(filePath)) return;
     if (positionMs <= 0) return;
     _resumeData[filePath] = {'pos': positionMs, 'dur': durationMs};
     _saveResumePositions();

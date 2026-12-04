@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/services/media_notification_service.dart';
 import '../../../../core/utils/natural_sort.dart';
@@ -325,10 +326,12 @@ class MusicPlayerService extends ChangeNotifier {
   }
 
   void registerNewDownload(String path) {
+    if (FileExclusionFilter.isPrivateManagedPath(path)) return;
     scanAllSongs(force: true);
   }
 
   bool _isValidAudioFile(String path, int size) {
+    if (FileExclusionFilter.isPrivateManagedPath(path)) return false;
     if (size <= 1024) return false; // Exclude 0-byte or corrupted dud files
     final lower = path.toLowerCase();
     final fileName = lower.split(Platform.pathSeparator).last;

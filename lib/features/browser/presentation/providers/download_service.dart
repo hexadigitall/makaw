@@ -4,9 +4,10 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
+import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../data/services/download_transfer.dart';
 
 enum DownloadState { queued, downloading, paused, completed, failed }
@@ -15,6 +16,7 @@ class DownloadItem {
   final String id;
   final String url;
   final String filename;
+  final bool isPrivate;
   DownloadState state;
   double progress;
   int receivedBytes;
@@ -34,6 +36,7 @@ class DownloadItem {
     required this.id,
     required this.url,
     required this.filename,
+    this.isPrivate = false,
     this.state = DownloadState.queued,
     this.progress = 0,
     this.receivedBytes = 0,
@@ -43,9 +46,9 @@ class DownloadItem {
     DateTime? createdAt,
     this.completedAt,
     this.speed = 0,
-  })  : createdAt = createdAt ?? DateTime.now(),
-        _lastBytes = 0,
-        _lastTime = DateTime.now();
+  }) : createdAt = createdAt ?? DateTime.now(),
+       _lastBytes = 0,
+       _lastTime = DateTime.now();
 
   String get sizeStr {
     if (totalBytes <= 0) return '--';
@@ -59,14 +62,24 @@ class DownloadItem {
   String _formatBytes(int bytes) {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
   }
 
   Map<String, dynamic> toJson() => {
-    'id': id, 'url': url, 'filename': filename, 'state': state.name,
-    'progress': progress, 'receivedBytes': receivedBytes, 'totalBytes': totalBytes,
-    'savePath': savePath, 'error': error, 'createdAt': createdAt.toIso8601String(),
+    'id': id,
+    'url': url,
+    'filename': filename,
+    'isPrivate': isPrivate,
+    'state': state.name,
+    'progress': progress,
+    'receivedBytes': receivedBytes,
+    'totalBytes': totalBytes,
+    'savePath': savePath,
+    'error': error,
+    'createdAt': createdAt.toIso8601String(),
     'completedAt': completedAt?.toIso8601String(),
   };
 
@@ -84,6 +97,7 @@ class DownloadItem {
 class DownloadService extends ChangeNotifier {
   bool _isDisposed = false;
   final List<DownloadItem> _downloads = [];
+  final List<DownloadItem> _privateDownloads = [];
   final Dio _dio;
   final String Function() _getDownloadDir;
   final void Function(String message) _showNotification;
@@ -92,35 +106,52 @@ class DownloadService extends ChangeNotifier {
   Timer? _speedTimer;
   int _maxParallel = 3;
   final Future<Directory> Function() _historyDirectory;
+  final Future<Directory> Function()? _privateDownloadDirectory;
+  Directory? _resolvedPrivateDir;
   late final Future<void> ready;
-  Future<void> _historyWrite = Future.value();
+  Future<void>? _historyWrite;
+  Future<void>? _privateHistoryWrite;
   final _transfers = <DownloadItem, DownloadTransfer>{};
   final _workers = <DownloadItem, Completer<void>>{};
+
+  static const _publicHistoryFilename = 'makaw_downloads.json';
+  static const _privateHistoryFilename = '.private_downloads.json';
 
   DownloadService({
     required Dio dio,
     required String Function() getDownloadDir,
     required void Function(String message) showNotification,
-    Future<Directory> Function() historyDirectory = getApplicationDocumentsDirectory,
+    Future<Directory> Function() historyDirectory =
+        getApplicationDocumentsDirectory,
+    Future<Directory> Function()? privateDownloadDirectory,
     this.onStarted,
     this.onComplete,
   }) : _historyDirectory = historyDirectory,
+       _privateDownloadDirectory = privateDownloadDirectory,
        _dio = dio,
        _getDownloadDir = getDownloadDir,
        _showNotification = showNotification {
     _speedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       bool changed = false;
-      for (final d in _downloads.where((d) => d.state == DownloadState.downloading)) {
+      for (final d in [
+        ..._downloads,
+        ..._privateDownloads,
+      ].where((d) => d.state == DownloadState.downloading)) {
         d.updateSpeed();
         changed = true;
       }
       if (changed) notifyListeners();
     });
-    ready = _loadHistory();
+    ready = _loadAllHistories();
   }
 
   /// Wait for previously requested history mutations before handing off storage.
-  Future<void> flushHistory() => _historyWrite;
+  Future<void> flushHistory() async {
+    final pub = _historyWrite;
+    if (pub != null) await pub;
+    final priv = _privateHistoryWrite;
+    if (priv != null) await priv;
+  }
 
   int get maxParallel => _maxParallel;
   set maxParallel(int v) {
@@ -128,27 +159,97 @@ class DownloadService extends ChangeNotifier {
     _processQueue();
   }
 
+  // Public downloads (regular profile only).
   List<DownloadItem> get downloads => List.unmodifiable(_downloads);
-  List<DownloadItem> get activeDownloads => _downloads.where((d) => d.state == DownloadState.downloading || d.state == DownloadState.queued).toList();
-  List<DownloadItem> get completedDownloads => _downloads.where((d) => d.state == DownloadState.completed).toList();
-  List<DownloadItem> get failedDownloads => _downloads.where((d) => d.state == DownloadState.failed).toList();
+  List<DownloadItem> get activeDownloads => _downloads
+      .where(
+        (d) =>
+            d.state == DownloadState.downloading ||
+            d.state == DownloadState.queued,
+      )
+      .toList();
+  List<DownloadItem> get completedDownloads =>
+      _downloads.where((d) => d.state == DownloadState.completed).toList();
+  List<DownloadItem> get failedDownloads =>
+      _downloads.where((d) => d.state == DownloadState.failed).toList();
+
+  // Private downloads (Incognito profile only, stored in app-private non-indexed folder).
+  List<DownloadItem> get privateDownloads =>
+      List.unmodifiable(_privateDownloads);
+  List<DownloadItem> get activePrivateDownloads => _privateDownloads
+      .where(
+        (d) =>
+            d.state == DownloadState.downloading ||
+            d.state == DownloadState.queued,
+      )
+      .toList();
+  List<DownloadItem> get completedPrivateDownloads => _privateDownloads
+      .where((d) => d.state == DownloadState.completed)
+      .toList();
+  List<DownloadItem> get failedPrivateDownloads =>
+      _privateDownloads.where((d) => d.state == DownloadState.failed).toList();
 
   int get activeCount => activeDownloads.length;
   int get maxSimultaneous => _maxParallel;
 
+  List<DownloadItem> _listFor(bool isPrivate) =>
+      isPrivate ? _privateDownloads : _downloads;
+
+  /// Resolves and initializes the app-private, non-indexed directory used for
+  /// Incognito downloads (`.makaw_private_downloads` + `.nomedia` marker).
+  Future<Directory> ensurePrivateDownloadDir() async {
+    final existing = _resolvedPrivateDir;
+    if (existing != null && existing.existsSync()) return existing;
+    final Directory dir;
+    if (_privateDownloadDirectory != null) {
+      dir = await _privateDownloadDirectory();
+    } else {
+      final base = await _historyDirectory();
+      dir = Directory(
+        p.join(base.path, FileExclusionFilter.privateDownloadsDirName),
+      );
+    }
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    final nomedia = File(p.join(dir.path, '.nomedia'));
+    if (!nomedia.existsSync()) {
+      try {
+        await nomedia.writeAsString('', flush: true);
+      } catch (_) {}
+    }
+    _resolvedPrivateDir = dir;
+    return dir;
+  }
 
   String _mimeFromUrl(String url) {
     final u = url.toLowerCase();
     final mimeMap = {
-      'mp4': 'video/mp4', 'webm': 'video/webm', 'mkv': 'video/x-matroska',
-      'avi': 'video/x-msvideo', 'mov': 'video/quicktime', '3gp': 'video/3gpp',
-      'ts': 'video/mp2t', 'm3u8': 'application/x-mpegURL',
-      'mp3': 'audio/mpeg', 'wav': 'audio/wav', 'ogg': 'audio/ogg',
-      'aac': 'audio/aac', 'flac': 'audio/flac', 'wma': 'audio/x-ms-wma',
-      'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
-      'gif': 'image/gif', 'webp': 'image/webp', 'pdf': 'application/pdf',
-      'zip': 'application/zip', 'gz': 'application/gzip', '7z': 'application/x-7z-compressed',
-      'rar': 'application/vnd.rar', 'tar': 'application/x-tar',
+      'mp4': 'video/mp4',
+      'webm': 'video/webm',
+      'mkv': 'video/x-matroska',
+      'avi': 'video/x-msvideo',
+      'mov': 'video/quicktime',
+      '3gp': 'video/3gpp',
+      'ts': 'video/mp2t',
+      'm3u8': 'application/x-mpegURL',
+      'mp3': 'audio/mpeg',
+      'wav': 'audio/wav',
+      'ogg': 'audio/ogg',
+      'aac': 'audio/aac',
+      'flac': 'audio/flac',
+      'wma': 'audio/x-ms-wma',
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'png': 'image/png',
+      'gif': 'image/gif',
+      'webp': 'image/webp',
+      'pdf': 'application/pdf',
+      'zip': 'application/zip',
+      'gz': 'application/gzip',
+      '7z': 'application/x-7z-compressed',
+      'rar': 'application/vnd.rar',
+      'tar': 'application/x-tar',
     };
     for (final e in mimeMap.entries) {
       if (u.contains('.${e.key}') || u.contains('${e.key}/')) return e.value;
@@ -173,63 +274,111 @@ class DownloadService extends ChangeNotifier {
 
   /// Resolves the final safe filename with proper extension.
   String resolveFilename(String url, {String? filename}) {
-    final name = filename ?? url.split('/').last.split('?').first.split('#').first;
+    final name =
+        filename ?? url.split('/').last.split('?').first.split('#').first;
     var decoded = name;
-    try { decoded = Uri.decodeComponent(name); } on FormatException { /* Literal percent in filename. */ } on ArgumentError { /* Malformed escape. */ }
+    try {
+      decoded = Uri.decodeComponent(name);
+    } on FormatException {
+      /* Literal percent in filename. */
+    } on ArgumentError {
+      /* Malformed escape. */
+    }
     final leaf = decoded.split(RegExp(r'[\\/]')).last;
     final clean = ensureExtension(url, leaf.isEmpty ? 'download' : leaf);
     return DownloadTransfer.validFilename(clean) ? clean : 'download.bin';
   }
 
   /// Checks whether a download for the given URL or resolved filename already exists
-  /// (either already completed on disk, currently downloading, or queued).
-  bool isDuplicate(String url, {String? filename}) {
+  /// within the same profile ([isPrivate] vs public).
+  bool isDuplicate(String url, {String? filename, bool isPrivate = false}) {
     final resolvedName = resolveFilename(url, filename: filename);
-    final dir = _getDownloadDir();
-    final filePath = p.join(dir, resolvedName);
-    if (FileSystemEntity.typeSync(filePath, followLinks: false) != FileSystemEntityType.notFound) return true;
-    return _downloads.any((d) =>
-        (d.url == url || d.filename == resolvedName) &&
-        (d.state == DownloadState.completed ||
-            d.state == DownloadState.downloading ||
-            d.state == DownloadState.queued));
+    final dirPath = isPrivate ? _resolvedPrivateDir?.path : _getDownloadDir();
+    if (dirPath != null && dirPath.isNotEmpty) {
+      final filePath = p.join(dirPath, resolvedName);
+      if (FileSystemEntity.typeSync(filePath, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        return true;
+      }
+    }
+    return _listFor(isPrivate).any(
+      (d) =>
+          (d.url == url || d.filename == resolvedName) &&
+          (d.state == DownloadState.completed ||
+              d.state == DownloadState.downloading ||
+              d.state == DownloadState.queued),
+    );
   }
 
   /// Generates a non-colliding filename if a file already exists on disk or in active downloads:
   /// e.g. "report.pdf" -> "report (1).pdf"
-  String getUniqueFilename(String filename) {
-    final dir = _getDownloadDir();
+  String getUniqueFilename(
+    String filename, {
+    String? directoryPath,
+    bool isPrivate = false,
+  }) {
+    final dir = directoryPath ?? _getDownloadDir();
     final ext = p.extension(filename);
     final base = p.basenameWithoutExtension(filename);
     var candidate = filename;
     int counter = 1;
-    while (FileSystemEntity.typeSync(p.join(dir, candidate), followLinks: false) != FileSystemEntityType.notFound ||
-        _downloads.any((d) => d.filename == candidate && d.state != DownloadState.failed)) {
+    final list = _listFor(isPrivate);
+    while (FileSystemEntity.typeSync(
+              p.join(dir, candidate),
+              followLinks: false,
+            ) !=
+            FileSystemEntityType.notFound ||
+        list.any(
+          (d) => d.filename == candidate && d.state != DownloadState.failed,
+        )) {
       candidate = '$base ($counter)$ext';
       counter++;
     }
     return candidate;
   }
 
-  Future<DownloadItem> enqueue(String url, {String? filename, bool forceNew = false}) async {
+  Future<DownloadItem> enqueue(
+    String url, {
+    String? filename,
+    bool forceNew = false,
+    bool isPrivate = false,
+  }) async {
     await ready;
     if (_isDisposed) throw StateError('Download manager is closed');
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     var safeName = resolveFilename(url, filename: filename);
-    if (forceNew) {
+    if (isPrivate) {
+      final privDir = await ensurePrivateDownloadDir();
+      if (forceNew) {
+        safeName = getUniqueFilename(
+          safeName,
+          directoryPath: privDir.path,
+          isPrivate: true,
+        );
+      }
+    } else if (forceNew) {
       safeName = getUniqueFilename(safeName);
     }
-    final item = DownloadItem(id: id, url: url, filename: safeName);
-    _downloads.insert(0, item);
+    final item = DownloadItem(
+      id: id,
+      url: url,
+      filename: safeName,
+      isPrivate: isPrivate,
+    );
+    _listFor(isPrivate).insert(0, item);
     notifyListeners();
-    _saveHistory();
+    if (isPrivate) {
+      unawaited(_savePrivateHistory());
+    } else {
+      unawaited(_saveHistory());
+    }
     _processQueue();
     return item;
   }
 
   void _processQueue() {
     if (_isDisposed) return;
-    for (final item in List.of(_downloads)) {
+    for (final item in [..._downloads, ..._privateDownloads]) {
       if (_workers.length >= _maxParallel) break;
       if (item.state == DownloadState.queued && !_workers.containsKey(item)) {
         unawaited(_run(item));
@@ -240,15 +389,24 @@ class DownloadService extends ChangeNotifier {
   Future<void> _run(DownloadItem item) async {
     final done = _workers[item] = Completer<void>();
     final token = item.cancelToken = CancelToken();
+    final ownerList = _listFor(item.isPrivate);
     item.state = DownloadState.downloading;
     item.savePath = null; // Publish a path to Open/Recents only after commit.
     item.error = null;
     try {
       notifyListeners();
       onStarted?.call(item);
-      final transfer = _transfers.putIfAbsent(item,
-          () => DownloadTransfer(Directory(_getDownloadDir()), item.filename));
-      final result = await transfer.run(_dio, item.url, token, (received, total) {
+      final targetDir = item.isPrivate
+          ? await ensurePrivateDownloadDir()
+          : Directory(_getDownloadDir());
+      final transfer = _transfers.putIfAbsent(
+        item,
+        () => DownloadTransfer(targetDir, item.filename),
+      );
+      final result = await transfer.run(_dio, item.url, token, (
+        received,
+        total,
+      ) {
         if (token.isCancelled) return;
         item.receivedBytes = received;
         item.totalBytes = total > 0 ? total : 0;
@@ -267,24 +425,36 @@ class DownloadService extends ChangeNotifier {
         token.cancel('Download failed');
         item.state = DownloadState.failed;
         item.error = e is DioException && e.response?.statusCode != null
-            ? 'HTTP ${e.response!.statusCode}' : e.toString();
+            ? 'HTTP ${e.response!.statusCode}'
+            : e.toString();
       }
     } finally {
-      final terminal = item.state == DownloadState.completed || item.state == DownloadState.failed;
-      if (terminal || _isDisposed || !_downloads.contains(item)) {
+      final terminal =
+          item.state == DownloadState.completed ||
+          item.state == DownloadState.failed;
+      if (terminal || _isDisposed || !ownerList.contains(item)) {
         await _discardTransfer(item);
       }
       item.cancelToken = null;
       _workers.remove(item);
       done.complete();
-      if (!_isDisposed && _downloads.contains(item) && (item.state == DownloadState.completed || item.state == DownloadState.failed)) {
+      if (!_isDisposed &&
+          ownerList.contains(item) &&
+          (item.state == DownloadState.completed ||
+              item.state == DownloadState.failed)) {
         if (onComplete == null && item.state == DownloadState.completed) {
-          _showNotification('Downloaded: ${item.filename}');
+          _showNotification(
+            item.isPrivate
+                ? 'Saved privately: ${item.filename}'
+                : 'Downloaded: ${item.filename}',
+          );
         }
         onComplete?.call(item);
       }
       notifyListeners();
-      if (!_isDisposed && _downloads.contains(item)) unawaited(_saveHistory());
+      if (!_isDisposed && ownerList.contains(item)) {
+        unawaited(item.isPrivate ? _savePrivateHistory() : _saveHistory());
+      }
       _processQueue();
     }
   }
@@ -294,20 +464,24 @@ class DownloadService extends ChangeNotifier {
     try {
       await transfer?.discard();
     } on FileSystemException {
-      if (!_isDisposed) _showNotification('Could not clear temporary download data.');
+      if (!_isDisposed) {
+        _showNotification('Could not clear temporary download data.');
+      }
     }
   }
 
   void pause(DownloadItem item) {
-    if (!_downloads.contains(item) || item.state != DownloadState.downloading) return;
+    final list = _listFor(item.isPrivate);
+    if (!list.contains(item) || item.state != DownloadState.downloading) return;
     item.state = DownloadState.paused;
     item.cancelToken?.cancel('Paused by user');
     notifyListeners();
-    unawaited(_saveHistory());
+    unawaited(item.isPrivate ? _savePrivateHistory() : _saveHistory());
   }
 
   void resume(DownloadItem item) {
-    if (!_downloads.contains(item) || item.state != DownloadState.paused) return;
+    final list = _listFor(item.isPrivate);
+    if (!list.contains(item) || item.state != DownloadState.paused) return;
     item.state = DownloadState.queued;
     notifyListeners();
     _processQueue();
@@ -315,18 +489,26 @@ class DownloadService extends ChangeNotifier {
 
   /// Stop an unfinished transfer. Only the worker knows its temporary files.
   Future<void> cancel(DownloadItem item) async {
-    if (item.state == DownloadState.completed || item.state == DownloadState.failed || !_downloads.remove(item)) return;
+    final list = _listFor(item.isPrivate);
+    if (item.state == DownloadState.completed ||
+        item.state == DownloadState.failed ||
+        !list.remove(item)) {
+      return;
+    }
     final worker = _workers[item];
-    if (item.cancelToken?.isCancelled == false) item.cancelToken!.cancel('Cancelled by user');
+    if (item.cancelToken?.isCancelled == false) {
+      item.cancelToken!.cancel('Cancelled by user');
+    }
     notifyListeners();
-    final saved = _saveHistory();
+    final saved = item.isPrivate ? _savePrivateHistory() : _saveHistory();
     if (worker != null) await worker.future;
     await _discardTransfer(item);
     await saved;
   }
 
   void retry(DownloadItem item) {
-    if (!_downloads.contains(item) || item.state != DownloadState.failed) return;
+    final list = _listFor(item.isPrivate);
+    if (!list.contains(item) || item.state != DownloadState.failed) return;
     item.state = DownloadState.queued;
     item.progress = 0;
     item.receivedBytes = 0;
@@ -338,23 +520,72 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<void> removeFromHistory(DownloadItem item) async {
-    if (item.state != DownloadState.completed && item.state != DownloadState.failed) return;
-    if (!_downloads.remove(item)) return;
+    if (item.state != DownloadState.completed &&
+        item.state != DownloadState.failed) {
+      return;
+    }
+    final list = _listFor(item.isPrivate);
+    if (!list.remove(item)) return;
     notifyListeners();
-    await _saveHistory();
+    await (item.isPrivate ? _savePrivateHistory() : _saveHistory());
   }
 
   // Older callers used Remove for completed rows. It is record-only now.
   Future<void> remove(DownloadItem item) => removeFromHistory(item);
 
-  Future<void> clearCompleted() async {
-    _downloads.removeWhere((d) => d.state == DownloadState.completed);
+  Future<void> clearCompleted({bool isPrivate = false}) async {
+    _listFor(isPrivate).removeWhere((d) => d.state == DownloadState.completed);
     notifyListeners();
-    await _saveHistory();
+    await (isPrivate ? _savePrivateHistory() : _saveHistory());
   }
 
-  void retryAllFailed() {
-    for (final d in _downloads.where((d) => d.state == DownloadState.failed)) {
+  /// Explicitly copies a completed private download into the public Downloads
+  /// folder using a collision-free filename, preserving the private original.
+  Future<File> exportPrivateToPublic(DownloadItem item) async {
+    if (!item.isPrivate) {
+      throw ArgumentError('Item is already a public download.');
+    }
+    final sourcePath = item.savePath;
+    if (item.state != DownloadState.completed || sourcePath == null) {
+      throw StateError('Private download is not completed.');
+    }
+    final source = File(sourcePath);
+    if (!source.existsSync()) {
+      throw FileSystemException('Private download file not found', sourcePath);
+    }
+    final publicDir = Directory(_getDownloadDir());
+    if (!publicDir.existsSync()) {
+      await publicDir.create(recursive: true);
+    }
+    final uniqueName = getUniqueFilename(
+      item.filename,
+      directoryPath: publicDir.path,
+      isPrivate: false,
+    );
+    final destPath = p.join(publicDir.path, uniqueName);
+    return source.copy(destPath);
+  }
+
+  /// Explicitly deletes a private download record and its app-private file.
+  Future<bool> deletePrivateFile(DownloadItem item) async {
+    if (!item.isPrivate) return false;
+    final path = item.savePath;
+    if (path != null && FileExclusionFilter.isPrivateManagedPath(path)) {
+      final file = File(path);
+      if (file.existsSync()) {
+        await file.delete();
+      }
+    }
+    _privateDownloads.remove(item);
+    notifyListeners();
+    await _savePrivateHistory();
+    return true;
+  }
+
+  void retryAllFailed({bool isPrivate = false}) {
+    for (final d in _listFor(
+      isPrivate,
+    ).where((d) => d.state == DownloadState.failed)) {
       retry(d);
     }
   }
@@ -370,7 +601,9 @@ class DownloadService extends ChangeNotifier {
     _isDisposed = true;
     _speedTimer?.cancel();
     for (final item in _workers.keys) {
-      if (item.cancelToken?.isCancelled == false) item.cancelToken!.cancel('Disposed');
+      if (item.cancelToken?.isCancelled == false) {
+        item.cancelToken!.cancel('Disposed');
+      }
     }
     for (final item in _transfers.keys.toList()) {
       if (!_workers.containsKey(item)) unawaited(_discardTransfer(item));
@@ -379,36 +612,94 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<void> _saveHistory() {
-    // Queue writes in mutation order. An older enqueue/pause must not put a
-    // removed row back after a newer history write has finished.
-    final json = jsonEncode(_downloads.map((d) => d.toJson()).toList());
-    return _historyWrite = _historyWrite.then((_) async {
+    // Queue writes in mutation order. Never include private items in public history.
+    final json = jsonEncode(
+      _downloads.where((d) => !d.isPrivate).map((d) => d.toJson()).toList(),
+    );
+    final prev = _historyWrite ?? Future<void>.value();
+    return _historyWrite = prev.then((_) async {
       try {
         final dir = await _historyDirectory();
-        await File(p.join(dir.path, 'makaw_downloads.json')).writeAsString(json, flush: true);
+        await File(
+          p.join(dir.path, _publicHistoryFilename),
+        ).writeAsString(json, flush: true);
       } catch (_) {
         if (!_isDisposed) _showNotification('Could not save download history.');
       }
     });
   }
 
-  Future<void> _loadHistory() async {
+  Future<void> _savePrivateHistory() {
+    final json = jsonEncode(
+      _privateDownloads
+          .where((d) => d.isPrivate)
+          .map((d) => d.toJson())
+          .toList(),
+    );
+    final prev = _privateHistoryWrite ?? Future<void>.value();
+    return _privateHistoryWrite = prev.then((_) async {
+      try {
+        final dir = await ensurePrivateDownloadDir();
+        await File(
+          p.join(dir.path, _privateHistoryFilename),
+        ).writeAsString(json, flush: true);
+      } catch (_) {
+        if (!_isDisposed) {
+          _showNotification('Could not save private download history.');
+        }
+      }
+    });
+  }
+
+  Future<void> _loadAllHistories() async {
+    await _loadHistoryList(isPrivate: false);
+    await _loadHistoryList(isPrivate: true);
+  }
+
+  Future<void> _loadHistoryList({required bool isPrivate}) async {
     try {
-      final dir = await _historyDirectory();
-      final file = File(p.join(dir.path, 'makaw_downloads.json'));
+      final File file;
+      if (isPrivate) {
+        final base = _privateDownloadDirectory != null
+            ? await _privateDownloadDirectory()
+            : Directory(
+                p.join(
+                  (await _historyDirectory()).path,
+                  FileExclusionFilter.privateDownloadsDirName,
+                ),
+              );
+        if (!base.existsSync()) return;
+        _resolvedPrivateDir = base;
+        file = File(p.join(base.path, _privateHistoryFilename));
+      } else {
+        final dir = await _historyDirectory();
+        file = File(p.join(dir.path, _publicHistoryFilename));
+      }
       if (!file.existsSync()) return;
       final data = jsonDecode(await file.readAsString()) as List;
+      final targetList = _listFor(isPrivate);
       for (final d in data) {
         final item = DownloadItem(
-          id: d['id'], url: d['url'], filename: d['filename'],
-          state: switch (d['state']) { 'completed' => DownloadState.completed, 'failed' => DownloadState.failed, _ => DownloadState.paused },
+          id: d['id'],
+          url: d['url'],
+          filename: d['filename'],
+          isPrivate: isPrivate || (d['isPrivate'] as bool? ?? false),
+          state: switch (d['state']) {
+            'completed' => DownloadState.completed,
+            'failed' => DownloadState.failed,
+            _ => DownloadState.paused,
+          },
           progress: (d['progress'] as num).toDouble(),
-          receivedBytes: d['receivedBytes'], totalBytes: d['totalBytes'],
-          savePath: d['savePath'], error: d['error'],
+          receivedBytes: d['receivedBytes'],
+          totalBytes: d['totalBytes'],
+          savePath: d['savePath'],
+          error: d['error'],
           createdAt: DateTime.parse(d['createdAt']),
-          completedAt: d['completedAt'] != null ? DateTime.parse(d['completedAt']) : null,
+          completedAt: d['completedAt'] != null
+              ? DateTime.parse(d['completedAt'])
+              : null,
         );
-        _downloads.add(item);
+        targetList.add(item);
       }
       notifyListeners();
     } catch (_) {}
