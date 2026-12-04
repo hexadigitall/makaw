@@ -49,10 +49,22 @@ class VideoPlayerService extends ChangeNotifier {
   final Map<String, DateTime?> _knownModifiedByPath = {};
   final Map<String, int> _mediaStoreDurations = {};
   final Map<String, VideoCategory> _categoryOverrides = {};
+  List<VideoFileInfo>? _cachedPublicVideos;
+  String? _cachedLastInProgress;
+  bool _hasLastInProgressCache = false;
   DateTime? _lastScanTime;
   bool _hasCompletedScan = false;
   bool get hasCompletedScan => _hasCompletedScan;
   Future<void>? _activeScan;
+
+  void _invalidatePublicVideosCache() {
+    _cachedPublicVideos = null;
+  }
+
+  void _invalidateLastInProgressCache() {
+    _cachedLastInProgress = null;
+    _hasLastInProgressCache = false;
+  }
 
   Map<String, VideoCategory> get categoryOverrides =>
       Map.unmodifiable(_categoryOverrides);
@@ -60,6 +72,7 @@ class VideoPlayerService extends ChangeNotifier {
   void setVideoDurationForTest(String filePath, int durationMs) {
     if (durationMs > 0) {
       _mediaStoreDurations[filePath] = durationMs;
+      _invalidatePublicVideosCache();
     }
   }
 
@@ -72,6 +85,8 @@ class VideoPlayerService extends ChangeNotifier {
     } else {
       _categoryOverrides[filePath] = category;
     }
+    _invalidatePublicVideosCache();
+    _invalidateLastInProgressCache();
     notifyListeners();
     await _saveCategoryOverrides();
   }
@@ -105,7 +120,7 @@ class VideoPlayerService extends ChangeNotifier {
   }
 
   List<VideoFileInfo> get publicVideos =>
-      _allVideos.where((v) => !isPrivateVideo(v)).toList();
+      _cachedPublicVideos ??= _allVideos.where((v) => !isPrivateVideo(v)).toList();
 
   void registerNewDownload(String path) {
     if (FileExclusionFilter.isPrivateManagedPath(path)) return;
@@ -242,10 +257,21 @@ class VideoPlayerService extends ChangeNotifier {
     return dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0;
   }
 
+  int resumeUpdatedAt(String filePath) => _resumeData[filePath]?['ts'] ?? 0;
+  Iterable<String> get resumePaths => _resumeData.keys;
+
   /// Path of the in-progress video with the furthest watch position, if any.
   /// Used by Home to offer a real "Continue watching" entry. Excludes private
   /// items, completed items, and files no longer present on disk.
   String? get lastInProgress {
+    if (_hasLastInProgressCache) {
+      final cached = _cachedLastInProgress;
+      if (cached == null) return null;
+      try {
+        if (File(cached).existsSync()) return cached;
+      } catch (_) {}
+      _invalidateLastInProgressCache();
+    }
     String? best;
     var bestPos = 0;
     _resumeData.forEach((path, data) {
@@ -261,6 +287,8 @@ class VideoPlayerService extends ChangeNotifier {
       bestPos = pos;
       best = path;
     });
+    _cachedLastInProgress = best;
+    _hasLastInProgressCache = true;
     return best;
   }
 
@@ -278,6 +306,7 @@ class VideoPlayerService extends ChangeNotifier {
     for (final path in toRemove) {
       _resumeData.remove(path);
     }
+    _invalidateLastInProgressCache();
     _saveResumePositions();
   }
 
@@ -320,13 +349,19 @@ class VideoPlayerService extends ChangeNotifier {
     if (FileExclusionFilter.isPrivateManagedPath(filePath)) return;
     MediaFreshnessTracker.instance.markOpened(filePath);
     if (positionMs <= 0) return;
-    _resumeData[filePath] = {'pos': positionMs, 'dur': durationMs};
+    _resumeData[filePath] = {
+      'pos': positionMs,
+      'dur': durationMs,
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    };
+    _invalidateLastInProgressCache();
     _saveResumePositions();
     notifyListeners();
   }
 
   void clearResume(String filePath) {
     _resumeData.remove(filePath);
+    _invalidateLastInProgressCache();
     _saveResumePositions();
     notifyListeners();
   }
@@ -507,6 +542,8 @@ class VideoPlayerService extends ChangeNotifier {
   }
 
   void _organize() {
+    _invalidatePublicVideosCache();
+    _invalidateLastInProgressCache();
     _folders = {};
     _knownModifiedByPath.clear();
     for (final v in _allVideos) {
@@ -698,6 +735,7 @@ class VideoPlayerService extends ChangeNotifier {
         }
       }
     }
+    _invalidateLastInProgressCache();
     pruneMissingResumeEntries();
   }
 
@@ -943,6 +981,7 @@ class VideoPlayerService extends ChangeNotifier {
 
         if (_resumeData.containsKey(oldPath)) {
           _resumeData[newPath] = _resumeData.remove(oldPath)!;
+          _invalidateLastInProgressCache();
           resumeDirty = true;
         }
         if (_activeVideoPath == oldPath) {

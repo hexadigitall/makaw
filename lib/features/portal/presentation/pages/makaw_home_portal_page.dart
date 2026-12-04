@@ -525,25 +525,28 @@ class _SectionHeader extends StatelessWidget {
         ),
         const Spacer(),
         if (onClear != null)
-          InkWell(
-            onTap: onClear,
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.close, size: 12, color: palette.textMuted),
-                  const SizedBox(width: 3),
-                  Text(
-                    'Clear',
-                    style: TextStyle(
-                      color: palette.textMuted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onClear,
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.close, size: 12, color: palette.textMuted),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Clear',
+                      style: TextStyle(
+                        color: palette.textMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

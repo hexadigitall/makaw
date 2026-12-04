@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -55,6 +56,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   final TextEditingController _searchController = TextEditingController();
   bool _selectMode = false;
   final Set<String> _selectedPaths = {};
+  Timer? _deferredScanTimer;
 
   void _toggleSelectPath(String path) {
     setState(() {
@@ -82,7 +84,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     super.initState();
     widget.musicService.addListener(_onServiceChanged);
     widget.videoService.addListener(_onServiceChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _deferredScanTimer = Timer(const Duration(milliseconds: 260), () {
       if (!mounted) return;
       widget.musicService.scanAllSongs(force: false);
       widget.videoService.scanAllVideos(force: false);
@@ -91,6 +93,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
 
   @override
   void dispose() {
+    _deferredScanTimer?.cancel();
     widget.musicService.removeListener(_onServiceChanged);
     widget.videoService.removeListener(_onServiceChanged);
     _searchController.dispose();
@@ -170,16 +173,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           ],
         ),
         actions: [
-          IconButton(
-            icon: Icon(Icons.smart_display_rounded, color: c.accent),
-            tooltip: 'Open Video Tool',
-            onPressed: widget.onOpenVideoPlayer,
-          ),
-          IconButton(
-            icon: Icon(Icons.library_music_rounded, color: c.accentIndigo),
-            tooltip: 'Open Music Tool',
-            onPressed: widget.onOpenMusicPlayer,
-          ),
           PopupMenuButton<String>(
             icon: Icon(Icons.more_vert_rounded, color: c.textSecondary),
             tooltip: 'Library options',
@@ -1198,10 +1191,11 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
             Image(
               image: ResizeImage(
                 FileImage(File(image.filePath)),
-                width: 300,
-                height: 300,
+                width: 220,
+                height: 220,
               ),
               fit: BoxFit.cover,
+              gaplessPlayback: true,
               errorBuilder: (_, __, ___) => const Center(
                 child: Icon(Icons.image_rounded, color: Colors.white24, size: 32),
               ),

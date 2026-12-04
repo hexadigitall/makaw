@@ -1,7 +1,11 @@
 package com.hexadigitall.makaw
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
@@ -10,12 +14,15 @@ import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.hexadigitall.makaw/intent"
     private val SYSTEM_CHANNEL = "com.hexadigitall.makaw/system"
     private val MEDIA_CHANNEL = "com.hexadigitall.makaw/media"
     private val AUDIO_FX_CHANNEL = "com.hexadigitall.makaw/audio_fx"
+    private val metadataExecutor = Executors.newFixedThreadPool(3)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var serviceStarted = false
     private var eq: Equalizer? = null
     private var bassBoost: BassBoost? = null
@@ -72,178 +79,35 @@ class MainActivity : FlutterActivity() {
         }
         val metadataChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.hexadigitall.makaw/metadata")
         metadataChannel.setMethodCallHandler { call, result ->
-            if (call.method == "extractMetadataBatch") {
-                val paths = call.argument<List<String>>("paths") ?: emptyList()
-                val mediaStoreMap = mutableMapOf<String, Map<String, Any?>>()
-                try {
-                    val cursor = contentResolver.query(
-                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                        arrayOf(
-                            MediaStore.Audio.Media.DATA,
-                            MediaStore.Audio.Media.TITLE,
-                            MediaStore.Audio.Media.ARTIST,
-                            MediaStore.Audio.Media.ALBUM,
-                            MediaStore.Audio.Media.DURATION,
-                        ),
-                        null, null, null
-                    )
-                    cursor?.use {
-                        while (it.moveToNext()) {
-                            val filePath = it.getString(it.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)) ?: continue
-                            val title = it.getString(it.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)) ?: ""
-                            val artist = it.getString(it.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)) ?: ""
-                            val album = it.getString(it.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)) ?: ""
-                            val duration = it.getLong(it.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION))
-                            mediaStoreMap[filePath] = mapOf(
-                                "path" to filePath,
-                                "title" to title,
-                                "artist" to artist,
-                                "album" to album,
-                                "duration" to duration,
-                            )
-                        }
+            when (call.method) {
+                "extractMetadataBatch" -> {
+                    val paths = call.argument<List<String>>("paths") ?: emptyList()
+                    metadataExecutor.execute {
+                        val results = extractMetadataBatchSync(paths)
+                        mainHandler.post { result.success(results) }
                     }
-                    Log.d("MakawMetadata", "MediaStore returned ${mediaStoreMap.size} audio files")
-                } catch (e: Exception) {
-                    Log.e("MakawMetadata", "MediaStore query failed: ${e.message}")
                 }
-
-                val results = mutableListOf<Map<String, Any?>>()
-                for (path in paths) {
-                    val fromStore = mediaStoreMap[path]
-                    if (fromStore != null) {
-                        val msArtist = fromStore["artist"] as? String ?: ""
-                        val msAlbum = fromStore["album"] as? String ?: ""
-                        if (msArtist.isNotEmpty() && msArtist != "<unknown>" && msAlbum.isNotEmpty() && msAlbum != "<unknown>") {
-                            results.add(fromStore)
-                            continue
-                        }
-                        try {
-                            val retriever = android.media.MediaMetadataRetriever()
-                            try {
-                                retriever.setDataSource(path)
-                                val title = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE) ?: ""
-                                val artist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: ""
-                                val album = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: ""
-                                val durationStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION) ?: "0"
-                                results.add(mapOf(
-                                    "path" to path,
-                                    "title" to (title.ifEmpty { fromStore["title"] as? String ?: "" }),
-                                    "artist" to artist,
-                                    "album" to album,
-                                    "duration" to (durationStr.toLongOrNull() ?: (fromStore["duration"] as? Long ?: 0L)),
-                                ))
-                            } finally {
-                                retriever.release()
-                            }
-                            continue
-                        } catch (_: Exception) {
-                            results.add(fromStore)
-                            continue
-                        }
+                "getVideoDurations" -> {
+                    metadataExecutor.execute {
+                        val durations = queryVideoDurationsSync()
+                        mainHandler.post { result.success(durations) }
                     }
-                    var retriever: android.media.MediaMetadataRetriever? = null
-                    var success = false
-                    try {
-                        retriever = android.media.MediaMetadataRetriever()
-                        retriever.setDataSource(path)
-                        success = extractAndAdd(results, retriever, path)
-                    } catch (_: Exception) {}
-                    if (!success) {
-                        try {
-                            retriever?.release()
-                            retriever = android.media.MediaMetadataRetriever()
-                            val file = java.io.File(path)
-                            android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                                retriever.setDataSource(pfd.fileDescriptor)
-                                success = extractAndAdd(results, retriever, path)
-                            }
-                        } catch (_: Exception) {}
-                    }
-                    if (!success) {
-                        Log.e("MakawMetadata", "All methods failed for $path")
-                        results.add(mapOf("path" to path))
-                    }
-                    retriever?.release()
                 }
-                result.success(results)
-            } else if (call.method == "getVideoDurations") {
-                val durations = mutableMapOf<String, Long>()
-                try {
-                    val cursor = contentResolver.query(
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        arrayOf(
-                            MediaStore.Video.Media.DATA,
-                            MediaStore.Video.Media.DURATION,
-                        ),
-                        null, null, null
-                    )
-                    cursor?.use {
-                        val dataIdx = it.getColumnIndex(MediaStore.Video.Media.DATA)
-                        val durIdx = it.getColumnIndex(MediaStore.Video.Media.DURATION)
-                        if (dataIdx >= 0 && durIdx >= 0) {
-                            while (it.moveToNext()) {
-                                val filePath = it.getString(dataIdx) ?: continue
-                                val duration = it.getLong(durIdx)
-                                if (duration > 0L) {
-                                    durations[filePath] = duration
-                                }
-                            }
-                        }
+                "extractArtwork" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    metadataExecutor.execute {
+                        val pic = extractArtworkSync(path)
+                        mainHandler.post { result.success(pic) }
                     }
-                } catch (e: Exception) {
-                    Log.e("MakawMetadata", "Video duration query failed: ${e.message}")
                 }
-                result.success(durations)
-            } else if (call.method == "extractArtwork") {
-                val path = call.argument<String>("path") ?: ""
-                var retriever: android.media.MediaMetadataRetriever? = null
-                try {
-                    retriever = android.media.MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(path)
-                    } catch (_: Exception) {
-                        val file = java.io.File(path)
-                        android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                            retriever.setDataSource(pfd.fileDescriptor)
-                        }
+                "extractVideoThumbnail" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    metadataExecutor.execute {
+                        val thumb = extractVideoThumbnailSync(path)
+                        mainHandler.post { result.success(thumb) }
                     }
-                    val pic = retriever.embeddedPicture
-                    result.success(pic)
-                } catch (e: Exception) {
-                    result.success(null)
-                } finally {
-                    try { retriever?.release() } catch (_: Exception) {}
                 }
-            } else if (call.method == "extractVideoThumbnail") {
-                val path = call.argument<String>("path") ?: ""
-                var retriever: android.media.MediaMetadataRetriever? = null
-                try {
-                    retriever = android.media.MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(path)
-                    } catch (_: Exception) {
-                        val file = java.io.File(path)
-                        android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                            retriever.setDataSource(pfd.fileDescriptor)
-                        }
-                    }
-                    val bitmap = retriever.getFrameAtTime(1000000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        ?: retriever.frameAtTime
-                    if (bitmap != null) {
-                        val stream = java.io.ByteArrayOutputStream()
-                        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, stream)
-                        result.success(stream.toByteArray())
-                    } else {
-                        result.success(null)
-                    }
-                } catch (e: Exception) {
-                    result.success(null)
-                } finally {
-                    try { retriever?.release() } catch (_: Exception) {}
-                }
-            } else {
-                result.notImplemented()
+                else -> result.notImplemented()
             }
         }
 
@@ -409,11 +273,236 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         try {
+            metadataExecutor.shutdown()
             eq?.release()
             bassBoost?.release()
         } catch (_: Exception) {}
         MediaSessionService.flutterCallback = null
         super.onDestroy()
+    }
+
+    private fun extractMetadataBatchSync(paths: List<String>): List<Map<String, Any?>> {
+        val mediaStoreMap = mutableMapOf<String, Map<String, Any?>>()
+        try {
+            val cursor = contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(
+                    MediaStore.Audio.Media.DATA,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM,
+                    MediaStore.Audio.Media.DURATION,
+                ),
+                null, null, null
+            )
+            cursor?.use {
+                while (it.moveToNext()) {
+                    val filePath = it.getString(it.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)) ?: continue
+                    val title = it.getString(it.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)) ?: ""
+                    val artist = it.getString(it.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)) ?: ""
+                    val album = it.getString(it.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)) ?: ""
+                    val duration = it.getLong(it.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION))
+                    mediaStoreMap[filePath] = mapOf(
+                        "path" to filePath,
+                        "title" to title,
+                        "artist" to artist,
+                        "album" to album,
+                        "duration" to duration,
+                    )
+                }
+            }
+            Log.d("MakawMetadata", "MediaStore returned ${mediaStoreMap.size} audio files")
+        } catch (e: Exception) {
+            Log.e("MakawMetadata", "MediaStore query failed: ${e.message}")
+        }
+
+        val results = mutableListOf<Map<String, Any?>>()
+        for (path in paths) {
+            val fromStore = mediaStoreMap[path]
+            if (fromStore != null) {
+                val msArtist = fromStore["artist"] as? String ?: ""
+                val msAlbum = fromStore["album"] as? String ?: ""
+                if (msArtist.isNotEmpty() && msArtist != "<unknown>" && msAlbum.isNotEmpty() && msAlbum != "<unknown>") {
+                    results.add(fromStore)
+                    continue
+                }
+                try {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(path)
+                        val title = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE) ?: ""
+                        val artist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: ""
+                        val album = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: ""
+                        val durationStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION) ?: "0"
+                        results.add(mapOf(
+                            "path" to path,
+                            "title" to (title.ifEmpty { fromStore["title"] as? String ?: "" }),
+                            "artist" to artist,
+                            "album" to album,
+                            "duration" to (durationStr.toLongOrNull() ?: (fromStore["duration"] as? Long ?: 0L)),
+                        ))
+                    } finally {
+                        retriever.release()
+                    }
+                    continue
+                } catch (_: Exception) {
+                    results.add(fromStore)
+                    continue
+                }
+            }
+            var retriever: android.media.MediaMetadataRetriever? = null
+            var success = false
+            try {
+                retriever = android.media.MediaMetadataRetriever()
+                retriever.setDataSource(path)
+                success = extractAndAdd(results, retriever, path)
+            } catch (_: Exception) {}
+            if (!success) {
+                try {
+                    retriever?.release()
+                    retriever = android.media.MediaMetadataRetriever()
+                    val file = java.io.File(path)
+                    android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        retriever.setDataSource(pfd.fileDescriptor)
+                        success = extractAndAdd(results, retriever, path)
+                    }
+                } catch (_: Exception) {}
+            }
+            if (!success) {
+                Log.e("MakawMetadata", "All methods failed for $path")
+                results.add(mapOf("path" to path))
+            }
+            retriever?.release()
+        }
+        return results
+    }
+
+    private fun queryVideoDurationsSync(): Map<String, Long> {
+        val durations = mutableMapOf<String, Long>()
+        try {
+            val cursor = contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(
+                    MediaStore.Video.Media.DATA,
+                    MediaStore.Video.Media.DURATION,
+                ),
+                null, null, null
+            )
+            cursor?.use {
+                val dataIdx = it.getColumnIndex(MediaStore.Video.Media.DATA)
+                val durIdx = it.getColumnIndex(MediaStore.Video.Media.DURATION)
+                if (dataIdx >= 0 && durIdx >= 0) {
+                    while (it.moveToNext()) {
+                        val filePath = it.getString(dataIdx) ?: continue
+                        val duration = it.getLong(durIdx)
+                        if (duration > 0L) {
+                            durations[filePath] = duration
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("MakawMetadata", "Video duration query failed: ${e.message}")
+        }
+        return durations
+    }
+
+    private fun extractArtworkSync(path: String): ByteArray? {
+        var retriever: android.media.MediaMetadataRetriever? = null
+        var decoded: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(path)
+            } catch (_: Exception) {
+                val file = java.io.File(path)
+                android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    retriever.setDataSource(pfd.fileDescriptor)
+                }
+            }
+            val pic = retriever.embeddedPicture ?: return null
+            if (pic.size <= 120 * 1024) return pic
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(pic, 0, pic.size, bounds)
+            var sampleSize = 1
+            val maxDim = 384
+            while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            decoded = BitmapFactory.decodeByteArray(pic, 0, pic.size, opts) ?: return pic
+            scaled = downscaleBitmap(decoded, maxDim)
+            val stream = java.io.ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+            stream.toByteArray()
+        } catch (_: Exception) {
+            null
+        } finally {
+            if (scaled != null && scaled !== decoded && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+            if (decoded != null && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+            try { retriever?.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun extractVideoThumbnailSync(path: String): ByteArray? {
+        var retriever: android.media.MediaMetadataRetriever? = null
+        var bitmap: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(path)
+            } catch (_: Exception) {
+                val file = java.io.File(path)
+                android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    retriever.setDataSource(pfd.fileDescriptor)
+                }
+            }
+            bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(
+                    1_000_000L,
+                    android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    320,
+                    320,
+                ) ?: retriever.frameAtTime
+            } else {
+                retriever.getFrameAtTime(
+                    1_000_000L,
+                    android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                ) ?: retriever.frameAtTime
+            }
+            val raw = bitmap ?: return null
+            scaled = downscaleBitmap(raw, 320)
+            val stream = java.io.ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 72, stream)
+            stream.toByteArray()
+        } catch (_: Exception) {
+            null
+        } finally {
+            if (scaled != null && scaled !== bitmap && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+            if (bitmap != null && !bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+            try { retriever?.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun downscaleBitmap(src: Bitmap, maxDim: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= maxDim && h <= maxDim) return src
+        val ratio = maxDim.toFloat() / maxOf(w, h).toFloat()
+        val dstW = maxOf(1, (w * ratio).toInt())
+        val dstH = maxOf(1, (h * ratio).toInt())
+        return Bitmap.createScaledBitmap(src, dstW, dstH, true)
     }
 
     private fun buildIntentMap(intent: Intent?): Map<String, Any?> {

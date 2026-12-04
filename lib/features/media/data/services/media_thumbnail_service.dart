@@ -1,55 +1,100 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Centralized service for audio album artwork and video thumbnail extraction.
+/// Centralized service for audio album artwork and video thumbnail extraction
+/// with bounded concurrency and an in-memory LRU cache.
 class MediaThumbnailService {
   MediaThumbnailService._();
   static final MediaThumbnailService instance = MediaThumbnailService._();
 
   static const _channel = MethodChannel('com.hexadigitall.makaw/metadata');
-  final Map<String, Uint8List?> _cache = {};
+  static const int maxCacheEntries = 120;
+  static const int _maxConcurrent = 3;
+
+  final LinkedHashMap<String, Uint8List?> _cache = LinkedHashMap<String, Uint8List?>();
   final Map<String, Future<Uint8List?>> _inFlight = {};
+  final Queue<Completer<void>> _waitQueue = Queue<Completer<void>>();
+  int _activeWorkers = 0;
 
   /// Synchronous cache probes so widgets can render cached artwork on frame 0
   /// without flashing placeholder icons on re-entry.
   bool hasCached(String filePath) =>
       filePath.isNotEmpty && _cache.containsKey(filePath);
 
-  Uint8List? peekThumbnail(String filePath) => _cache[filePath];
+  Uint8List? peekThumbnail(String filePath) {
+    if (!_cache.containsKey(filePath)) return null;
+    final val = _cache.remove(filePath);
+    _cache[filePath] = val;
+    return val;
+  }
+
+  void _putCache(String filePath, Uint8List? bytes) {
+    _cache.remove(filePath);
+    _cache[filePath] = bytes;
+    while (_cache.length > maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+  }
+
+  @visibleForTesting
+  int get cachedEntryCount => _cache.length;
 
   @visibleForTesting
   void seedThumbnailForTest(String filePath, Uint8List? bytes) {
-    _cache[filePath] = bytes;
+    _putCache(filePath, bytes);
   }
 
   /// Retrieves album artwork bytes (for audio) or frame thumbnail bytes (for video),
-  /// deduplicating concurrent requests for the same path.
+  /// deduplicating concurrent requests and throttling native workers.
   Future<Uint8List?> getThumbnail(String filePath, {bool isVideo = false}) {
     if (filePath.isEmpty) return Future.value(null);
     if (_cache.containsKey(filePath)) {
-      return Future.value(_cache[filePath]);
+      return Future.value(peekThumbnail(filePath));
     }
     final existing = _inFlight[filePath];
     if (existing != null) return existing;
-    final future = _loadThumbnail(filePath, isVideo: isVideo);
+    final future = _loadThumbnailThrottled(filePath, isVideo: isVideo);
     _inFlight[filePath] = future;
     return future;
   }
 
-  Future<Uint8List?> _loadThumbnail(String filePath, {required bool isVideo}) async {
+  Future<void> _acquireSlot() async {
+    if (_activeWorkers < _maxConcurrent) {
+      _activeWorkers++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _waitQueue.add(waiter);
+    await waiter.future;
+  }
+
+  void _releaseSlot() {
+    if (_waitQueue.isNotEmpty) {
+      final next = _waitQueue.removeFirst();
+      next.complete();
+    } else if (_activeWorkers > 0) {
+      _activeWorkers--;
+    }
+  }
+
+  Future<Uint8List?> _loadThumbnailThrottled(String filePath, {required bool isVideo}) async {
+    await _acquireSlot();
     try {
       if (Platform.isAndroid) {
         final method = isVideo ? 'extractVideoThumbnail' : 'extractArtwork';
         final bytes = await _channel.invokeMethod<Uint8List>(method, {'path': filePath});
-        _cache[filePath] = bytes;
+        _putCache(filePath, bytes);
         return bytes;
       }
     } catch (_) {
     } finally {
       _inFlight.remove(filePath);
+      _releaseSlot();
     }
-    _cache[filePath] = null;
+    _putCache(filePath, null);
     return null;
   }
 
@@ -93,14 +138,24 @@ class MediaArtworkWidget extends StatefulWidget {
 
 class _MediaArtworkWidgetState extends State<MediaArtworkWidget> {
   Uint8List? _bytes;
+  bool _fetchScheduled = false;
+  Animation<double>? _routeAnimation;
 
   @override
   void initState() {
     super.initState();
     if (MediaThumbnailService.instance.hasCached(widget.filePath)) {
       _bytes = MediaThumbnailService.instance.peekThumbnail(widget.filePath);
-    } else {
-      _fetch();
+      _fetchScheduled = true;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_fetchScheduled) {
+      _fetchScheduled = true;
+      _scheduleDeferredFetch();
     }
   }
 
@@ -108,21 +163,55 @@ class _MediaArtworkWidgetState extends State<MediaArtworkWidget> {
   void didUpdateWidget(covariant MediaArtworkWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.filePath != widget.filePath || oldWidget.isVideo != widget.isVideo) {
+      _detachRouteListener();
       if (MediaThumbnailService.instance.hasCached(widget.filePath)) {
         _bytes = MediaThumbnailService.instance.peekThumbnail(widget.filePath);
+        _fetchScheduled = true;
       } else {
         _bytes = null;
+        _fetchScheduled = true;
+        _scheduleDeferredFetch();
+      }
+    }
+  }
+
+  void _scheduleDeferredFetch() {
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim != null && !anim.isCompleted) {
+      _routeAnimation = anim;
+      anim.addStatusListener(_onRouteAnimationStatus);
+      return;
+    }
+    _fetch();
+  }
+
+  void _onRouteAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed || status == AnimationStatus.dismissed) {
+      _detachRouteListener();
+      if (mounted && status == AnimationStatus.completed) {
         _fetch();
       }
     }
   }
 
+  void _detachRouteListener() {
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+    _routeAnimation = null;
+  }
+
+  @override
+  void dispose() {
+    _detachRouteListener();
+    super.dispose();
+  }
+
   Future<void> _fetch() async {
+    final targetPath = widget.filePath;
     final bytes = await MediaThumbnailService.instance.getThumbnail(
-      widget.filePath,
+      targetPath,
       isVideo: widget.isVideo,
     );
-    if (mounted) {
+    if (mounted && widget.filePath == targetPath) {
       setState(() {
         _bytes = bytes;
       });
@@ -139,10 +228,13 @@ class _MediaArtworkWidgetState extends State<MediaArtworkWidget> {
     Widget content;
     final fallbackWidget = widget.fallback ?? _buildFallback(fallbackBg, icon, iconCol);
     if (_bytes != null && _bytes!.isNotEmpty) {
+      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+      final decodeW = ((widget.width ?? 160) * dpr).round().clamp(96, 360);
       content = Image.memory(
         _bytes!,
         width: widget.width,
         height: widget.height,
+        cacheWidth: decodeW,
         fit: widget.fit,
         gaplessPlayback: true,
         errorBuilder: (_, __, ___) => fallbackWidget,

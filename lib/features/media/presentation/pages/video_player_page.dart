@@ -3498,25 +3498,28 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   Widget _buildVideoSelectionBar() {
     final visible = _currentVisibleVideos;
     final selected = visible.where((v) => _selectedVideoPaths.contains(v.filePath)).toList();
+    final allSelected = visible.isNotEmpty && selected.length == visible.length;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       color: _kCard,
       child: Row(
         children: [
           IconButton(
             icon: Icon(Icons.close_rounded, color: _c.textPrimary, size: 20),
+            tooltip: 'Cancel selection',
             onPressed: _exitVideoSelectMode,
           ),
-          Text('${selected.length} selected', style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5)),
-          const Spacer(),
-          IconButton(
-            icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
-            tooltip: 'Select All',
-            onPressed: () => setState(() => _selectedVideoPaths.addAll(visible.map((v) => v.filePath))),
+          Expanded(
+            child: Text(
+              '${selected.length} selected',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
           ),
           IconButton(
             icon: const Icon(Icons.play_arrow_rounded, color: Color(0xFF38BDF8), size: 24),
-            tooltip: 'Play Selected Sequence',
+            tooltip: 'Play Selected',
             onPressed: selected.isEmpty
                 ? null
                 : () {
@@ -3536,34 +3539,132 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             onPressed: selected.isEmpty ? null : () => _moveVideosWithPicker(selected),
           ),
           IconButton(
-            icon: const Icon(Icons.playlist_add_rounded, color: Color(0xFF818CF8), size: 22),
-            tooltip: 'Add to Playlist',
-            onPressed: selected.isEmpty ? null : () => _addBatchToPlaylistSheet(selected),
-          ),
-          IconButton(
-            icon: const Icon(Icons.queue_music_rounded, color: Color(0xFF34D399), size: 21),
-            tooltip: 'Add to Play Queue',
-            onPressed: selected.isEmpty
-                ? null
-                : () {
-                    _service.addToQueue(selected);
-                    _exitVideoSelectMode();
-                    _toast('Added ${selected.length} videos to queue');
-                  },
-          ),
-          IconButton(
-            icon: Icon(Icons.share_rounded, color: _c.textSecondary, size: 20),
-            tooltip: 'Share Selected',
-            onPressed: selected.isEmpty ? null : () => Share.shareXFiles(selected.map((v) => XFile(v.filePath)).toList()),
-          ),
-          IconButton(
             icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 21),
             tooltip: 'Delete Selected',
             onPressed: selected.isEmpty ? null : () => _deleteBatchDialog(selected),
           ),
+          PopupMenuButton<String>(
+            icon: Icon(Icons.more_vert, color: _c.textPrimary, size: 21),
+            tooltip: 'More selection actions',
+            color: _c.popupBg,
+            onSelected: (opt) {
+              if (opt == 'toggle_select_all') {
+                setState(() {
+                  if (allSelected) {
+                    _selectedVideoPaths.clear();
+                  } else {
+                    _selectedVideoPaths.addAll(visible.map((v) => v.filePath));
+                  }
+                });
+              } else if (opt == 'playlist' && selected.isNotEmpty) {
+                _addBatchToPlaylistSheet(selected);
+              } else if (opt == 'queue' && selected.isNotEmpty) {
+                _service.addToQueue(selected);
+                _exitVideoSelectMode();
+                _toast('Added ${selected.length} videos to queue');
+              } else if (opt == 'category' && selected.isNotEmpty) {
+                _showBatchCategoryOverrideDialog(selected);
+              } else if (opt == 'share' && selected.isNotEmpty) {
+                Share.shareXFiles(selected.map((v) => XFile(v.filePath)).toList());
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'toggle_select_all',
+                child: Row(
+                  children: [
+                    Icon(allSelected ? Icons.deselect_rounded : Icons.select_all_rounded, size: 18),
+                    const SizedBox(width: 10),
+                    Text(allSelected ? 'Deselect all' : 'Select all'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'playlist',
+                enabled: selected.isNotEmpty,
+                child: const Row(
+                  children: [
+                    Icon(Icons.playlist_add_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('Add to playlist'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'queue',
+                enabled: selected.isNotEmpty,
+                child: const Row(
+                  children: [
+                    Icon(Icons.queue_play_next_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('Add to play queue'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'category',
+                enabled: selected.isNotEmpty,
+                child: const Row(
+                  children: [
+                    Icon(Icons.category_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('Change category…'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'share',
+                enabled: selected.isNotEmpty,
+                child: const Row(
+                  children: [
+                    Icon(Icons.share_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('Share'),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _showBatchCategoryOverrideDialog(List<VideoFileInfo> videos) async {
+    if (videos.isEmpty) return;
+    final picked = await showDialog<({VideoCategory? cat, bool cleared})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _kCard,
+        title: Text(
+          'Categorize ${videos.length} selected videos',
+          style: TextStyle(color: _c.textPrimary, fontSize: 15),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final opt in [
+              (label: 'Auto (Smart rule)', cat: null),
+              (label: 'Movies', cat: VideoCategory.movie),
+              (label: 'Other', cat: VideoCategory.other),
+              (label: 'Private', cat: VideoCategory.privateVideo),
+            ])
+              ListTile(
+                dense: true,
+                title: Text(opt.label, style: TextStyle(color: _c.textPrimary)),
+                onTap: () => Navigator.pop(ctx, (cat: opt.cat, cleared: opt.cat == null)),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    for (final v in videos) {
+      await _service.setVideoCategoryOverride(v.filePath, picked.cat);
+    }
+    if (!mounted) return;
+    _exitVideoSelectMode();
+    _toast(picked.cleared ? 'Reset selected to Auto category' : 'Updated category for ${videos.length} videos');
   }
 
   void _addBatchToPlaylistSheet(List<VideoFileInfo> videos) {
@@ -3646,18 +3747,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           ),
         // Toolbar
         if (_homeTab == 'videos') _buildVideoToolbar(),
-        // Tabs + Browse Grouping Selector
-        if (openFolder == null)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: [
-                _tabBtn('Videos', _homeTab == 'videos'),
-                const SizedBox(width: 12),
-                _tabBtn('Playlists', _homeTab == 'playlists'),
-              ],
-            ),
-          ),
         if (_homeTab == 'videos' && openFolder == null && _service.allVideos.isNotEmpty)
           _buildBrowseModeStrip(),
         if (_homeTab == 'videos' && openFolder != null && openFolder.kind == VideoFolderKind.movies)
@@ -3769,24 +3858,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _tabBtn(String label, bool active) {
-    return GestureDetector(
-      onTap: () => setState(() {
-        _homeTab = label.toLowerCase();
-        _openVirtualFolderId = null;
-      }),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        decoration: BoxDecoration(
-          color: active ? _kAccent : _kCard,
-          borderRadius: BorderRadius.circular(20),
-          border: active ? null : Border.all(color: _c.border),
-        ),
-        child: Text(label, style: TextStyle(color: active ? Colors.black : _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
       ),
     );
   }
@@ -3948,6 +4019,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               children: [
                 PopupMenuButton<String>(
                   icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 19),
+                  color: _c.popupBg,
                   onSelected: (opt) {
                     if (opt == 'play_all') {
                       _playVideoFromList(f.videos, 0);
@@ -3956,11 +4028,18 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       _toast('Added ${f.videos.length} videos to queue');
                     } else if (opt == 'move') {
                       _moveVideosWithPicker(f.videos);
+                    } else if (opt == 'select') {
+                      setState(() {
+                        _openVirtualFolderId = f.id;
+                        _selectMode = true;
+                        _selectedVideoPaths.clear();
+                      });
                     }
                   },
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'play_all', child: Text('Play all')),
                     PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
+                    PopupMenuItem(value: 'select', child: Text('Select videos')),
                     PopupMenuItem(value: 'move', child: Text('Move folder videos…')),
                   ],
                 ),
@@ -4088,25 +4167,16 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       ),
                     )
                   else
-                    Positioned(top: 4, right: 4, child: PopupMenuButton<String>(
-                      icon: const Icon(Icons.more_vert, color: Colors.white, size: 18),
-                      onSelected: (opt) => _videoMenuAction(opt, v, sourceVideos: sourceList),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'play', child: Text('Play')),
-                        PopupMenuItem(value: 'play_start', child: Text('Play from the start')),
-                        PopupMenuItem(value: 'play_all', child: Text('Play all')),
-                        PopupMenuItem(value: 'audio', child: Text('Play as audio')),
-                        PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
-                        PopupMenuItem(value: 'subtitle', child: Text('Download subtitle')),
-                        PopupMenuItem(value: 'info', child: Text('Information')),
-                        PopupMenuItem(value: 'category', child: Text('Change category…')),
-                        PopupMenuItem(value: 'move', child: Text('Move to folder…')),
-                        PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
-                        PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
-                        PopupMenuItem(value: 'delete', child: Text('Delete')),
-                        PopupMenuItem(value: 'share', child: Text('Share')),
-                      ],
-                    )),
+                    Positioned(
+                      top: 4,
+                      right: 4,
+                      child: _buildVideoItemMenu(
+                        v,
+                        sourceVideos: sourceList,
+                        iconColor: Colors.white,
+                        iconSize: 18,
+                      ),
+                    ),
                   if (v.fileSize > 0)
                     Positioned(right: 4, bottom: progress > 0 ? 8 : 4, child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
@@ -4241,25 +4311,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
                     color: selected ? const Color(0xFF38BDF8) : _c.textSubtle,
                   )
-                : PopupMenuButton<String>(
-                    icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 20),
-                    onSelected: (opt) => _videoMenuAction(opt, v, sourceVideos: videos),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'play', child: Text('Play')),
-                      PopupMenuItem(value: 'play_start', child: Text('Play from the start')),
-                      PopupMenuItem(value: 'play_all', child: Text('Play all')),
-                      PopupMenuItem(value: 'audio', child: Text('Play as audio')),
-                      PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
-                      PopupMenuItem(value: 'subtitle', child: Text('Download subtitle')),
-                      PopupMenuItem(value: 'info', child: Text('Information')),
-                      PopupMenuItem(value: 'category', child: Text('Change category…')),
-                      PopupMenuItem(value: 'move', child: Text('Move to folder…')),
-                      PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
-                      PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
-                      PopupMenuItem(value: 'delete', child: Text('Delete')),
-                      PopupMenuItem(value: 'share', child: Text('Share')),
-                    ],
-                  ),
+                : _buildVideoItemMenu(v, sourceVideos: videos),
             onTap: () {
               if (_selectMode) {
                 _toggleSelectVideo(v);
@@ -4375,7 +4427,14 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                           ],
                           if (v.dateTime != null) ...[
                             Text('  •  ', style: TextStyle(color: _c.textSubtle, fontSize: 10)),
-                            Text(v.dateTime!.toString().split('.')[0], style: TextStyle(color: _kMuted, fontSize: 10)),
+                            Flexible(
+                              child: Text(
+                                v.dateTime!.toString().split('.')[0],
+                                style: TextStyle(color: _kMuted, fontSize: 10),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                           ],
                         ]),
                         if (progress > 0) ...[
@@ -4393,31 +4452,70 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       ],
                     ),
                   ),
-                  PopupMenuButton<String>(
-                    icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 20),
-                    onSelected: (opt) => _videoMenuAction(opt, v, sourceVideos: videos),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'play', child: Text('Play')),
-                      PopupMenuItem(value: 'play_start', child: Text('Play from the start')),
-                      PopupMenuItem(value: 'play_all', child: Text('Play all')),
-                      PopupMenuItem(value: 'audio', child: Text('Play as audio')),
-                      PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
-                      PopupMenuItem(value: 'subtitle', child: Text('Download subtitle')),
-                      PopupMenuItem(value: 'info', child: Text('Information')),
-                      PopupMenuItem(value: 'category', child: Text('Change category…')),
-                      PopupMenuItem(value: 'move', child: Text('Move to folder…')),
-                      PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
-                      PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
-                      PopupMenuItem(value: 'delete', child: Text('Delete')),
-                      PopupMenuItem(value: 'share', child: Text('Share')),
-                    ],
-                  ),
+                  _buildVideoItemMenu(v, sourceVideos: videos),
                 ],
               ),
             ),
           ),
         );
       },
+    );
+  }
+
+  PopupMenuItem<String> _buildPopupMenuRowItem(
+    String value,
+    IconData icon,
+    String label, {
+    Color? color,
+  }) {
+    return PopupMenuItem<String>(
+      value: value,
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: color != null ? TextStyle(color: color) : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVideoItemMenu(
+    VideoFileInfo v, {
+    List<VideoFileInfo>? sourceVideos,
+    Color? iconColor,
+    double iconSize = 20,
+  }) {
+    final isFav = _service.isFavorite(v.id);
+    final hasResume = _service.hasResume(v.filePath);
+    return PopupMenuButton<String>(
+      icon: Icon(Icons.more_vert, color: iconColor ?? _c.textSubtle, size: iconSize),
+      color: _c.popupBg,
+      onSelected: (opt) => _videoMenuAction(opt, v, sourceVideos: sourceVideos),
+      itemBuilder: (_) => [
+        if (hasResume) _buildPopupMenuRowItem('play_start', Icons.replay_rounded, 'Play from start'),
+        _buildPopupMenuRowItem('queue', Icons.queue_play_next_rounded, 'Add to play queue'),
+        _buildPopupMenuRowItem('playlist', Icons.playlist_add_rounded, 'Add to playlist'),
+        _buildPopupMenuRowItem(
+          'favorite',
+          isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          isFav ? 'Remove from favourites' : 'Add to favourites',
+        ),
+        _buildPopupMenuRowItem('category', Icons.category_outlined, 'Change category…'),
+        _buildPopupMenuRowItem('move', Icons.drive_file_move_outlined, 'Move to folder…'),
+        _buildPopupMenuRowItem('subtitle', Icons.subtitles_outlined, 'Download subtitle'),
+        _buildPopupMenuRowItem('info', Icons.info_outline_rounded, 'Details'),
+        _buildPopupMenuRowItem('share', Icons.share_rounded, 'Share'),
+        const PopupMenuDivider(),
+        _buildPopupMenuRowItem('delete', Icons.delete_outline_rounded, 'Delete', color: Colors.redAccent),
+      ],
     );
   }
 
@@ -4453,8 +4551,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       _toast('Added to play queue');
     } else if (opt == 'subtitle') {
       _subtitleDownloadDialog(v);
-    } else if (opt == 'audio') {
-      _toast('Play as audio coming soon');
     }
   }
 
@@ -4773,17 +4869,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             ),
             title: Text(v.fileName, style: TextStyle(color: _c.textPrimary, fontSize: 13), overflow: TextOverflow.ellipsis),
             subtitle: Text(v.folder, style: TextStyle(color: _kMuted, fontSize: 11)),
-            trailing: PopupMenuButton<String>(
-              icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 18),
-              onSelected: (opt) => _videoMenuAction(opt, v),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'play', child: Text('Play')),
-                PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
-                PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
-                PopupMenuItem(value: 'queue', child: Text('Stop after this track')),
-                PopupMenuItem(value: 'share', child: Text('Share')),
-              ],
-            ),
+            trailing: _buildVideoItemMenu(v, sourceVideos: filtered, iconSize: 18),
             onTap: () => setState(() { _playIndex = _service.allVideos.indexOf(v); _page = 'player'; }),
           ),
         );
@@ -4985,20 +5071,47 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                   subtitle: localVideos > 0 ? Text('$localVideos videos', style: TextStyle(color: _kMuted, fontSize: 10)) : null,
                   trailing: PopupMenuButton<String>(
                     icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 16),
-                    onSelected: (opt) async {
-                      if (opt == 'scan') { _service.scanAllVideos(); _toast('Scanning...'); }
-                      else if (opt == 'fav') { _service.toggleFavoriteFolder(_folderName(d.path)); _toast('Toggled favourite'); }
-                      else if (opt == 'ban') { _toast('Banned (not implemented)'); }
+                    color: _c.popupBg,
+                    onSelected: (opt) {
+                      final folderName = _folderName(d.path);
+                      final folderVideos = _service.allVideos
+                          .where((v) => v.filePath.startsWith('${d.path}${Platform.pathSeparator}'))
+                          .toList();
+                      if (opt == 'play') {
+                        if (folderVideos.isNotEmpty) {
+                          _playVideoFromList(folderVideos, 0);
+                        } else {
+                          _toast('No indexed videos in this folder');
+                        }
+                      } else if (opt == 'queue') {
+                        if (folderVideos.isNotEmpty) {
+                          _service.addToQueue(folderVideos);
+                          _toast('Added ${folderVideos.length} videos to play queue');
+                        } else {
+                          _toast('No indexed videos in this folder');
+                        }
+                      } else if (opt == 'fav') {
+                        _service.toggleFavoriteFolder(folderName);
+                        _toast(_service.isFavoriteFolder(folderName)
+                            ? 'Added to favourites'
+                            : 'Removed from favourites');
+                      } else if (opt == 'scan') {
+                        _service.scanAllVideos(force: true);
+                        _toast('Scanning...');
+                      }
                     },
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(value: 'play', child: Text('Play all')),
-                      const PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
-                      const PopupMenuItem(value: 'fav', child: Text('Add to favourites')),
-                      const PopupMenuItem(value: 'scan', child: Text('Scan this folder')),
-                      const PopupMenuItem(value: 'rename', child: Text('Rename')),
-                      const PopupMenuItem(value: 'delete', child: Text('Delete')),
-                      const PopupMenuItem(value: 'ban', child: Text('Ban folder from media library')),
-                    ],
+                    itemBuilder: (_) {
+                      final isFavFolder = _service.isFavoriteFolder(_folderName(d.path));
+                      return [
+                        const PopupMenuItem(value: 'play', child: Text('Play all')),
+                        const PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
+                        PopupMenuItem(
+                          value: 'fav',
+                          child: Text(isFavFolder ? 'Remove from favourites' : 'Add to favourites'),
+                        ),
+                        const PopupMenuItem(value: 'scan', child: Text('Rescan folder')),
+                      ];
+                    },
                   ),
                   onTap: () => setState(() => _storagePath = d.path),
                 ),

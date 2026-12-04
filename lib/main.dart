@@ -63,6 +63,7 @@ import 'features/documents/data/services/document_state_service.dart';
 import 'features/documents/domain/document_format_registry.dart';
 import 'core/services/text_action_service.dart';
 import 'features/music/presentation/pages/music_player_page.dart';
+import 'features/portal/domain/home_clear_state.dart';
 import 'features/music/presentation/widgets/music_visualizer_bars.dart';
 import 'features/media/presentation/pages/image_viewer_page.dart';
 import 'features/media/data/services/media_thumbnail_service.dart';
@@ -1117,7 +1118,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
 
   // Browser history
   List<Map<String, dynamic>> _browserHistory = [];
-  final Set<String> _dismissedHomeItems = {};
+  final HomeClearState _homeClearState = HomeClearState();
+  Set<String> get _dismissedHomeItems => _homeClearState.dismissedIds;
+  int _lastMusicTrackChangedMs = 0;
   List<FileRecent> _homeRecentFiles = [];
   List<String> _searchSuggestions = [];
   List<SuggestionItem> _suggestions = [];
@@ -1177,10 +1180,17 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     _scheduleNavigation(() {
       if (!mounted) return;
       Navigator.of(context).push(PageRouteBuilder(
+        opaque: true,
         pageBuilder: (_, __, ___) => _wrapDesktopShell(page),
-        transitionDuration: const Duration(milliseconds: 200),
-        reverseTransitionDuration: const Duration(milliseconds: 150),
-        transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
+        transitionDuration: const Duration(milliseconds: 180),
+        reverseTransitionDuration: const Duration(milliseconds: 140),
+        transitionsBuilder: (_, anim, __, child) => SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(1.0, 0.0),
+            end: Offset.zero,
+          ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+          child: child,
+        ),
       )).then((_) {
         if (mounted) {
           final navigatedInsideTool =
@@ -1383,6 +1393,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       // A new track started: bring the player back even if it was dismissed.
       _lastMusicSongId = songId;
       _miniPlayerDismissed = false;
+      _lastMusicTrackChangedMs = DateTime.now().millisecondsSinceEpoch;
+      _homeClearState.markReopened(['music_current']);
     }
     _lastMusicIsPlaying = playing;
     _lastMusicQueueLen = qLen;
@@ -1530,6 +1542,12 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
                 _documentService.scanAllDocuments();
               }
               FileRecentsService.record(filePath);
+              _homeClearState.markReopened([
+                'file_$filePath',
+                'recent_file_$filePath',
+                'video_$filePath',
+                'video_tile_$filePath',
+              ]);
               unawaited(_loadHomeRecentFiles());
             }
             if (mounted) {
@@ -1956,6 +1974,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     if (savedDismissed != null) {
       _dismissedHomeItems.addAll(savedDismissed);
     }
+    _homeClearState.continueClearedAtMs = prefs.getInt('home_continue_cleared_at') ?? 0;
+    _homeClearState.recentClearedAtMs = prefs.getInt('home_recent_cleared_at') ?? 0;
     _sessionLoaded = true;
     if (mounted) setState(() {});
   }
@@ -1993,12 +2013,16 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     await prefs.setString('last_browser_url', activeTab.incognito ? '' : activeTab.url);
     await prefs.setDouble('last_scroll_y', _lastScrollY);
     await prefs.setStringList('dismissed_home_items', _dismissedHomeItems.toList());
+    await prefs.setInt('home_continue_cleared_at', _homeClearState.continueClearedAtMs);
+    await prefs.setInt('home_recent_cleared_at', _homeClearState.recentClearedAtMs);
   }
 
   Future<void> _persistDismissedHomeItems() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList('dismissed_home_items', _dismissedHomeItems.toList());
+      await prefs.setInt('home_continue_cleared_at', _homeClearState.continueClearedAtMs);
+      await prefs.setInt('home_recent_cleared_at', _homeClearState.recentClearedAtMs);
       await _exportAppData();
     } catch (_) {}
   }
@@ -2169,6 +2193,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _browserHistory.insert(0, <String, dynamic>{'url': key, 'title': entryTitle, 'time': DateTime.now().toIso8601String(), 'visit_count': 1});
     }
     if (_browserHistory.length > 500) _browserHistory.removeRange(500, _browserHistory.length);
+    _homeClearState.markReopened(['browser_$key', 'recent_browser_$key']);
     HistoryService.addEntry(HistoryItem(
       url: key,
       title: entryTitle,
@@ -4259,7 +4284,11 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     final videoPath = activeVideo ?? lastVideo;
     if (videoPath != null &&
         videoPath.isNotEmpty &&
-        !_dismissedHomeItems.contains('video_tile_$videoPath') &&
+        (_videoService.isVideoPlaying ||
+            _homeClearState.isContinueAllowed(
+              'video_tile_$videoPath',
+              _videoService.resumeUpdatedAt(videoPath),
+            )) &&
         File(videoPath).existsSync()) {
       return _buildHomeVideoPlayerCard(videoPath);
     }
@@ -5820,9 +5849,15 @@ TappableIcon(
     final activeOrLastVideo = _videoService.activeVideoPath ?? _videoService.lastInProgress;
     final showVideoWidget = !showMusicWidget &&
         activeOrLastVideo != null &&
-        !_dismissedHomeItems.contains('video_tile_$activeOrLastVideo');
+        (_videoService.isVideoPlaying ||
+            _homeClearState.isContinueAllowed(
+              'video_tile_$activeOrLastVideo',
+              _videoService.resumeUpdatedAt(activeOrLastVideo),
+            ));
 
-    if (song != null && !showMusicWidget && !_dismissedHomeItems.contains('music_current')) {
+    if (song != null &&
+        !showMusicWidget &&
+        _homeClearState.isContinueAllowed('music_current', _lastMusicTrackChangedMs)) {
       final item = HomeActivityItem(
         id: 'music_current',
         title: song.displayTitle,
@@ -5839,7 +5874,10 @@ TappableIcon(
     if (inProgressVideo != null &&
         !_videoService.isPrivatePath(inProgressVideo) &&
         !showVideoWidget &&
-        !_dismissedHomeItems.contains('video_$inProgressVideo') &&
+        _homeClearState.isContinueAllowed(
+          'video_$inProgressVideo',
+          _videoService.resumeUpdatedAt(inProgressVideo),
+        ) &&
         File(inProgressVideo).existsSync()) {
       final item = HomeActivityItem(
         id: 'video_$inProgressVideo',
@@ -5857,8 +5895,9 @@ TappableIcon(
       for (final entry in _browserHistory) {
         final url = entry['url']?.toString() ?? '';
         final title = entry['title']?.toString() ?? '';
+        final ts = DateTime.tryParse(entry['time']?.toString() ?? '')?.millisecondsSinceEpoch;
         final id = 'browser_$url';
-        if (url.isNotEmpty && !_dismissedHomeItems.contains(id)) {
+        if (url.isNotEmpty && _homeClearState.isContinueAllowed(id, ts)) {
           final item = HomeActivityItem(
             id: id,
             title: title.isEmpty ? url : title,
@@ -5879,7 +5918,8 @@ TappableIcon(
         final existsAsDir = !existsAsFile && Directory(file.path).existsSync();
         if (!existsAsFile && !existsAsDir) continue;
         final id = 'file_${file.path}';
-        if (!_dismissedHomeItems.contains(id)) {
+        final ts = file.lastOpened.millisecondsSinceEpoch;
+        if (_homeClearState.isContinueAllowed(id, ts)) {
           final name = file.name ?? p.basename(file.path);
           final meta = _recentFileMeta(file.path, existsAsDir, file.lastOpened);
           final item = HomeActivityItem(
@@ -5947,7 +5987,14 @@ TappableIcon(
       final norm = file.path.replaceAll('\\', '/').toLowerCase();
       if (!seenFilePaths.add(norm)) continue;
       final id = 'recent_file_${file.path}';
-      if (_dismissedHomeItems.contains(id) || _dismissedHomeItems.contains('file_${file.path}')) continue;
+      final ts = file.lastOpened.millisecondsSinceEpoch;
+      if (!_homeClearState.isRecentAllowed(
+        id,
+        ts,
+        linkedContinueId: 'file_${file.path}',
+      )) {
+        continue;
+      }
       final name = file.name ?? p.basename(file.path);
       final meta = _recentFileMeta(file.path, existsAsDir, file.lastOpened);
       final item = HomeActivityItem(
@@ -5964,10 +6011,17 @@ TappableIcon(
       items.add(item);
       if (items.length >= 4) break;
     }
-    // Skip the URL already surfaced under continue
-    final continueUrl = items.any((it) => it.id.startsWith('browser_'))
-        ? (_browserHistory.isNotEmpty ? _browserHistory.first['url']?.toString() : null)
-        : null;
+    // Skip the URL already surfaced under Continue.
+    String? continueUrl;
+    for (final entry in _browserHistory) {
+      final url = entry['url']?.toString() ?? '';
+      if (url.isEmpty) continue;
+      final ts = DateTime.tryParse(entry['time']?.toString() ?? '')?.millisecondsSinceEpoch;
+      if (_homeClearState.isContinueAllowed('browser_$url', ts)) {
+        continueUrl = url;
+        break;
+      }
+    }
     final seenSites = <String>{};
     var historyCount = 0;
     for (final entry in _browserHistory) {
@@ -5982,7 +6036,14 @@ TappableIcon(
       if (!seenSites.add(siteKey)) continue;
 
       final id = 'recent_browser_$url';
-      if (_dismissedHomeItems.contains(id) || _dismissedHomeItems.contains('browser_$url')) continue;
+      final ts = DateTime.tryParse(entry['time']?.toString() ?? '')?.millisecondsSinceEpoch;
+      if (!_homeClearState.isRecentAllowed(
+        id,
+        ts,
+        linkedContinueId: 'browser_$url',
+      )) {
+        continue;
+      }
       final title = entry['title']?.toString() ?? '';
       final item = HomeActivityItem(
         id: id,
@@ -6002,21 +6063,7 @@ TappableIcon(
 
   void _dismissHomeActivityItemById(String id) {
     setState(() {
-      _dismissedHomeItems.add(id);
-      if (id.startsWith('browser_') || id.startsWith('recent_browser_')) {
-        final url = id.replaceFirst(RegExp(r'^(recent_)?browser_'), '');
-        _browserHistory.removeWhere((e) => e['url'] == url);
-        HistoryService.deleteByUrl(url);
-      } else if (id.startsWith('file_') || id.startsWith('recent_file_')) {
-        final path = id.replaceFirst(RegExp(r'^(recent_)?file_'), '');
-        _homeRecentFiles.removeWhere((f) => f.path == path);
-        FileRecentsService.remove(path);
-      } else if (id == 'music_current') {
-        _musicService.clearQueue();
-      } else if (id.startsWith('video_')) {
-        final path = id.replaceFirst('video_', '');
-        _videoService.clearResume(path);
-      }
+      _homeClearState.dismissItem(id);
     });
     _persistDismissedHomeItems();
   }
@@ -6027,37 +6074,19 @@ TappableIcon(
 
   void _clearHomeContinueGroup() {
     setState(() {
-      for (final it in _buildHomeContinueItems()) {
-        _dismissedHomeItems.add(it.id);
-        if (it.id == 'music_current') {
-          _musicService.clearQueue();
-        } else if (it.id.startsWith('video_')) {
-          _videoService.clearResume(it.id.replaceFirst('video_', ''));
-        } else if (it.id.startsWith('browser_')) {
-          final url = it.id.replaceFirst('browser_', '');
-          _browserHistory.removeWhere((e) => e['url'] == url);
-          HistoryService.deleteByUrl(url);
-        } else if (it.id.startsWith('file_')) {
-          final path = it.id.replaceFirst('file_', '');
-          _homeRecentFiles.removeWhere((f) => f.path == path);
-          FileRecentsService.remove(path);
-        }
-      }
+      _homeClearState.clearContinue(
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+        activeVideoPaths: _videoService.resumePaths,
+        hasMusic: _musicService.currentSong != null,
+      );
+      _miniPlayerDismissed = true;
     });
     _persistDismissedHomeItems();
   }
 
   void _clearHomeRecentGroup() {
     setState(() {
-      for (final it in _buildHomeRecentItems()) {
-        _dismissedHomeItems.add(it.id);
-      }
-      for (final f in _homeRecentFiles) {
-        FileRecentsService.remove(f.path);
-      }
-      _homeRecentFiles.clear();
-      _browserHistory.clear();
-      HistoryService.clearAll();
+      _homeClearState.clearRecent(nowMs: DateTime.now().millisecondsSinceEpoch);
     });
     _persistDismissedHomeItems();
   }
@@ -6652,6 +6681,12 @@ TappableIcon(
     // in Documents recents or Makaw Home recent activity.
     if (!privateFile) {
       _documentService.recordRecentOpen(filePath);
+      _homeClearState.markReopened([
+        'file_$filePath',
+        'recent_file_$filePath',
+        'video_$filePath',
+        'video_tile_$filePath',
+      ]);
       unawaited(_loadHomeRecentFiles());
     }
 
