@@ -39,6 +39,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
+import 'features/browser/application/browser_navigation_policy.dart';
 import 'features/browser/data/services/content_blocker_service.dart';
 import 'features/browser/presentation/providers/download_service.dart';
 import 'core/services/update_service.dart';
@@ -6739,196 +6740,16 @@ TappableIcon(
 
   static const _desktopUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
-  static final _blockedRedirectDomains = [
-    'popads.net','popcash.net','exoclick.com','propellerads.com','adsterra.com',
-    'hilltopads.com','clickadu.com','trafficjunky.com','juicyads.com','trafficfactory.com',
-    'galaksion.com','monuanceli.com','surmounttemperbooklet.com','lievestcrasser.com',
-    'responservbzh.icu','aclib.js','acscdn.com','d33f51dyacx7bd.cloudfront.net',
-    'dpjf9a2rbjbvp.cloudfront.net','1xbet','bet9ja','betway','bet365',
-    'casino.com',
-    'isatissalaam.cyou','isatissalaam','.cyou','alwingulla.com','monetag.com',
-    'onclickmega.com','popunder','clickunder','adnxs.com','criteo.com','pubmatic.com',
-    'outbrain.com','taboola.com','revcontent.com','mgid.com','spotx.tv',
-    'smartadserver.com','rubiconproject.com','indexww.com','openx.net',
-    'casalemedia.com','bidswitch.net','sharethrough.com','teads.tv',
-    'connatix.com','moatads.com','doubleverify.com','iasds01.com',
-  ];
-
-  static final _blockedRedirectKeywords = [
-    'casino','betting','gambling','slots','poker','blackjack',
-    'popunder','clickunder','popads','popcash',
-    'malware','phishing','keylogger','ransomware',
-    'apkpure','apk-dl','download-app','install-app',
-    'isatissalaam','alwingulla','monetag',
-  ];
-
-  static bool _isBlockedRedirect(String url) {
-    if (url.isEmpty || url == 'about:blank') return false;
-    final lower = url.toLowerCase();
-    for (final d in _blockedRedirectDomains) {
-      if (lower.contains(d)) return true;
-    }
-    for (final k in _blockedRedirectKeywords) {
-      if (lower.contains(k)) return true;
-    }
-    final uri = Uri.tryParse(lower);
-    final host = uri?.host ?? lower;
-    if (host.endsWith('.cyou') || host.contains('.cyou/')) return true;
-    const spamTlds = ['.cyou', '.hair', '.beauty', '.skin', '.rest', '.quest', '.monster', '.buzz', '.click'];
-    for (final tld in spamTlds) {
-      if (host.endsWith(tld) && !_trustedHosts.any((th) => host.endsWith(th))) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static const _trustedHosts = <String>{
-    'google.com', 'gstatic.com', 'googleapis.com', 'googleusercontent.com',
-    'googlevideo.com', 'youtube.com', 'youtu.be', 'ytimg.com', 'ggpht.com',
-    'bing.com', 'live.com', 'microsoft.com', 'microsoftonline.com',
-    'office.com', 'msn.com', 'duckduckgo.com', 'yahoo.com', 'yandex.com',
-    'openai.com', 'chatgpt.com', 'anthropic.com', 'claude.ai',
-    'perplexity.ai', 'gemini.google.com', 'labs.google', 'copilot.microsoft.com',
-    'facebook.com', 'fbcdn.net', 'instagram.com', 'cdninstagram.com',
-    'twitter.com', 'x.com', 'twimg.com', 'linkedin.com', 'licdn.com',
-    'reddit.com', 'redd.it', 'redditstatic.com',
-    'amazon.com', 'media-amazon.com', 'apple.com', 'icloud.com',
-    'github.com', 'githubusercontent.com', 'github.io',
-    'stackoverflow.com', 'cloudflare.com', 'wikipedia.org', 'wikimedia.org',
-    'netflix.com', 'spotify.com', 'discord.com', 'telegram.org',
-  };
+  static bool _isBlockedRedirect(String url) =>
+      BrowserNavigationPolicy.isBlockedRedirect(url);
 
   /// True for search engines, AI tools and major platforms that must always be
   /// allowed to load (and must never get the injected ad-blocker script).
-  static bool _isTrustedSite(String url) {
-    try {
-      final host = Uri.parse(url).host.toLowerCase();
-      if (host.isEmpty) return false;
-      var h = host;
-      while (h.isNotEmpty) {
-        if (_trustedHosts.contains(h)) return true;
-        final dot = h.indexOf('.');
-        if (dot < 0) break;
-        h = h.substring(dot + 1);
-      }
-    } catch (_) {}
-    return false;
-  }
+  static bool _isTrustedSite(String url) =>
+      BrowserNavigationPolicy.isTrustedHost(url);
 
-  String _antiTapjackScript() => '''
-(function(){
-  try {
-    var loc = window.location.href.toLowerCase();
-    var whitelist = ['consent.google','accounts.google','play.google','myaccount.google',
-      'facebook.com/login','github.com','apple.com/signin','google.com'];
-    for (var i = 0; i < whitelist.length; i++) {
-      if (loc.indexOf(whitelist[i]) >= 0) return;
-    }
-  } catch(e) {}
-
-  // 1. Block location.replace / location.assign redirects to known bad domains only
-  try {
-    var _blockedKw = [
-      'casino','betting','gambling','slots','poker',
-      'popunder','clickunder','popads','malware','phishing','adsterra',
-      'popcash','monetag','propellerads','exoclick','adcash','onclickmega','trafficjunky',
-      'adxcore','adnxs','zeroredirect','smartadserver','doubleclick',
-      'isatissalaam','.cyou','alwingulla'
-    ];
-    function _isBadRedirect(url) {
-      if (!url || typeof url !== 'string') return false;
-      var l = url.toLowerCase();
-      for (var k = 0; k < _blockedKw.length; k++) {
-        if (l.indexOf(_blockedKw[k]) >= 0) return true;
-      }
-      return false;
-    }
-    var origReplace = window.location.replace.bind(window.location);
-    var origAssign = window.location.assign.bind(window.location);
-    window.location.replace = function(url) {
-      if (_isBadRedirect(url)) return;
-      origReplace(url);
-    };
-    window.location.assign = function(url) {
-      if (_isBadRedirect(url)) return;
-      origAssign(url);
-    };
-
-    // 2. Protect window.open from automated ad popups
-    var origOpen = window.open.bind(window);
-    window.open = function(url, target, features) {
-      if (_isBadRedirect(url)) return null;
-      if (url && (url.indexOf('.cyou') >= 0 || url.indexOf('isatissalaam') >= 0)) return null;
-      if (loc.indexOf('o2tvseries') >= 0 && url && url.indexOf('o2tvseries') < 0) return null;
-      var evt = window.event;
-      if (!evt || evt.isTrusted === false) {
-        if (!url || url === 'about:blank' || _isBadRedirect(url)) return null;
-      }
-      return origOpen(url, target, features);
-    };
-
-    // 3. Block clickjacking rogue links targeting spam or ad networks
-    document.addEventListener('click', function(e) {
-      var t = e.target;
-      while (t && t.tagName !== 'A') {
-        t = t.parentElement;
-      }
-      if (t && t.tagName === 'A') {
-        var h = t.getAttribute('href') || '';
-        if (_isBadRedirect(h) || h.indexOf('.cyou') >= 0 || h.indexOf('isatissalaam') >= 0) {
-          e.preventDefault();
-          e.stopPropagation();
-          return false;
-        }
-      }
-    }, true);
-
-    // 4. Neutralize transparent full-screen clickjacking overlays without
-    // triggering layout reflows while video playback is active.
-    function removeClickjackOverlays() {
-      try {
-        var vids = document.getElementsByTagName('video');
-        for (var v = 0; v < vids.length; v++) {
-          if (!vids[v].paused && !vids[v].ended) return;
-        }
-        var root = document.body;
-        if (!root) return;
-        var w = window.innerWidth || document.documentElement.clientWidth;
-        var h = window.innerHeight || document.documentElement.clientHeight;
-        var children = root.children;
-        for (var i = 0; i < children.length; i++) {
-          var el = children[i];
-          var tag = el.tagName;
-          if (tag !== 'DIV' && tag !== 'IFRAME' && tag !== 'A') continue;
-          var style = window.getComputedStyle(el);
-          if (style.position === 'fixed' || style.position === 'absolute') {
-            var z = parseInt(style.zIndex, 10);
-            if (z > 999) {
-              var rect = el.getBoundingClientRect();
-              if (rect.width >= w * 0.8 && rect.height >= h * 0.8) {
-                var op = parseFloat(style.opacity);
-                var bg = style.backgroundColor;
-                if (op < 0.15 || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') {
-                  el.style.setProperty('display', 'none', 'important');
-                }
-              }
-            }
-          }
-        }
-      } catch(e) {}
-    }
-
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', removeClickjackOverlays);
-    } else {
-      setTimeout(removeClickjackOverlays, 600);
-    }
-    if (window._makawTapjackTimer) clearInterval(window._makawTapjackTimer);
-    window._makawTapjackTimer = setInterval(removeClickjackOverlays, 6000);
-  } catch(e) {}
-})();
-''';
+  String _antiTapjackScript() =>
+      BrowserNavigationPolicy.buildNavigationGuardScript();
 
   Widget _buildTabWebView(TabMount<InAppWebViewController> view) {
     final tab = view.tab;
@@ -6996,70 +6817,51 @@ TappableIcon(
         }
       },
       onCreateWindow: (ctrl, request) async {
-        if (!inFront()) return true;
+        // Never return true without mounting a child InAppWebView(windowId: ...);
+        // returning false avoids leaking a pending Android WebView transport.
         final targetUrl = request.request.url?.toString() ?? '';
-        if (targetUrl.isEmpty || targetUrl == 'about:blank') {
-          debugPrint('MAKAW-POPUP swallow blank');
-          return true;
-        }
-        if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
-          try {
-            final uri = Uri.parse(targetUrl);
-            if (await canLaunchUrl(uri) && inFront()) {
-              await launchUrl(uri, mode: LaunchMode.externalApplication);
-            }
-          } catch (_) {}
-          debugPrint('MAKAW-POPUP handled scheme $targetUrl');
-          return true;
-        }
-        if (_isBlockedRedirect(targetUrl) ||
-            _contentBlocker.shouldBlockUrl(targetUrl) ||
-            _adBlocker.isBlocked(targetUrl)) {
-          debugPrint('MAKAW-POPUP blocked $targetUrl');
-          return true;
-        }
-
-        // If current site is a movie/streaming/download site (e.g. o2tvseries),
-        // block any cross-origin popup window!
+        String? currentUrl = tab.url;
         try {
           final curUri = await ctrl.getUrl();
-          if (!inFront()) return true;
-          final curHost = curUri?.host.toLowerCase() ?? '';
-          final targetUri = Uri.parse(targetUrl);
-          final targetHost = targetUri.host.toLowerCase();
-          if (curHost.contains('o2tvseries') ||
-              curHost.contains('fzmovies') ||
-              curHost.contains('netnaija') ||
-              curHost.contains('series') ||
-              curHost.contains('tvshows')) {
-            final curBase = curHost.replaceAll(RegExp(r'^www\.'), '');
-            final targetBase = targetHost.replaceAll(RegExp(r'^www\.'), '');
-            if (curBase != targetBase && !targetBase.endsWith(curBase)) {
-              debugPrint('MAKAW-POPUP blocked streaming ad popup from $curHost to $targetUrl');
-              return true;
-            }
+          if (curUri != null && curUri.toString().isNotEmpty) {
+            currentUrl = curUri.toString();
           }
         } catch (_) {}
-
-        // Same-origin navigation: keep in the current tab!
-        try {
-          final curUri = await ctrl.getUrl();
-          if (!inFront()) return true;
-          final targetUri = Uri.parse(targetUrl);
-          if (curUri != null && curUri.host.isNotEmpty && targetUri.host.isNotEmpty) {
-            final curBase = curUri.host.replaceAll(RegExp(r'^www\.'), '').toLowerCase();
-            final targetBase = targetUri.host.replaceAll(RegExp(r'^www\.'), '').toLowerCase();
-            if (curBase == targetBase || curBase.endsWith(targetBase) || targetBase.endsWith(curBase)) {
-              debugPrint('MAKAW-POPUP same-site loadInPlace $targetUrl');
-              ctrl.loadUrl(urlRequest: request.request);
-              return true;
+        final decision = BrowserNavigationPolicy.decideCreateWindow(
+          targetUrl: targetUrl,
+          currentUrl: currentUrl,
+          inFront: inFront(),
+          hasGesture: request.hasGesture ?? false,
+          contentBlocked: _contentBlocker.shouldBlockUrl(targetUrl),
+          adBlocked: _adBlocker.isBlocked(targetUrl),
+          shouldPerformDownload: request.shouldPerformDownload ?? false,
+        );
+        switch (decision.action) {
+          case CreateWindowActionKind.deny:
+            debugPrint('MAKAW-POPUP deny (${decision.reason}) $targetUrl');
+            return false;
+          case CreateWindowActionKind.launchExternal:
+            try {
+              final uri = Uri.parse(targetUrl);
+              if (await canLaunchUrl(uri) && inFront()) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
+            } catch (_) {}
+            debugPrint('MAKAW-POPUP external $targetUrl');
+            return false;
+          case CreateWindowActionKind.loadInCurrentTab:
+            if (inFront()) {
+              debugPrint('MAKAW-POPUP loadInPlace (${decision.reason}) $targetUrl');
+              unawaited(ctrl.loadUrl(urlRequest: request.request));
             }
-          }
-        } catch (_) {}
-
-        if (!inFront()) return true;
-        _navigateOrOpenNewTab(targetUrl, incognito: tab.incognito);
-        return true;
+            return false;
+          case CreateWindowActionKind.openNewTab:
+            if (inFront()) {
+              debugPrint('MAKAW-POPUP openNewTab (${decision.reason}) $targetUrl');
+              _navigateOrOpenNewTab(targetUrl, incognito: tab.incognito);
+            }
+            return false;
+        }
       },
       onPageCommitVisible: (ctrl, url) {
         if (view.isCurrent && url != null && url.toString() != 'about:blank') {
@@ -7202,82 +7004,55 @@ TappableIcon(
       shouldOverrideUrlLoading: (ctrl, navAction) async {
         if (!view.isCurrent) return NavigationActionPolicy.CANCEL;
         final url = navAction.request.url.toString();
-        // 1. Handle non-http protocols (mailto:, tel:, sms:, whatsapp:, market:, intent://, etc.)
-        if (!url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('about:')) {
-          try {
-            final uri = Uri.parse(url);
-            if (await canLaunchUrl(uri) && inFront()) {
-              await launchUrl(uri, mode: LaunchMode.externalApplication);
-            } else if (inFront() && url.startsWith('intent://')) {
-              final fallbackMatch = RegExp(r'browser_fallback_url=([^;]+)').firstMatch(url);
-              if (fallbackMatch != null) {
-                final fallback = Uri.decodeComponent(fallbackMatch.group(1)!);
-                ctrl.loadUrl(urlRequest: URLRequest(url: WebUri(fallback)));
-              }
-            }
-          } catch (_) {}
-          return NavigationActionPolicy.CANCEL;
-        }
-        // Trusted search engines, AI tools and major platforms are always allowed.
-        if (_isTrustedSite(url)) {
-          return NavigationActionPolicy.ALLOW;
-        }
-        // Same-origin navigation: always allow!
+        String? currentUrl = tab.url;
         try {
           final curUri = await ctrl.getUrl();
           if (!view.isCurrent) return NavigationActionPolicy.CANCEL;
-          final targetUri = Uri.parse(url);
-          if (curUri != null && curUri.host.isNotEmpty && targetUri.host.isNotEmpty) {
-            final curBase = curUri.host.replaceAll(RegExp(r'^www\.'), '').toLowerCase();
-            final targetBase = targetUri.host.replaceAll(RegExp(r'^www\.'), '').toLowerCase();
-            if (curBase == targetBase || curBase.endsWith(targetBase) || targetBase.endsWith(curBase)) {
-              return NavigationActionPolicy.ALLOW;
-            }
+          if (curUri != null && curUri.toString().isNotEmpty) {
+            currentUrl = curUri.toString();
           }
         } catch (_) {}
-        // 2. Block known ad/tracker/malware domains
-        if (_contentBlocker.shouldBlockUrl(url)) {
-          return NavigationActionPolicy.CANCEL;
-        }
-        // 3. Block via dynamic blacklist (EasyList + AdGuard + hardcoded)
-        if (_adBlocker.isBlocked(url)) {
-          return NavigationActionPolicy.CANCEL;
-        }
-        // 4. Block redirect to ad/porn/betting domains
-        if (_isBlockedRedirect(url)) {
-          return NavigationActionPolicy.CANCEL;
-        }
-        // 5. Block ad redirect patterns (but allow legitimate tracking params like gclid/fbclid)
-        final lowerUrl = url.toLowerCase();
-        if (lowerUrl.contains('adurl=') || lowerUrl.contains('clickid=')) {
-          return NavigationActionPolicy.CANCEL;
-        }
-        // 6. Block suspicious redirect params (but allow common OAuth and site flows)
-        final _authWhitelist = ['accounts.google.com','facebook.com','github.com','apple.com','login.microsoftonline.com','auth0.com','okta.com','login.salesforce.com'];
-        bool isWhitelisted = false;
-        for (final w in _authWhitelist) {
-          if (lowerUrl.contains(w)) { isWhitelisted = true; break; }
-        }
-        if (!isWhitelisted) {
-          final redirectParams = ['?url=', '&url=', '?redirect=', '&redirect=', '?go=', '&go=', '?dest=', '&dest='];
-          for (final p in redirectParams) {
-            if (lowerUrl.contains(p)) {
-              final idx = lowerUrl.indexOf(p);
-              final afterParam = lowerUrl.substring(idx + p.length);
-              if (_isBlockedRedirect(afterParam)) {
-                return NavigationActionPolicy.CANCEL;
+        final decision = BrowserNavigationPolicy.decideMainNavigation(
+          targetUrl: url,
+          currentUrl: currentUrl,
+          contentBlocked: _contentBlocker.shouldBlockUrl(url),
+          adBlocked: _adBlocker.isBlocked(url),
+        );
+        switch (decision.action) {
+          case MainNavigationAction.allow:
+            return NavigationActionPolicy.ALLOW;
+          case MainNavigationAction.cancel:
+            return NavigationActionPolicy.CANCEL;
+          case MainNavigationAction.launchExternal:
+            try {
+              final uri = Uri.parse(url);
+              if (await canLaunchUrl(uri) && inFront()) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
               }
-            }
-          }
+            } catch (_) {}
+            return NavigationActionPolicy.CANCEL;
+          case MainNavigationAction.loadFallback:
+            try {
+              final uri = Uri.parse(url);
+              if (await canLaunchUrl(uri) && inFront()) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              } else if (inFront() && decision.fallbackUrl != null) {
+                unawaited(ctrl.loadUrl(urlRequest: URLRequest(url: WebUri(decision.fallbackUrl!))));
+              }
+            } catch (_) {}
+            return NavigationActionPolicy.CANCEL;
         }
-        return NavigationActionPolicy.ALLOW;
       },
       onLoadStart: (ctrl, url) async {
         if (!view.isCurrent || url == null || url.toString() == 'about:blank') return;
         view.pageStarted();
         final urlStr = url.toString();
         final tabId = tab.id;
-        if (_isBlockedRedirect(urlStr) || _adBlocker.isBlocked(urlStr)) {
+        if (BrowserNavigationPolicy.shouldAbortLoadStart(
+          url: urlStr,
+          contentBlocked: _contentBlocker.shouldBlockUrl(urlStr),
+          adBlocked: _adBlocker.isBlocked(urlStr),
+        )) {
           debugPrint('MAKAW-LOADSTART intercepted spam redirect: $urlStr');
           await ctrl.stopLoading();
           if (await ctrl.canGoBack()) {

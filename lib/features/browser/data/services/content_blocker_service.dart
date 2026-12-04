@@ -78,13 +78,22 @@ class ContentBlockerService {
   /// Check if a URL should be blocked.
   bool shouldBlock(String url) {
     if (!enabled) return false;
-    // Never block trusted sites / search engines + AI tools at the page level.
+    final lower = url.toLowerCase();
+    final uri = Uri.tryParse(lower);
+    final host = uri?.host ?? '';
+    if (host.isEmpty) return false;
+    // Never block loopback fixtures or trusted sites at the page level.
+    if (host == 'localhost' || host == '127.0.0.1' || host == '::1') {
+      return false;
+    }
     if (_isTrustedHost(url)) return false;
-    if (blockAds && _isAd(url)) return true;
-    if (blockTrackers && _isTracker(url)) return true;
-    if (blockMalware && _isMalware(url)) return true;
-    if (blockPhishing && _isPhishing(url)) return true;
-    if (blockTypoSquatting && _isTypoSquat(url)) return true;
+    final hostAndPath = '$host${uri?.path ?? ''}';
+    final pathAndQuery = '${uri?.path ?? ''}${uri != null && uri.hasQuery ? '?${uri.query}' : ''}';
+    if (blockAds && _isAd(host, hostAndPath)) return true;
+    if (blockTrackers && _isTracker(host, hostAndPath)) return true;
+    if (blockMalware && _isMalware(host, pathAndQuery)) return true;
+    if (blockPhishing && _isPhishing(host)) return true;
+    if (blockTypoSquatting && _isTypoSquat(host)) return true;
     return false;
   }
 
@@ -121,11 +130,26 @@ class ContentBlockerService {
   }
 
 
-  bool _isAd(String url) => _adPatterns.any((p) => url.contains(p));
-  bool _isTracker(String url) => _trackerPatterns.any((p) => url.contains(p));
-  bool _isMalware(String url) => _malwarePatterns.any((p) => url.contains(p));
-  bool _isPhishing(String url) => _phishingPatterns.any((p) => url.contains(p));
-  bool _isTypoSquat(String url) => _typoSquatPatterns.any((p) => url.contains(p));
+  static bool _matchesHostPattern(String host, String pattern) {
+    if (pattern.startsWith('.') || pattern.endsWith('.')) {
+      return host.contains(pattern);
+    }
+    return host == pattern || host.endsWith('.$pattern');
+  }
+
+  bool _isAd(String host, String hostAndPath) => _adPatterns.any(
+        (p) => p.contains('/') ? hostAndPath.contains(p) : _matchesHostPattern(host, p),
+      );
+  bool _isTracker(String host, String hostAndPath) => _trackerPatterns.any(
+        (p) => p.contains('/') ? hostAndPath.contains(p) : _matchesHostPattern(host, p),
+      );
+  bool _isMalware(String host, String pathAndQuery) =>
+      _malwareHostPatterns.any((p) => _matchesHostPattern(host, p)) ||
+      _malwareExecutablePatterns.any((p) => pathAndQuery.contains(p));
+  bool _isPhishing(String host) =>
+      _phishingPatterns.any((p) => _matchesHostPattern(host, p));
+  bool _isTypoSquat(String host) =>
+      _typoSquatPatterns.any((p) => _matchesHostPattern(host, p));
 
   // ── Embedded filter lists ─────────────────────────────────────────────────
 
@@ -182,9 +206,13 @@ class ContentBlockerService {
     's.pinimg.com/ct/', 'sc-static.net/scevent.min.js',
   ];
 
-  static const _malwarePatterns = [
+  static const _malwareExecutablePatterns = [
     '.exe?', '.scr?', '.bat?', '.cmd?', '.ps1?', '.vbs?',
-    'malware', 'trojan', 'ransomware', 'keylogger',
+  ];
+
+  // Strictly host-level indicators; never match benign article words in paths.
+  static const _malwareHostPatterns = [
+    'malware.', 'trojan.', 'ransomware.', 'keylogger.',
   ];
 
   static const _phishingPatterns = [
