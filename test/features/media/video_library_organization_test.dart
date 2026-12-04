@@ -44,35 +44,95 @@ void main() {
     MediaThumbnailService.instance.clearCache();
   });
 
-  group('ML2-G VideoTitleParser & VideoLibraryOrganizer', () {
-    test('cleans movie release filenames, collates series episodes, and keeps personal clips grouped by folder', () {
+  group('ML2-G2 Strict VideoTitleParser & VideoLibraryOrganizer', () {
+    test('puts only full-length non-capture movies in Movies, keeps Telegram Series/Movies, puts captures/opaque/social clips in Other, and isolates XNX* into Private', () {
       final movie = _makeVideo(
         '/storage/emulated/0/Download/Dune.Part.Two.2024.1080p.WEB-DL.x264.mp4',
         id: 1,
         fileSize: 1800 * 1024 * 1024,
       );
-      final ep2 = _makeVideo(
-        '/storage/emulated/0/Download/Silo.S01E02.720p.WEB-DL.mp4',
+      final telegramMovie = _makeVideo(
+        '/storage/emulated/0/Telegram/Telegram Video/The Man With The Bag 2026.mkv',
         id: 2,
+        fileSize: 950 * 1024 * 1024,
+        folder: 'Telegram Video',
+      );
+      final ep2 = _makeVideo(
+        '/storage/emulated/0/Telegram/Telegram Video/Silo.S01E02.720p.WEB-DL.mp4',
+        id: 3,
         fileSize: 420 * 1024 * 1024,
+        folder: 'Telegram Video',
       );
       final ep1 = _makeVideo(
         '/storage/emulated/0/Download/Silo.S01E01.1080p.WEB-DL.mkv',
-        id: 3,
+        id: 4,
         fileSize: 600 * 1024 * 1024,
       );
-      final clip = _makeVideo(
+      final camClip = _makeVideo(
         '/storage/emulated/0/DCIM/Camera/VID_20261204_101500.mp4',
-        id: 4,
+        id: 5,
         fileSize: 18 * 1024 * 1024,
         folder: 'Camera',
       );
+      final screenInMovies = _makeVideo(
+        '/storage/emulated/0/Movies/ScreenRecorder/Screen-20261204-01.mp4',
+        id: 6,
+        fileSize: 300 * 1024 * 1024,
+        folder: 'ScreenRecorder',
+      );
+      final screenshotVid = _makeVideo(
+        '/storage/emulated/0/Movies/Screenshot_20261204.mp4',
+        id: 7,
+        fileSize: 280 * 1024 * 1024,
+        folder: 'Movies',
+      );
+      final opaqueVid = _makeVideo(
+        '/storage/emulated/0/Download/8f3a9k2bc1.mp4',
+        id: 8,
+        fileSize: 350 * 1024 * 1024,
+      );
+      final waClip = _makeVideo(
+        '/storage/emulated/0/WhatsApp/Media/WhatsApp Video/VID-20261204-WA0002.mp4',
+        id: 9,
+        fileSize: 25 * 1024 * 1024,
+        folder: 'WhatsApp Video',
+      );
+      final shortMoviesClip = _makeVideo(
+        '/storage/emulated/0/Movies/Trailer 2026 1080p.mp4',
+        id: 10,
+        fileSize: 45 * 1024 * 1024,
+        folder: 'Movies',
+      );
+      final explicitVid = _makeVideo(
+        '/storage/emulated/0/Download/XNX_private_clip_01.mp4',
+        id: 11,
+        fileSize: 85 * 1024 * 1024,
+      );
 
-      final parsedMovie = VideoTitleParser.parse(movie);
+      final durations = <String, int>{
+        movie.filePath: 166 * 60 * 1000,
+        telegramMovie.filePath: 98 * 60 * 1000,
+        camClip.filePath: 45 * 1000,
+        screenInMovies.filePath: 3 * 60 * 1000,
+        screenshotVid.filePath: 2 * 60 * 1000,
+        opaqueVid.filePath: 120 * 60 * 1000,
+        shortMoviesClip.filePath: 150 * 1000,
+      };
+
+      final parsedMovie = VideoTitleParser.parse(movie, durationMs: durations[movie.filePath]);
       expect(parsedMovie.category, VideoCategory.movie);
       expect(parsedMovie.cleanTitle, 'Dune Part Two');
       expect(parsedMovie.year, 2024);
       expect(parsedMovie.displayTitle, 'Dune Part Two (2024)');
+
+      expect(VideoTitleParser.parse(telegramMovie, durationMs: durations[telegramMovie.filePath]).category, VideoCategory.movie);
+      expect(VideoTitleParser.parse(camClip, durationMs: durations[camClip.filePath]).category, VideoCategory.other);
+      expect(VideoTitleParser.parse(screenInMovies, durationMs: durations[screenInMovies.filePath]).category, VideoCategory.other);
+      expect(VideoTitleParser.parse(screenshotVid, durationMs: durations[screenshotVid.filePath]).category, VideoCategory.other);
+      expect(VideoTitleParser.parse(opaqueVid, durationMs: durations[opaqueVid.filePath]).category, VideoCategory.other);
+      expect(VideoTitleParser.parse(waClip).category, VideoCategory.other);
+      expect(VideoTitleParser.parse(shortMoviesClip, durationMs: durations[shortMoviesClip.filePath]).category, VideoCategory.other);
+      expect(VideoTitleParser.parse(explicitVid).category, VideoCategory.privateVideo);
 
       final parsedEp1 = VideoTitleParser.parse(ep1);
       expect(parsedEp1.category, VideoCategory.series);
@@ -82,21 +142,56 @@ void main() {
       expect(parsedEp1.displayTitle, 'Silo · S01E01');
 
       final smartFolders = VideoLibraryOrganizer.buildSmartFolders(
-        [movie, ep2, ep1, clip],
+        [
+          movie,
+          telegramMovie,
+          ep2,
+          ep1,
+          camClip,
+          screenInMovies,
+          screenshotVid,
+          opaqueVid,
+          waClip,
+          shortMoviesClip,
+          explicitVid,
+        ],
         isWatched: (_) => false,
         isNew: (_) => true,
+        durationMsByPath: durations,
       );
 
-      expect(smartFolders.map((f) => f.title), ['Movies', 'Silo', 'Camera']);
+      expect(smartFolders.map((f) => f.title), ['Movies', 'Silo', 'Other', 'Private']);
       expect(smartFolders[0].kind, VideoFolderKind.movies);
-      expect(smartFolders[0].videos, [movie]);
+      expect(smartFolders[0].videos, [movie, telegramMovie]);
 
       expect(smartFolders[1].kind, VideoFolderKind.series);
-      // Series episodes naturally ordered S01E01 -> S01E02.
       expect(smartFolders[1].videos, [ep1, ep2]);
 
-      expect(smartFolders[2].kind, VideoFolderKind.clips);
-      expect(smartFolders[2].videos, [clip]);
+      expect(smartFolders[2].kind, VideoFolderKind.other);
+      expect(
+        smartFolders[2].videos,
+        unorderedEquals([
+          camClip,
+          screenInMovies,
+          screenshotVid,
+          opaqueVid,
+          waClip,
+          shortMoviesClip,
+        ]),
+      );
+
+      expect(smartFolders[3].kind, VideoFolderKind.privateFolder);
+      expect(smartFolders[3].videos, [explicitVid]);
+
+      // includePrivate: false hides Private folder completely
+      final publicOnly = VideoLibraryOrganizer.buildSmartFolders(
+        [movie, explicitVid],
+        isWatched: (_) => false,
+        isNew: (_) => false,
+        durationMsByPath: durations,
+        includePrivate: false,
+      );
+      expect(publicOnly.map((f) => f.title), ['Movies']);
     });
   });
 
@@ -128,6 +223,7 @@ void main() {
 
       final service = VideoPlayerService();
       await service.scanAllVideos(force: true, scanRootsOverride: [tempDir.path]);
+      service.setVideoDurationForTest(movieSrc, 116 * 60 * 1000);
 
       final movieInfo = service.allVideos.firstWhere((v) => v.filePath == movieSrc);
       service.saveResume(movieSrc, 90000, 180000);
@@ -165,6 +261,37 @@ void main() {
       // Clip in Download/Camera was untouched.
       expect(File(clipSrc).existsSync(), isTrue);
     });
+
+    test('isolates XNX* Private videos from publicVideos/lastInProgress and moves them cleanly to .nomedia private storage', () async {
+      final downloadDir = Directory(p.join(tempDir.path, 'Download'))..createSync();
+      final privDir = Directory(p.join(tempDir.path, '.makaw_private_downloads'));
+      final privVideo = p.join(downloadDir.path, 'XNX_sample_01.mp4');
+      final privSrt = p.join(downloadDir.path, 'XNX_sample_01.srt');
+      final normalClip = p.join(downloadDir.path, 'VID_20261204_120000.mp4');
+      _writeDummyFile(privVideo, sizeBytes: 4096);
+      File(privSrt).writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nsub');
+      _writeDummyFile(normalClip, sizeBytes: 2048);
+
+      final service = VideoPlayerService();
+      await service.scanAllVideos(force: true, scanRootsOverride: [tempDir.path]);
+
+      final xnxInfo = service.allVideos.firstWhere((v) => v.filePath == privVideo);
+      expect(service.isPrivateVideo(xnxInfo), isTrue);
+      expect(service.publicVideos.any((v) => v.filePath == privVideo), isFalse);
+      expect(service.publicVideos.any((v) => v.filePath == normalClip), isTrue);
+
+      service.saveResume(privVideo, 45000, 120000);
+      expect(service.lastInProgress, isNull);
+
+      final res = await service.moveVideosToPrivateStorage([xnxInfo], privateDirOverride: privDir);
+      expect(res.movedCount, 1);
+      expect(File(privVideo).existsSync(), isFalse);
+      expect(File(privSrt).existsSync(), isFalse);
+      expect(File(p.join(privDir.path, '.nomedia')).existsSync(), isTrue);
+      expect(File(p.join(privDir.path, 'XNX_sample_01.mp4')).existsSync(), isTrue);
+      expect(File(p.join(privDir.path, 'XNX_sample_01.srt')).existsSync(), isTrue);
+      expect(service.allVideos.any((v) => v.filePath == privVideo), isFalse);
+    });
   });
 
   group('ML2-V + ML2-G VideoPlayerWidget defaults, persistence, and navigation', () {
@@ -183,10 +310,16 @@ void main() {
     testWidgets('opens in Smart browse + Details view by default, unwinds folder on Back, and persists display mode', (tester) async {
       final downloadDir = Directory(p.join(tempDir.path, 'Download'))..createSync();
       final moviePath = p.join(downloadDir.path, 'Inception.2010.1080p.WEB-DL.mp4');
+      final clipPath = p.join(downloadDir.path, 'VID_20261204_175000.mp4');
+      final xnxPath = p.join(downloadDir.path, 'XNX_private_clip.mp4');
       _writeDummyFile(moviePath, sizeBytes: 8192);
+      _writeDummyFile(clipPath, sizeBytes: 4096);
+      _writeDummyFile(xnxPath, sizeBytes: 4096);
 
       final service = VideoPlayerService();
       await tester.runAsync(() => service.scanAllVideos(force: true, scanRootsOverride: [tempDir.path]));
+      service.setVideoDurationForTest(moviePath, 148 * 60 * 1000);
+      service.setVideoDurationForTest(clipPath, 30 * 1000);
 
       Widget buildApp() {
         return ProviderScope(
@@ -204,11 +337,13 @@ void main() {
       await tester.pumpWidget(buildApp());
       await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
 
-      // Top-level Smart browse chips + Movies smart folder appear immediately.
+      // Top-level Smart browse chips + Movies, Other, and Private smart folders appear immediately.
       expect(find.text('Smart'), findsOneWidget);
       expect(find.text('Folders'), findsOneWidget);
       expect(find.text('All'), findsOneWidget);
       expect(find.text('Movies'), findsOneWidget);
+      expect(find.text('Other'), findsOneWidget);
+      expect(find.text('Private'), findsOneWidget);
       expect(find.byTooltip('View mode: Details'), findsOneWidget);
 
       // Drill into Movies smart folder -> rich Details card rendered by default.

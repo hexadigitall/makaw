@@ -1,7 +1,10 @@
-import 'dart:io';
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../application/media_freshness_tracker.dart';
 import '../../application/video_library_organizer.dart';
@@ -36,15 +39,73 @@ class VideoPlayerService extends ChangeNotifier {
 
   static const Duration defaultScanTtl = Duration(minutes: 15);
   static const String _cachedVideosPrefKey = 'cached_videos_v1';
+  static const String _durationsCachePrefKey = 'video_durations_cache_v1';
+  static const String _categoryOverridesPrefKey = 'video_category_overrides_v1';
+  static const MethodChannel _metadataChannel = MethodChannel('com.hexadigitall.makaw/metadata');
 
   final List<String> _videoExts = [
     '.mp4', '.mkv', '.webm', '.avi', '.mov', '.flv', '.wmv', '.3gp', '.m4v', '.ts'
   ];
   final Map<String, DateTime?> _knownModifiedByPath = {};
+  final Map<String, int> _mediaStoreDurations = {};
+  final Map<String, VideoCategory> _categoryOverrides = {};
   DateTime? _lastScanTime;
   bool _hasCompletedScan = false;
   bool get hasCompletedScan => _hasCompletedScan;
   Future<void>? _activeScan;
+
+  Map<String, VideoCategory> get categoryOverrides =>
+      Map.unmodifiable(_categoryOverrides);
+
+  void setVideoDurationForTest(String filePath, int durationMs) {
+    if (durationMs > 0) {
+      _mediaStoreDurations[filePath] = durationMs;
+    }
+  }
+
+  Future<void> setVideoCategoryOverride(
+    String filePath,
+    VideoCategory? category,
+  ) async {
+    if (category == null) {
+      _categoryOverrides.remove(filePath);
+    } else {
+      _categoryOverrides[filePath] = category;
+    }
+    notifyListeners();
+    await _saveCategoryOverrides();
+  }
+
+  bool isPrivatePath(String filePath) {
+    if (FileExclusionFilter.isPrivateManagedPath(filePath)) return true;
+    final override = _categoryOverrides[filePath];
+    if (override == VideoCategory.privateVideo) return true;
+    if (override != null) return false;
+    final folder = p.basename(p.dirname(filePath));
+    return VideoTitleParser.parse(
+      VideoFileInfo(
+        id: filePath.hashCode,
+        filePath: filePath,
+        fileName: p.basename(filePath),
+        folder: folder,
+        fileSize: 0,
+      ),
+    ).category == VideoCategory.privateVideo;
+  }
+
+  bool isPrivateVideo(VideoFileInfo v) {
+    final override = _categoryOverrides[v.filePath];
+    if (override == VideoCategory.privateVideo) return true;
+    if (override != null) return false;
+    final dur = videoDuration(v.filePath);
+    return VideoTitleParser.parse(
+      v,
+      durationMs: dur > 0 ? dur : null,
+    ).category == VideoCategory.privateVideo;
+  }
+
+  List<VideoFileInfo> get publicVideos =>
+      _allVideos.where((v) => !isPrivateVideo(v)).toList();
 
   void registerNewDownload(String path) {
     if (FileExclusionFilter.isPrivateManagedPath(path)) return;
@@ -162,7 +223,11 @@ class VideoPlayerService extends ChangeNotifier {
   }
 
   int resumePosition(String filePath) => _resumeData[filePath]?['pos'] ?? 0;
-  int videoDuration(String filePath) => _resumeData[filePath]?['dur'] ?? 0;
+  int videoDuration(String filePath) {
+    final resDur = _resumeData[filePath]?['dur'] ?? 0;
+    final msDur = _mediaStoreDurations[filePath] ?? 0;
+    return resDur > msDur ? resDur : msDur;
+  }
   bool hasResume(String filePath) => _resumeData.containsKey(filePath) && (_resumeData[filePath]?['pos'] ?? 0) > 0;
 
   double resumeProgress(String filePath) {
@@ -174,11 +239,12 @@ class VideoPlayerService extends ChangeNotifier {
   }
 
   /// Path of the in-progress video with the furthest watch position, if any.
-  /// Used by Home to offer a real "Continue watching" entry.
+  /// Used by Home to offer a real "Continue watching" entry. Excludes private items.
   String? get lastInProgress {
     String? best;
     var bestPos = 0;
     _resumeData.forEach((path, data) {
+      if (isPrivatePath(path)) return;
       final pos = data['pos'] ?? 0;
       if (pos > bestPos) {
         bestPos = pos;
@@ -342,6 +408,12 @@ class VideoPlayerService extends ChangeNotifier {
       }
     }
 
+    // Fetch real video runtime durations from Android MediaStore in ~15ms so
+    // classification does not depend on playback or raw file size alone.
+    if (scanRootsOverride == null && Platform.isAndroid) {
+      await _fetchMediaStoreDurations();
+    }
+
     _allVideos = found.toList();
     _organize();
     _hasCompletedScan = true;
@@ -349,6 +421,22 @@ class VideoPlayerService extends ChangeNotifier {
     _isScanning = false;
     await _saveVideosToCache();
     notifyListeners();
+  }
+
+  Future<void> _fetchMediaStoreDurations() async {
+    try {
+      final raw = await _metadataChannel
+          .invokeMethod<Map<Object?, Object?>>('getVideoDurations')
+          .timeout(const Duration(seconds: 3));
+      if (raw == null || raw.isEmpty) return;
+      for (final entry in raw.entries) {
+        final key = entry.key?.toString();
+        final val = entry.value;
+        if (key != null && val is num && val > 0) {
+          _mediaStoreDurations[key] = val.toInt();
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _scanDirStream(
@@ -503,6 +591,31 @@ class VideoPlayerService extends ChangeNotifier {
     await MediaFreshnessTracker.instance.load();
     try {
       final prefs = await SharedPreferences.getInstance();
+      final durRaw = prefs.getString(_durationsCachePrefKey);
+      if (durRaw != null && durRaw.isNotEmpty) {
+        final durDecoded = jsonDecode(durRaw);
+        if (durDecoded is Map) {
+          for (final e in durDecoded.entries) {
+            final v = e.value;
+            if (v is num && v > 0) {
+              _mediaStoreDurations[e.key.toString()] = v.toInt();
+            }
+          }
+        }
+      }
+      final ovRaw = prefs.getString(_categoryOverridesPrefKey);
+      if (ovRaw != null && ovRaw.isNotEmpty) {
+        final ovDecoded = jsonDecode(ovRaw);
+        if (ovDecoded is Map) {
+          for (final e in ovDecoded.entries) {
+            final catName = e.value?.toString();
+            final cat = VideoCategory.values.where((c) => c.name == catName).firstOrNull;
+            if (cat != null) {
+              _categoryOverrides[e.key.toString()] = cat;
+            }
+          }
+        }
+      }
       final raw = prefs.getString(_cachedVideosPrefKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw) as List<dynamic>;
@@ -525,6 +638,17 @@ class VideoPlayerService extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final encoded = jsonEncode(_allVideos.map((v) => v.toJson()).toList());
       await prefs.setString(_cachedVideosPrefKey, encoded);
+      if (_mediaStoreDurations.isNotEmpty) {
+        await prefs.setString(_durationsCachePrefKey, jsonEncode(_mediaStoreDurations));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveCategoryOverrides() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final mapped = _categoryOverrides.map((k, v) => MapEntry(k, v.name));
+      await prefs.setString(_categoryOverridesPrefKey, jsonEncode(mapped));
     } catch (_) {}
   }
 
@@ -610,6 +734,7 @@ class VideoPlayerService extends ChangeNotifier {
       final parsed = VideoTitleParser.parse(
         v,
         durationMs: dur > 0 ? dur : null,
+        categoryOverride: _categoryOverrides[v.filePath],
       );
       if (parsed.category != VideoCategory.movie &&
           parsed.category != VideoCategory.series) {
@@ -662,6 +787,7 @@ class VideoPlayerService extends ChangeNotifier {
       final parsed = VideoTitleParser.parse(
         v,
         durationMs: dur > 0 ? dur : null,
+        categoryOverride: _categoryOverrides[v.filePath],
       );
       plan.add(
         _buildPlanItem(
@@ -816,6 +942,14 @@ class VideoPlayerService extends ChangeNotifier {
         }
 
         MediaFreshnessTracker.instance.migratePath(oldPath, newPath);
+        if (_mediaStoreDurations.containsKey(oldPath)) {
+          _mediaStoreDurations[newPath] = _mediaStoreDurations.remove(oldPath)!;
+        }
+        var overrideDirty = false;
+        if (_categoryOverrides.containsKey(oldPath)) {
+          _categoryOverrides[newPath] = _categoryOverrides.remove(oldPath)!;
+          overrideDirty = true;
+        }
 
         final listIdx = _allVideos.indexWhere((v) => v.filePath == oldPath);
         final updatedFolder = p.basename(p.dirname(newPath));
@@ -826,7 +960,14 @@ class VideoPlayerService extends ChangeNotifier {
           folder: updatedFolder,
         );
         if (listIdx >= 0) {
-          _allVideos[listIdx] = updatedInfo;
+          if (FileExclusionFilter.isPrivateManagedPath(newPath)) {
+            _allVideos.removeAt(listIdx);
+          } else {
+            _allVideos[listIdx] = updatedInfo;
+          }
+        }
+        if (overrideDirty) {
+          unawaited(_saveCategoryOverrides());
         }
 
         movedMap[oldPath] = newPath;
@@ -858,6 +999,33 @@ class VideoPlayerService extends ChangeNotifier {
 
   bool _recentlyAddedPathsRemove(String path) {
     return _knownModifiedByPath.remove(path) != null;
+  }
+
+  /// Moves explicit/private videos (and subtitle sidecars) out of public shared
+  /// storage into Makaw's `.nomedia` app-private directory so Gallery/Photos
+  /// hide them immediately while preserving metadata links until Vault lock.
+  Future<VideoMoveResult> moveVideosToPrivateStorage(
+    List<VideoFileInfo> videos, {
+    Directory? privateDirOverride,
+  }) async {
+    Directory targetDir;
+    if (privateDirOverride != null) {
+      targetDir = privateDirOverride;
+    } else {
+      final support = await getApplicationSupportDirectory();
+      targetDir = Directory(p.join(support.path, '.makaw_private_downloads'));
+    }
+    if (!targetDir.existsSync()) {
+      targetDir.createSync(recursive: true);
+    }
+    final nomedia = File(p.join(targetDir.path, '.nomedia'));
+    if (!nomedia.existsSync()) {
+      try {
+        await nomedia.writeAsString('', flush: true);
+      } catch (_) {}
+    }
+    final plan = buildMoveVideosPlan(videos, targetDir.path);
+    return executeMovePlan(plan);
   }
 }
 

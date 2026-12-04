@@ -1,9 +1,10 @@
+import '../../../../core/utils/media_filename_heuristics.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../domain/entities/video_file_info.dart';
 
-enum VideoCategory { series, movie, clip }
+enum VideoCategory { privateVideo, series, movie, other }
 
-enum VideoFolderKind { movies, series, clips, storageFolder }
+enum VideoFolderKind { movies, series, other, privateFolder, storageFolder }
 
 class ParsedVideoTitle {
   final String rawFileName;
@@ -45,10 +46,15 @@ class ParsedVideoTitle {
 class VideoTitleParser {
   VideoTitleParser._();
 
-  static const int movieSizeThresholdBytes = 150 * 1024 * 1024;
-  static const int movieDurationThresholdMs = 40 * 60 * 1000;
+  static const int movieSizeThresholdBytes = 250 * 1024 * 1024;
+  static const int movieMinSizeWithTagBytes = 120 * 1024 * 1024;
+  static const int movieDurationThresholdMs = 50 * 60 * 1000;
+  static const int movieMinDurationMs = 45 * 60 * 1000;
+  static const int movieTaggedDurationMs = 40 * 60 * 1000;
 
-  static const Set<String> _personalFolders = {
+  // Telegram is intentionally omitted so full movies/series saved from Telegram
+  // channels are classified purely by title & duration rather than penalized.
+  static const Set<String> _socialOrCameraFolders = {
     'dcim',
     'camera',
     'whatsapp',
@@ -69,6 +75,8 @@ class VideoTitleParser {
     'statuses',
     'vllo',
     'capcut',
+    'snaptube',
+    'inshot',
   };
 
   static final RegExp _sEeRegex = RegExp(
@@ -89,17 +97,27 @@ class VideoTitleParser {
   );
   static final RegExp _yearRegex = RegExp(r'\b(19[5-9]\d|20[0-2]\d)\b');
 
-  static const String _noisePattern =
-      r'2160p|1080p|720p|480p|360p|4k|uhd|hdr10?|fhd|hdts|hdtv|hdrip|hd|sd|'
-      r'bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|dvdrip|camrip|cam|ts|'
-      r'x264|x265|h264|h265|hevc|av1|aac|ac3|ddp5|10bit|'
-      r'dual[\s._-]*audio|subbed|dubbed|extended|unrated|repack|proper|'
+  // Strong cinema release metadata only — generic resolution tokens (hd, sd, ts,
+  // 720p, 1080p) do NOT by themselves promote a clip to Movies.
+  static const String _strongMoviePattern =
+      r'bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|dvdrip|hdrip|camrip|'
+      r'dual[\s._-]*audio|extended|unrated|repack|proper|'
       r'yify|yts|rarbg|naijaprey(?:\.tv|\.net)?|netnaija(?:\.com)?|'
       r'fzmovies(?:\.net)?|nkiri(?:\.com)?|awafim(?:\.tv)?|'
       r'tvshows4mobile(?:\.com)?|toxicwap|o2tvseries|sabishare|thenetnaija';
 
+  static const String _allNoisePattern =
+      '2160p|1080p|720p|480p|360p|4k|uhd|hdr10?|fhd|hdts|hdtv|hd|sd|ts|'
+      'x264|x265|h264|h265|hevc|av1|aac|ac3|ddp5|10bit|subbed|dubbed|'
+      '$_strongMoviePattern';
+
+  static final RegExp _strongMovieTokenRegex = RegExp(
+    '(?<![a-z0-9])(?:$_strongMoviePattern)(?![a-z0-9])',
+    caseSensitive: false,
+  );
+
   static final RegExp _movieTokenRegex = RegExp(
-    '(?<![a-z0-9])(?:$_noisePattern)(?![a-z0-9])',
+    '(?<![a-z0-9])(?:$_allNoisePattern)(?![a-z0-9])',
     caseSensitive: false,
   );
 
@@ -109,28 +127,44 @@ class VideoTitleParser {
     caseSensitive: false,
   );
 
-  static ParsedVideoTitle parse(VideoFileInfo video, {int? durationMs}) {
+  static ParsedVideoTitle parse(
+    VideoFileInfo video, {
+    int? durationMs,
+    VideoCategory? categoryOverride,
+  }) {
     final raw = video.fileName;
-    final lastDot = raw.lastIndexOf('.');
-    final stem = lastDot > 0 ? raw.substring(0, lastDot) : raw;
+    final stem = MediaFilenameHeuristics.stripExtension(raw);
 
     final folderLower = video.folder.trim().toLowerCase();
-    final pathLower = video.filePath.toLowerCase();
-    final pathSegments = pathLower
+    final pathSegments = video.filePath
+        .toLowerCase()
         .split(RegExp(r'[/\\]+'))
         .where((s) => s.isNotEmpty)
         .toList();
 
-    final isPersonalFolder =
-        _personalFolders.contains(folderLower) ||
-        pathSegments.any(_personalFolders.contains);
-    final isInMoviesFolder =
-        folderLower == 'movies' ||
-        folderLower == 'films' ||
-        pathSegments.contains('movies') ||
-        pathSegments.contains('films');
+    final isSocialOrCameraFolder =
+        _socialOrCameraFolders.contains(folderLower) ||
+        pathSegments.any(_socialOrCameraFolders.contains);
 
-    // 1. Series / TV Shows first
+    final isCaptureOrSocial = MediaFilenameHeuristics.isCaptureOrSocialFilename(stem);
+    final isOpaqueStem = MediaFilenameHeuristics.isOpaqueOrGenericFilename(stem);
+    final isExplicit = MediaFilenameHeuristics.isExplicitFilename(
+      stem,
+      folder: video.folder,
+    );
+
+    // 1. Explicit / Private triage unless overridden
+    if (categoryOverride == VideoCategory.privateVideo ||
+        (categoryOverride == null && isExplicit)) {
+      final cleaned = _cleanHumanTitle(stem, stripMovieTokens: false);
+      return ParsedVideoTitle(
+        rawFileName: raw,
+        cleanTitle: cleaned.isNotEmpty ? cleaned : raw,
+        category: VideoCategory.privateVideo,
+      );
+    }
+
+    // Extract series metadata (if present) for series classification or override
     RegExpMatch? epMatch = _sEeRegex.firstMatch(stem);
     int? season;
     int? episode;
@@ -148,64 +182,130 @@ class VideoTitleParser {
       episode = int.tryParse(epMatch!.group(1)!);
     }
 
-    if (epMatch != null && season != null && episode != null) {
-      final rawPrefix = stem.substring(0, epMatch.start);
+    if (categoryOverride == VideoCategory.series ||
+        (categoryOverride == null &&
+            epMatch != null &&
+            season != null &&
+            episode != null &&
+            !isCaptureOrSocial)) {
+      final rawPrefix = epMatch != null ? stem.substring(0, epMatch.start) : stem;
       final cleanedSeries = _cleanHumanTitle(rawPrefix.isNotEmpty ? rawPrefix : stem);
-      final displaySeries = cleanedSeries.isNotEmpty ? cleanedSeries : 'Series';
-      final key = displaySeries
-          .toLowerCase()
-          .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
-          .trim();
-      return ParsedVideoTitle(
-        rawFileName: raw,
-        cleanTitle: displaySeries,
-        season: season,
-        episode: episode,
-        seriesKey: key.isNotEmpty ? key : 'series',
-        seriesDisplayName: displaySeries,
-        category: VideoCategory.series,
-      );
+      if (categoryOverride == VideoCategory.series ||
+          (cleanedSeries.isNotEmpty &&
+              !MediaFilenameHeuristics.isOpaqueOrGenericFilename(cleanedSeries))) {
+        final displaySeries = cleanedSeries.isNotEmpty ? cleanedSeries : 'Series';
+        final key = displaySeries
+            .toLowerCase()
+            .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+            .trim();
+        return ParsedVideoTitle(
+          rawFileName: raw,
+          cleanTitle: displaySeries,
+          season: season,
+          episode: episode,
+          seriesKey: key.isNotEmpty ? key : 'series',
+          seriesDisplayName: displaySeries,
+          category: VideoCategory.series,
+        );
+      }
     }
 
-    // 2. Movie detection
+    // 2. Movie candidate extraction & strict full-length gate
     final yearMatch = _yearRegex.firstMatch(stem);
     final year = yearMatch != null ? int.tryParse(yearMatch.group(1)!) : null;
     final tokenMatch = _movieTokenRegex.firstMatch(stem);
-    final hasMovieToken = tokenMatch != null;
-    final meetsFeatureLength =
-        (durationMs != null && durationMs >= movieDurationThresholdMs) ||
-        video.fileSize >= movieSizeThresholdBytes;
+    final hasStrongMovieToken = _strongMovieTokenRegex.hasMatch(stem);
 
-    final isMovie = isInMoviesFolder ||
-        (!isPersonalFolder && (hasMovieToken || year != null || meetsFeatureLength));
+    int cutIndex = stem.length;
+    if (yearMatch != null && yearMatch.start > 0) {
+      cutIndex = yearMatch.start;
+    }
+    if (tokenMatch != null && tokenMatch.start > 0 && tokenMatch.start < cutIndex) {
+      cutIndex = tokenMatch.start;
+    }
+    var movieTitle = _cleanHumanTitle(stem.substring(0, cutIndex));
+    if (movieTitle.isEmpty) {
+      movieTitle = _cleanHumanTitle(stem);
+    }
 
-    if (isMovie) {
-      int cutIndex = stem.length;
-      if (yearMatch != null && yearMatch.start > 0) {
-        cutIndex = yearMatch.start;
-      }
-      if (tokenMatch != null && tokenMatch.start > 0 && tokenMatch.start < cutIndex) {
-        cutIndex = tokenMatch.start;
-      }
-      var candidate = stem.substring(0, cutIndex);
-      var cleaned = _cleanHumanTitle(candidate);
-      if (cleaned.isEmpty) {
-        cleaned = _cleanHumanTitle(stem);
-      }
+    if (categoryOverride == VideoCategory.movie) {
       return ParsedVideoTitle(
         rawFileName: raw,
-        cleanTitle: cleaned.isNotEmpty ? cleaned : stem,
+        cleanTitle: movieTitle.isNotEmpty ? movieTitle : stem,
         year: year,
         category: VideoCategory.movie,
       );
     }
 
-    // 3. Personal / Clip fallback
-    final cleanedClip = _cleanHumanTitle(stem, stripMovieTokens: false);
+    if (categoryOverride == VideoCategory.other) {
+      final cleanedOther = _cleanHumanTitle(stem, stripMovieTokens: false);
+      return ParsedVideoTitle(
+        rawFileName: raw,
+        cleanTitle: cleanedOther.isNotEmpty ? cleanedOther : raw,
+        category: VideoCategory.other,
+      );
+    }
+
+    // Strict automatic Movies gate: full-length feature films exclusively.
+    final bool hasKnownDuration = durationMs != null && durationMs > 0;
+    bool hardDisqualified = isCaptureOrSocial ||
+        isOpaqueStem ||
+        movieTitle.isEmpty ||
+        MediaFilenameHeuristics.isOpaqueOrGenericFilename(movieTitle);
+
+    if (hasKnownDuration && durationMs < movieTaggedDurationMs) {
+      hardDisqualified = true;
+    }
+    if (!hasKnownDuration && video.fileSize < movieMinSizeWithTagBytes) {
+      hardDisqualified = true;
+    }
+    if (isSocialOrCameraFolder &&
+        !(hasKnownDuration && durationMs >= movieDurationThresholdMs)) {
+      hardDisqualified = true;
+    }
+
+    bool qualifiesAsFeatureMovie = false;
+    if (!hardDisqualified) {
+      if (hasKnownDuration) {
+        if (durationMs >= movieDurationThresholdMs) {
+          qualifiesAsFeatureMovie = true;
+        } else if (durationMs >= movieMinDurationMs &&
+            (year != null || hasStrongMovieToken)) {
+          qualifiesAsFeatureMovie = true;
+        } else if (durationMs >= movieTaggedDurationMs &&
+            year != null &&
+            hasStrongMovieToken) {
+          qualifiesAsFeatureMovie = true;
+        }
+      } else {
+        // Fallback when MediaStore duration is unavailable (e.g. brand new download before scan):
+        // require >= 250 MB or >= 120 MB with strong release metadata/year AND non-opaque title.
+        if (video.fileSize >= movieSizeThresholdBytes &&
+            (year != null || hasStrongMovieToken)) {
+          qualifiesAsFeatureMovie = true;
+        } else if (video.fileSize >= movieMinSizeWithTagBytes &&
+            year != null &&
+            hasStrongMovieToken) {
+          qualifiesAsFeatureMovie = true;
+        }
+      }
+    }
+
+    if (qualifiesAsFeatureMovie) {
+      return ParsedVideoTitle(
+        rawFileName: raw,
+        cleanTitle: movieTitle,
+        year: year,
+        category: VideoCategory.movie,
+      );
+    }
+
+    // 3. Other (default bucket for captures, screen recordings, opaque IDs, social clips, short vids)
+    final cleanedOther = _cleanHumanTitle(stem, stripMovieTokens: false);
     return ParsedVideoTitle(
       rawFileName: raw,
-      cleanTitle: cleanedClip.isNotEmpty ? cleanedClip : raw,
-      category: VideoCategory.clip,
+      cleanTitle: cleanedOther.isNotEmpty ? cleanedOther : raw,
+      category: VideoCategory.other,
     );
   }
 
@@ -271,16 +371,22 @@ class VideoLibraryOrganizer {
     required bool Function(String path) isWatched,
     required bool Function(String path) isNew,
     Map<String, int>? durationMsByPath,
+    Map<String, VideoCategory>? categoryOverrides,
+    bool includePrivate = true,
   }) {
     final movieVideos = <VideoFileInfo>[];
     final seriesBuckets = <String, List<({VideoFileInfo video, ParsedVideoTitle parsed})>>{};
     final seriesDisplayNames = <String, String>{};
-    final clipBuckets = <String, List<VideoFileInfo>>{};
+    final otherVideos = <VideoFileInfo>[];
+    final privateVideos = <VideoFileInfo>[];
 
     for (final v in videos) {
+      final dur = durationMsByPath?[v.filePath];
+      final override = categoryOverrides?[v.filePath];
       final parsed = VideoTitleParser.parse(
         v,
-        durationMs: durationMsByPath?[v.filePath],
+        durationMs: dur,
+        categoryOverride: override,
       );
       switch (parsed.category) {
         case VideoCategory.series:
@@ -294,8 +400,11 @@ class VideoLibraryOrganizer {
         case VideoCategory.movie:
           movieVideos.add(v);
           break;
-        case VideoCategory.clip:
-          clipBuckets.putIfAbsent(v.folder, () => []).add(v);
+        case VideoCategory.other:
+          otherVideos.add(v);
+          break;
+        case VideoCategory.privateVideo:
+          privateVideos.add(v);
           break;
       }
     }
@@ -304,8 +413,16 @@ class VideoLibraryOrganizer {
 
     if (movieVideos.isNotEmpty) {
       movieVideos.sort((a, b) => naturalCompare(
-            VideoTitleParser.parse(a).displayTitle,
-            VideoTitleParser.parse(b).displayTitle,
+            VideoTitleParser.parse(
+              a,
+              durationMs: durationMsByPath?[a.filePath],
+              categoryOverride: categoryOverrides?[a.filePath],
+            ).displayTitle,
+            VideoTitleParser.parse(
+              b,
+              durationMs: durationMsByPath?[b.filePath],
+              categoryOverride: categoryOverrides?[b.filePath],
+            ).displayTitle,
           ));
       result.add(_buildFolder(
         id: 'smart:movies',
@@ -341,20 +458,25 @@ class VideoLibraryOrganizer {
       ));
     }
 
-    final clipFolders = clipBuckets.entries.toList()
-      ..sort((a, b) {
-        final cCmp = b.value.length.compareTo(a.value.length);
-        if (cCmp != 0) return cCmp;
-        return naturalCompare(a.key, b.key);
-      });
-    for (final entry in clipFolders) {
-      final list = List<VideoFileInfo>.from(entry.value)
-        ..sort((a, b) => naturalCompare(a.fileName, b.fileName));
+    if (otherVideos.isNotEmpty) {
+      otherVideos.sort((a, b) => naturalCompare(a.fileName, b.fileName));
       result.add(_buildFolder(
-        id: 'smart:clip:${entry.key}',
-        title: entry.key.isEmpty ? 'Other' : entry.key,
-        kind: VideoFolderKind.clips,
-        videos: list,
+        id: 'smart:other',
+        title: 'Other',
+        kind: VideoFolderKind.other,
+        videos: otherVideos,
+        isWatched: isWatched,
+        isNew: isNew,
+      ));
+    }
+
+    if (includePrivate && privateVideos.isNotEmpty) {
+      privateVideos.sort((a, b) => naturalCompare(a.fileName, b.fileName));
+      result.add(_buildFolder(
+        id: 'smart:private',
+        title: 'Private',
+        kind: VideoFolderKind.privateFolder,
+        videos: privateVideos,
         isWatched: isWatched,
         isNew: isNew,
       ));
@@ -400,9 +522,9 @@ class VideoLibraryOrganizer {
     required bool Function(String path) isWatched,
     required bool Function(String path) isNew,
   }) {
-    var totalSize = 0;
-    var watched = 0;
-    var newCount = 0;
+    int totalSize = 0;
+    int watched = 0;
+    int newCount = 0;
     for (final v in videos) {
       totalSize += v.fileSize;
       if (isWatched(v.filePath)) watched++;

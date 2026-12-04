@@ -167,6 +167,34 @@ class MainActivity : FlutterActivity() {
                     retriever?.release()
                 }
                 result.success(results)
+            } else if (call.method == "getVideoDurations") {
+                val durations = mutableMapOf<String, Long>()
+                try {
+                    val cursor = contentResolver.query(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        arrayOf(
+                            MediaStore.Video.Media.DATA,
+                            MediaStore.Video.Media.DURATION,
+                        ),
+                        null, null, null
+                    )
+                    cursor?.use {
+                        val dataIdx = it.getColumnIndex(MediaStore.Video.Media.DATA)
+                        val durIdx = it.getColumnIndex(MediaStore.Video.Media.DURATION)
+                        if (dataIdx >= 0 && durIdx >= 0) {
+                            while (it.moveToNext()) {
+                                val filePath = it.getString(dataIdx) ?: continue
+                                val duration = it.getLong(durIdx)
+                                if (duration > 0L) {
+                                    durations[filePath] = duration
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("MakawMetadata", "Video duration query failed: ${e.message}")
+                }
+                result.success(durations)
             } else if (call.method == "extractArtwork") {
                 val path = call.argument<String>("path") ?: ""
                 var retriever: android.media.MediaMetadataRetriever? = null

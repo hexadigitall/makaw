@@ -117,7 +117,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
 
   List<VideoFileInfo> get _filteredVideos {
     if (_selectedCategory == MediaCategory.needsAttention) return const [];
-    final all = widget.videoService.allVideos;
+    final all = widget.videoService.publicVideos;
     if (_searchQuery.isEmpty) return all;
     final q = _searchQuery.toLowerCase();
     return all.where((v) => v.fileName.toLowerCase().contains(q)).toList();

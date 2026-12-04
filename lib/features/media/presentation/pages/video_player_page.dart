@@ -2935,6 +2935,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   static const _displayModeKey = 'video_library_display_mode';
   static const _browseModeKey = 'video_library_browse_mode';
   static const _sortModeKey = 'video_library_sort_mode';
+  static const _hidePrivateKey = 'video_hide_private_folder';
 
   VideoPlayerService? _boundService;
   VideoPlayerService get _service => _boundService ?? ref.read(videoPlayerServiceProvider) ?? VideoPlayerService();
@@ -2950,6 +2951,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   bool _displayModeChanged = false;
   bool _browseModeChanged = false;
   bool _sortModeChanged = false;
+  bool _hidePrivateFolder = false;
+  bool _hidePrivateChanged = false;
   String _sortMode = 'name_az';
   bool _selectMode = false;
   final Set<String> _selectedVideoPaths = {};
@@ -2978,7 +2981,16 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   final _kCard = const Color(0xFF1A1A2E);
   final _kMuted = const Color(0xFF666680);
 
-  List<VideoFileInfo> get _sortedVideos => _sortVideoList(_service.allVideos);
+  List<VideoFileInfo> get _sortedVideos => _sortVideoList(_service.publicVideos);
+
+  ParsedVideoTitle _parsedFor(VideoFileInfo v) {
+    final dur = _service.videoDuration(v.filePath);
+    return VideoTitleParser.parse(
+      v,
+      durationMs: dur > 0 ? dur : null,
+      categoryOverride: _service.categoryOverrides[v.filePath],
+    );
+  }
 
   List<VideoFileInfo> _sortVideoList(List<VideoFileInfo> source) {
     final list = List<VideoFileInfo>.from(source);
@@ -3027,6 +3039,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       isWatched: _service.hasResume,
       isNew: _service.isNewFile,
       durationMsByPath: durMap,
+      categoryOverrides: _service.categoryOverrides,
+      includePrivate: !_hidePrivateFolder,
     );
   }
 
@@ -3088,7 +3102,29 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           updated = true;
         }
       }
+      if (!_hidePrivateChanged) {
+        final savedHide = prefs.getBool(_hidePrivateKey);
+        if (savedHide != null && savedHide != _hidePrivateFolder) {
+          _hidePrivateFolder = savedHide;
+          updated = true;
+        }
+      }
       if (updated && mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  Future<void> _toggleHidePrivateFolder() async {
+    _hidePrivateChanged = true;
+    final next = !_hidePrivateFolder;
+    setState(() {
+      _hidePrivateFolder = next;
+      if (next && _openVirtualFolderId == 'smart:private') {
+        _openVirtualFolderId = null;
+      }
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_hidePrivateKey, next);
     } catch (_) {}
   }
 
@@ -3374,11 +3410,19 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               if (v == 'refresh') _service.scanAllVideos(force: true);
               else if (v == 'select') setState(() => _selectMode = true);
               else if (v == 'organize') _showOrganizeMoviesDialog();
+              else if (v == 'toggle_private') unawaited(_toggleHidePrivateFolder());
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'organize', child: ListTile(leading: Icon(Icons.drive_file_move_outlined), title: Text('Organize movies into folders…'))),
-              PopupMenuItem(value: 'select', child: ListTile(leading: Icon(Icons.checklist), title: Text('Select'))),
-              PopupMenuItem(value: 'refresh', child: ListTile(leading: Icon(Icons.refresh), title: Text('Refresh'))),
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'organize', child: ListTile(leading: Icon(Icons.drive_file_move_outlined), title: Text('Organize movies into folders…'))),
+              PopupMenuItem(
+                value: 'toggle_private',
+                child: ListTile(
+                  leading: Icon(_hidePrivateFolder ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                  title: Text(_hidePrivateFolder ? 'Show Private folder' : 'Hide Private folder'),
+                ),
+              ),
+              const PopupMenuItem(value: 'select', child: ListTile(leading: Icon(Icons.checklist), title: Text('Select'))),
+              const PopupMenuItem(value: 'refresh', child: ListTile(leading: Icon(Icons.refresh), title: Text('Refresh'))),
             ],
           ),
         ],
@@ -3553,6 +3597,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           _buildBrowseModeStrip(),
         if (_homeTab == 'videos' && openFolder != null && openFolder.kind == VideoFolderKind.movies)
           _buildOrganizeMoviesBanner(),
+        if (_homeTab == 'videos' && openFolder != null && openFolder.kind == VideoFolderKind.privateFolder)
+          _buildPrivateStorageBanner(openFolder.videos),
         Expanded(child: _homeTab == 'videos' ? _buildVideosTab() : _buildPlaylistsTab()),
         // Footer nav
         _buildFooter(),
@@ -3624,6 +3670,38 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           TextButton(
             onPressed: _showOrganizeMoviesDialog,
             child: const Text('Organize…', style: TextStyle(color: Color(0xFF818CF8), fontWeight: FontWeight.w700, fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPrivateStorageBanner(List<VideoFileInfo> videos) {
+    if (videos.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF261638),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFC084FC).withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.lock_outline_rounded, color: Color(0xFFC084FC), size: 18),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Hidden from public tabs. Move to Private Storage to hide from Android Gallery.',
+              style: TextStyle(color: Colors.white70, fontSize: 11.5),
+            ),
+          ),
+          TextButton(
+            onPressed: () => _movePrivateToAppStorage(videos),
+            child: const Text(
+              'Move to Vault',
+              style: TextStyle(color: Color(0xFFC084FC), fontWeight: FontWeight.w700, fontSize: 12),
+            ),
           ),
         ],
       ),
@@ -3726,7 +3804,14 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             icon = Icons.tv_rounded;
             badgeColor = const Color(0xFF38BDF8);
             break;
-          case VideoFolderKind.clips:
+          case VideoFolderKind.other:
+            icon = Icons.video_library_outlined;
+            badgeColor = const Color(0xFF94A3B8);
+            break;
+          case VideoFolderKind.privateFolder:
+            icon = Icons.lock_outline_rounded;
+            badgeColor = const Color(0xFFC084FC);
+            break;
           case VideoFolderKind.storageFolder:
             icon = Icons.folder_outlined;
             badgeColor = const Color(0xFFFBBF24);
@@ -3856,7 +3941,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     _service.markVideoSighted(v.filePath);
     final progress = _service.resumeProgress(v.filePath);
     final selected = _selectedVideoPaths.contains(v.filePath);
-    final parsed = VideoTitleParser.parse(v);
+    final parsed = _parsedFor(v);
 
     return GestureDetector(
       onLongPress: () => _toggleSelectVideo(v),
@@ -3945,6 +4030,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                         PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
                         PopupMenuItem(value: 'subtitle', child: Text('Download subtitle')),
                         PopupMenuItem(value: 'info', child: Text('Information')),
+                        PopupMenuItem(value: 'category', child: Text('Change category…')),
                         PopupMenuItem(value: 'move', child: Text('Move to folder…')),
                         PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
                         PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
@@ -3997,7 +4083,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         _service.markVideoSighted(v.filePath);
         final progress = _service.resumeProgress(v.filePath);
         final selected = _selectedVideoPaths.contains(v.filePath);
-        final parsed = VideoTitleParser.parse(v);
+        final parsed = _parsedFor(v);
 
         return Container(
           margin: const EdgeInsets.only(bottom: 6),
@@ -4097,6 +4183,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
                       PopupMenuItem(value: 'subtitle', child: Text('Download subtitle')),
                       PopupMenuItem(value: 'info', child: Text('Information')),
+                      PopupMenuItem(value: 'category', child: Text('Change category…')),
                       PopupMenuItem(value: 'move', child: Text('Move to folder…')),
                       PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
                       PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
@@ -4132,7 +4219,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         _service.markVideoSighted(v.filePath);
         final progress = _service.resumeProgress(v.filePath);
         final selected = _selectedVideoPaths.contains(v.filePath);
-        final parsed = VideoTitleParser.parse(v);
+        final parsed = _parsedFor(v);
 
         return Container(
           margin: const EdgeInsets.only(bottom: 8),
@@ -4248,6 +4335,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
                       PopupMenuItem(value: 'subtitle', child: Text('Download subtitle')),
                       PopupMenuItem(value: 'info', child: Text('Information')),
+                      PopupMenuItem(value: 'category', child: Text('Change category…')),
                       PopupMenuItem(value: 'move', child: Text('Move to folder…')),
                       PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
                       PopupMenuItem(value: 'favorite', child: Text('Add to favourites')),
@@ -4285,6 +4373,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       _deleteDialog(v);
     } else if (opt == 'info') {
       _infoDialog(v);
+    } else if (opt == 'category') {
+      _showCategoryDialog(v);
     } else if (opt == 'move') {
       _moveVideosWithPicker([v]);
     } else if (opt == 'playlist') {
@@ -4474,6 +4564,76 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       'Moved ${res.movedCount} video${res.movedCount == 1 ? '' : 's'}'
       '${res.failedCount > 0 ? ' (${res.failedCount} failed)' : ''}',
     );
+  }
+
+  Future<void> _showCategoryDialog(VideoFileInfo v) async {
+    final current = _service.categoryOverrides[v.filePath];
+    final picked = await showDialog<({VideoCategory? cat, bool cleared})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _kCard,
+        title: Text(
+          'Categorize ${v.fileName}',
+          style: const TextStyle(color: Colors.white, fontSize: 15),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final opt in [
+              (label: 'Auto (Smart rule)', cat: null),
+              (label: 'Movies', cat: VideoCategory.movie),
+              (label: 'Other', cat: VideoCategory.other),
+              (label: 'Private', cat: VideoCategory.privateVideo),
+            ])
+              ListTile(
+                dense: true,
+                title: Text(opt.label, style: const TextStyle(color: Colors.white)),
+                trailing: (current == opt.cat)
+                    ? const Icon(Icons.check_rounded, color: Color(0xFF818CF8))
+                    : null,
+                onTap: () => Navigator.pop(ctx, (cat: opt.cat, cleared: opt.cat == null)),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await _service.setVideoCategoryOverride(v.filePath, picked.cat);
+    if (!mounted) return;
+    _toast(picked.cleared ? 'Reset to Auto category' : 'Category updated');
+  }
+
+  Future<void> _movePrivateToAppStorage(List<VideoFileInfo> videos) async {
+    if (videos.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _kCard,
+        title: const Text('Move to Private Storage?', style: TextStyle(color: Colors.white, fontSize: 15)),
+        content: Text(
+          'Move ${videos.length} file${videos.length == 1 ? '' : 's'} into Makaw\'s .nomedia private storage so other gallery apps hide ${videos.length == 1 ? 'it' : 'them'} cleanly?',
+          style: const TextStyle(color: Colors.white70, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC084FC)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Move'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final res = await _service.moveVideosToPrivateStorage(videos);
+    if (!mounted) return;
+    setState(() => _openVirtualFolderId = null);
+    _toast('Moved ${res.movedCount} video${res.movedCount == 1 ? '' : 's'} to Private Storage');
   }
 
   void _infoDialog(VideoFileInfo v) {
