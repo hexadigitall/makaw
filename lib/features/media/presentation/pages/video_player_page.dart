@@ -398,7 +398,14 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _setKeepScreenOn(true);
       final cur = _currentFile();
       if (cur != null && cur.isNotEmpty) {
-        _resumeService.setActiveVideo(path: cur, title: widget.title, isPlaying: true);
+        _resumeService.setActiveVideo(
+          path: cur,
+          title: widget.title,
+          isPlaying: true,
+          onToggle: () {
+            if (mounted) _togglePlay();
+          },
+        );
       }
       setState(() => _initialized = true);
       _startAutoHide();
@@ -542,7 +549,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     _resumeBannerTimer?.cancel();
     _aspectBannerTimer?.cancel();
     _persistWatchProgress();
-    if (widget.attachmentUri == null) _resumeService.stopActiveVideo();
+    if (widget.attachmentUri == null) _resumeService.stopActiveVideo(deferNotify: true);
     _controller?.removeListener(_onVideoEvent);
     _controller?.dispose();
     SystemChrome.restoreSystemUIOverlays();
@@ -741,15 +748,64 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     _initPlayer();
   }
 
+  Widget _buildUnavailableScaffold(BuildContext context, {required bool loading}) {
+    if (!loading) {
+      SystemChrome.restoreSystemUIOverlays();
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
+    final closeFn = widget.onClose ?? () => Navigator.of(context).maybePop();
+    return Theme(
+      data: MakawTheme.materialDarkTheme,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: Colors.black87,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            onPressed: closeFn,
+          ),
+          title: Text(
+            widget.title.isNotEmpty ? widget.title : 'Video',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 16),
+          ),
+        ),
+        body: Center(
+          child: loading
+              ? const CircularProgressIndicator(color: Color(0xFF818CF8))
+              : Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.videocam_off_outlined, color: Colors.white54, size: 48),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Video file could not be loaded or was moved.',
+                        style: TextStyle(color: Colors.white70, fontSize: 14),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: closeFn,
+                        icon: const Icon(Icons.arrow_back),
+                        label: const Text('Go Back'),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (widget.attachmentUri != null && (!_initialized || _controller?.value.isInitialized != true)) {
-      return Scaffold(appBar: AppBar(leading: BackButton(onPressed: widget.onClose), title: Text(widget.title)),
-        body: Center(child: _initialized ? const Text('This video could not be played.') : const CircularProgressIndicator()));
-    }
-    if (!_initialized) return const Scaffold(backgroundColor: Colors.black, body: Center(child: CircularProgressIndicator(color: Color(0xFF818CF8))));
-    if (_controller == null || !_controller!.value.isInitialized) {
-      return const Scaffold(backgroundColor: Colors.black, body: Center(child: Text('Failed to load video', style: TextStyle(color: Colors.white54))));
+    if (!_initialized || _controller == null || !_controller!.value.isInitialized) {
+      return _buildUnavailableScaffold(context, loading: !_initialized);
     }
     final hasMulti = widget.playlist != null && widget.playlist!.length > 1;
     final curTitle = _currentFile()?.split('\\').last.split('/').last ?? widget.title;
@@ -834,7 +890,9 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
           )
         : videoWidget;
 
-    return Scaffold(
+    return Theme(
+      data: MakawTheme.materialDarkTheme,
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         children: [
@@ -1046,6 +1104,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
             ),
         ],
       ),
+    ),
     );
   }
 
@@ -2977,10 +3036,11 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     _selectedVideoPaths.clear();
   });
   final _searchCtrl = TextEditingController();
-  final _kDark = const Color(0xFF0F0F1A);
   final _kAccent = const Color(0xFF818CF8);
-  final _kCard = const Color(0xFF1A1A2E);
-  final _kMuted = const Color(0xFF94A3B8);
+  MakawColors get _c => MakawColors.of(context);
+  Color get _kDark => _c.bg;
+  Color get _kCard => _c.surface;
+  Color get _kMuted => _c.textMuted;
 
   List<VideoFileInfo> get _sortedVideos => _sortVideoList(_service.publicVideos);
 
@@ -3166,16 +3226,16 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   void _showSortMenu() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1A1A2E),
+      backgroundColor: _kCard,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text('Sort by', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text('Sort by', style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
             ),
-            const Divider(color: Color(0xFF2D3748), height: 1),
+            Divider(color: _c.divider, height: 1),
             _sortOption('Name (A-Z)', 'name_az', ctx),
             _sortOption('Name (Z-A)', 'name_za', ctx),
             _sortOption('Date (newest)', 'date_new', ctx),
@@ -3191,7 +3251,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
 
   Widget _sortOption(String label, String mode, BuildContext ctx) {
     return ListTile(
-      title: Text(label, style: TextStyle(color: _sortMode == mode ? _kAccent : Colors.white, fontSize: 14)),
+      title: Text(label, style: TextStyle(color: _sortMode == mode ? _kAccent : _c.textPrimary, fontSize: 14)),
       trailing: _sortMode == mode ? const Icon(Icons.check, color: Color(0xFF818CF8), size: 18) : null,
       onTap: () { Navigator.pop(ctx); unawaited(_setSortMode(mode)); },
     );
@@ -3224,9 +3284,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         child: _buildFullPlayer(),
       ),
     );
-    return Theme(
-      data: MakawTheme.materialDarkTheme,
-      child: PopScope(
+    return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
@@ -3270,7 +3328,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               )
             : null,
       ),
-    ),
     );
   }
 
@@ -3291,16 +3348,17 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
 
     return AppBar(
       backgroundColor: _kDark,
+      foregroundColor: _c.textPrimary,
       title: isSearch ? TextField(
         controller: _searchCtrl,
         autofocus: true,
-        style: const TextStyle(color: Colors.white, fontSize: 14),
-        decoration: const InputDecoration(hintText: 'Search videos...', hintStyle: TextStyle(color: Color(0xFF666680)), border: InputBorder.none),
+        style: TextStyle(color: _c.textPrimary, fontSize: 14),
+        decoration: InputDecoration(hintText: 'Search videos...', hintStyle: TextStyle(color: _c.textSubtle), border: InputBorder.none),
         onChanged: (v) => setState(() => _searchQuery = v.toLowerCase()),
-      ) : Text(title, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+      ) : Text(title, style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
       leading: isHome
           ? IconButton(
-              icon: const Icon(Icons.arrow_back, color: Colors.white),
+              icon: Icon(Icons.arrow_back, color: _c.textPrimary),
               onPressed: () {
                 if (_selectMode) {
                   _exitVideoSelectMode();
@@ -3317,7 +3375,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 }
               },
             )
-          : IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => setState(() => _page = 'home')),
+          : IconButton(icon: Icon(Icons.arrow_back, color: _c.textPrimary), onPressed: () => setState(() => _page = 'home')),
     );
   }
 
@@ -3326,8 +3384,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     if (_page == 'browse') return _buildBrowsePage();
     if (_page == 'playlists_page') return _buildPlaylistsPage();
     if (_page == 'more') return _buildMorePage();
-    if (_page == 'settings') return const Center(child: Text('Settings', style: TextStyle(color: Colors.white)));
-    if (_page == 'history') return const Center(child: Text('History', style: TextStyle(color: Colors.white)));
+    if (_page == 'settings') return Center(child: Text('Settings', style: TextStyle(color: _c.textPrimary)));
+    if (_page == 'history') return Center(child: Text('History', style: TextStyle(color: _c.textPrimary)));
     return RefreshIndicator(
       onRefresh: () => _service.scanAllVideos(force: true),
       color: const Color(0xFF818CF8),
@@ -3381,18 +3439,18 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         children: [
           PopupMenuButton<_VideoDisplayMode>(
             tooltip: 'View mode: ${_displayMode.label}',
-            color: _kCard,
+            color: _c.popupBg,
             onSelected: (mode) => unawaited(_setDisplayMode(mode)),
-            icon: Icon(_displayMode.icon, color: Colors.white, size: 20),
+            icon: Icon(_displayMode.icon, color: _c.textPrimary, size: 20),
             itemBuilder: (_) => [
               for (final mode in _VideoDisplayMode.values)
                 PopupMenuItem<_VideoDisplayMode>(
                   value: mode,
                   child: Row(
                     children: [
-                      Icon(mode.icon, color: _displayMode == mode ? _kAccent : Colors.white70, size: 18),
+                      Icon(mode.icon, color: _displayMode == mode ? _kAccent : _c.textSecondary, size: 18),
                       const SizedBox(width: 10),
-                      Text(mode.label, style: TextStyle(color: _displayMode == mode ? _kAccent : Colors.white, fontWeight: _displayMode == mode ? FontWeight.w600 : FontWeight.normal)),
+                      Text(mode.label, style: TextStyle(color: _displayMode == mode ? _kAccent : _c.textPrimary, fontWeight: _displayMode == mode ? FontWeight.w600 : FontWeight.normal)),
                       if (_displayMode == mode) ...[
                         const Spacer(),
                         const Icon(Icons.check, color: Color(0xFF818CF8), size: 16),
@@ -3402,17 +3460,17 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 ),
             ],
           ),
-          IconButton(icon: const Icon(Icons.sort, color: Colors.white, size: 20), tooltip: 'Sort videos', onPressed: _showSortMenu),
+          IconButton(icon: Icon(Icons.sort, color: _c.textPrimary, size: 20), tooltip: 'Sort videos', onPressed: _showSortMenu),
           const SizedBox(width: 4),
-          Text('$visibleCount videos', style: const TextStyle(color: Color(0xFF666680), fontSize: 12)),
+          Text('$visibleCount videos', style: TextStyle(color: _c.textSubtle, fontSize: 12)),
           const Spacer(),
           IconButton(
-            icon: const Icon(Icons.search, color: Colors.white),
+            icon: Icon(Icons.search, color: _c.textPrimary),
             tooltip: 'Search videos',
             onPressed: () => setState(() { _page = 'search'; _searchCtrl.clear(); _searchQuery = ''; }),
           ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: Colors.white),
+            icon: Icon(Icons.more_vert, color: _c.textPrimary),
             onSelected: (v) {
               if (v == 'refresh') _service.scanAllVideos(force: true);
               else if (v == 'select') setState(() => _selectMode = true);
@@ -3442,17 +3500,17 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     final selected = visible.where((v) => _selectedVideoPaths.contains(v.filePath)).toList();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      color: const Color(0xFF1E293B),
+      color: _kCard,
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.close_rounded, color: Colors.white, size: 20),
+            icon: Icon(Icons.close_rounded, color: _c.textPrimary, size: 20),
             onPressed: _exitVideoSelectMode,
           ),
-          Text('${selected.length} selected', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5)),
+          Text('${selected.length} selected', style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5)),
           const Spacer(),
           IconButton(
-            icon: const Icon(Icons.select_all_rounded, color: Colors.white70, size: 20),
+            icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
             tooltip: 'Select All',
             onPressed: () => setState(() => _selectedVideoPaths.addAll(visible.map((v) => v.filePath))),
           ),
@@ -3494,7 +3552,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                   },
           ),
           IconButton(
-            icon: const Icon(Icons.share_rounded, color: Colors.white70, size: 20),
+            icon: Icon(Icons.share_rounded, color: _c.textSecondary, size: 20),
             tooltip: 'Share Selected',
             onPressed: selected.isEmpty ? null : () => Share.shareXFiles(selected.map((v) => XFile(v.filePath)).toList()),
           ),
@@ -3518,12 +3576,12 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           children: [
             Padding(
               padding: const EdgeInsets.all(16),
-              child: Text('Add ${videos.length} Videos to Playlist', style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+              child: Text('Add ${videos.length} Videos to Playlist', style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
             ),
             for (final pl in _service.playlists)
               ListTile(
                 leading: const Icon(Icons.playlist_play, color: Color(0xFF818CF8)),
-                title: Text(pl['name'], style: const TextStyle(color: Colors.white)),
+                title: Text(pl['name'], style: TextStyle(color: _c.textPrimary)),
                 onTap: () {
                   for (final v in videos) {
                     _service.addToPlaylist(pl['name'], v.id);
@@ -3535,7 +3593,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               ),
             ListTile(
               leading: const Icon(Icons.add, color: Color(0xFF818CF8)),
-              title: const Text('New Playlist', style: TextStyle(color: Colors.white)),
+              title: Text('New Playlist', style: TextStyle(color: _c.textPrimary)),
               onTap: () {
                 Navigator.pop(ctx);
                 _createPlaylistDialog(videoId: videos.first.id);
@@ -3553,10 +3611,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: Text('Delete ${videos.length} video${videos.length == 1 ? '' : 's'}?', style: const TextStyle(color: Colors.white, fontSize: 15)),
-        content: const Text('This permanently removes the selected files from storage.', style: TextStyle(color: Colors.white70, fontSize: 13)),
+        title: Text('Delete ${videos.length} video${videos.length == 1 ? '' : 's'}?', style: TextStyle(color: _c.textPrimary, fontSize: 15)),
+        content: Text('This permanently removes the selected files from storage.', style: TextStyle(color: _c.textSecondary, fontSize: 13)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: Colors.white70))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: _c.textSecondary))),
           TextButton(
             onPressed: () {
               for (final v in videos) {
@@ -3626,7 +3684,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 label: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(mode.icon, size: 15, color: _browseMode == mode ? Colors.black : Colors.white70),
+                    Icon(mode.icon, size: 15, color: _browseMode == mode ? Colors.black : _c.textSecondary),
                     const SizedBox(width: 6),
                     Text(mode.label),
                   ],
@@ -3635,13 +3693,13 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 selectedColor: _kAccent,
                 backgroundColor: _kCard,
                 labelStyle: TextStyle(
-                  color: _browseMode == mode ? Colors.black : Colors.white70,
+                  color: _browseMode == mode ? Colors.black : _c.textSecondary,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(18),
-                  side: BorderSide(color: _browseMode == mode ? _kAccent : const Color(0xFF2D3748)),
+                  side: BorderSide(color: _browseMode == mode ? _kAccent : _c.borderStrong),
                 ),
                 showCheckmark: false,
                 onSelected: (_) => unawaited(_setBrowseMode(mode)),
@@ -3660,7 +3718,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
+        color: _kCard,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: _kAccent.withValues(alpha: 0.35)),
       ),
@@ -3671,7 +3729,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           Expanded(
             child: Text(
               '${plan.length} item${plan.length == 1 ? '' : 's'} can be moved into Movies folder',
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
+              style: TextStyle(color: _c.textSecondary, fontSize: 12),
             ),
           ),
           TextButton(
@@ -3689,25 +3747,25 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF261638),
+        color: _c.isDark ? const Color(0xFF261638) : const Color(0xFFF3E8FF),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFFC084FC).withValues(alpha: 0.4)),
+        border: Border.all(color: const Color(0xFFC084FC).withValues(alpha: 0.45)),
       ),
       child: Row(
         children: [
-          const Icon(Icons.lock_outline_rounded, color: Color(0xFFC084FC), size: 18),
+          const Icon(Icons.lock_outline_rounded, color: Color(0xFF9333EA), size: 18),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
               'Hidden from public tabs. Move to Private Storage to hide from Android Gallery.',
-              style: TextStyle(color: Colors.white70, fontSize: 11.5),
+              style: TextStyle(color: _c.textSecondary, fontSize: 11.5),
             ),
           ),
           TextButton(
             onPressed: () => _movePrivateToAppStorage(videos),
-            child: const Text(
+            child: Text(
               'Move to Vault',
-              style: TextStyle(color: Color(0xFFC084FC), fontWeight: FontWeight.w700, fontSize: 12),
+              style: TextStyle(color: _c.isDark ? const Color(0xFFC084FC) : const Color(0xFF7E22CE), fontWeight: FontWeight.w700, fontSize: 12),
             ),
           ),
         ],
@@ -3723,8 +3781,12 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       }),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        decoration: BoxDecoration(color: active ? _kAccent : _kCard, borderRadius: BorderRadius.circular(20)),
-        child: Text(label, style: TextStyle(color: active ? Colors.black : Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+        decoration: BoxDecoration(
+          color: active ? _kAccent : _kCard,
+          borderRadius: BorderRadius.circular(20),
+          border: active ? null : Border.all(color: _c.border),
+        ),
+        child: Text(label, style: TextStyle(color: active ? Colors.black : _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
       ),
     );
   }
@@ -3744,7 +3806,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               child: Center(
                 child: Text(
                   _service.isScanning ? 'Scanning for videos...' : 'No videos found',
-                  style: const TextStyle(color: Color(0xFF666680)),
+                  style: TextStyle(color: _c.textSubtle),
                 ),
               ),
             ),
@@ -3829,7 +3891,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           decoration: BoxDecoration(
             color: _kCard,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFF2D3748), width: 0.6),
+            border: Border.all(color: _c.borderStrong, width: 0.6),
           ),
           child: Material(
             type: MaterialType.transparency,
@@ -3854,7 +3916,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     f.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+                    style: TextStyle(color: _c.textPrimary, fontSize: 15, fontWeight: FontWeight.w700),
                   ),
                 ),
                 if (f.newCount > 0) ...[
@@ -3885,7 +3947,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert, color: Colors.white54, size: 19),
+                  icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 19),
                   onSelected: (opt) {
                     if (opt == 'play_all') {
                       _playVideoFromList(f.videos, 0);
@@ -3902,7 +3964,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     PopupMenuItem(value: 'move', child: Text('Move folder videos…')),
                   ],
                 ),
-                const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+                Icon(Icons.chevron_right_rounded, color: _c.textSubtle),
               ],
             ),
             onTap: () => setState(() => _openVirtualFolderId = f.id),
@@ -3968,7 +4030,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           border: Border.all(
             color: selected
                 ? const Color(0xFF38BDF8)
-                : (isCurrent ? _kAccent : const Color(0xFF2D3748)),
+                : (isCurrent ? _kAccent : _c.borderStrong),
             width: (selected || isCurrent) ? 2 : 0.5,
           ),
         ),
@@ -4068,7 +4130,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-              child: Text(parsed.displayTitle, style: TextStyle(color: isCurrent ? _kAccent : Colors.white, fontSize: 12, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500), maxLines: 2, overflow: TextOverflow.ellipsis),
+              child: Text(parsed.displayTitle, style: TextStyle(color: isCurrent ? _kAccent : _c.textPrimary, fontSize: 12, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500), maxLines: 2, overflow: TextOverflow.ellipsis),
             ),
           ],
         ),
@@ -4102,7 +4164,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             border: Border.all(
               color: selected
                   ? const Color(0xFF38BDF8)
-                  : (isCurrent ? _kAccent : const Color(0xFF2D3748)),
+                  : (isCurrent ? _kAccent : _c.borderStrong),
               width: (selected || isCurrent) ? 1.5 : 0.5,
             ),
           ),
@@ -4134,7 +4196,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 Expanded(
                   child: Text(
                     parsed.displayTitle,
-                    style: TextStyle(color: isCurrent ? _kAccent : Colors.white, fontSize: 14, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500),
+                    style: TextStyle(color: isCurrent ? _kAccent : _c.textPrimary, fontSize: 14, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -4168,7 +4230,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       value: progress,
                       minHeight: 2.5,
                       color: _kAccent,
-                      backgroundColor: Colors.white12,
+                      backgroundColor: _c.surfaceHigh,
                     ),
                   ),
                 ],
@@ -4177,10 +4239,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             trailing: _selectMode
                 ? Icon(
                     selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                    color: selected ? const Color(0xFF38BDF8) : Colors.white54,
+                    color: selected ? const Color(0xFF38BDF8) : _c.textSubtle,
                   )
                 : PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert, color: Colors.white54, size: 20),
+                    icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 20),
                     onSelected: (opt) => _videoMenuAction(opt, v, sourceVideos: videos),
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'play', child: Text('Play')),
@@ -4238,7 +4300,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             border: Border.all(
               color: selected
                   ? const Color(0xFF38BDF8)
-                  : (isCurrent ? _kAccent : const Color(0xFF2D3748)),
+                  : (isCurrent ? _kAccent : _c.borderStrong),
               width: (selected || isCurrent) ? 1.5 : 0.5,
             ),
           ),
@@ -4283,7 +4345,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                             Expanded(
                               child: Text(
                                 parsed.displayTitle,
-                                style: TextStyle(color: isCurrent ? _kAccent : Colors.white, fontSize: 14, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w600),
+                                style: TextStyle(color: isCurrent ? _kAccent : _c.textPrimary, fontSize: 14, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w600),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -4308,11 +4370,11 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                         Row(children: [
                           Text(_fmtSize(v.fileSize), style: TextStyle(color: _kMuted, fontSize: 10)),
                           if (progress > 0) ...[
-                            const Text('  •  ', style: TextStyle(color: Color(0xFF444455), fontSize: 10)),
+                            Text('  •  ', style: TextStyle(color: _c.textSubtle, fontSize: 10)),
                             Text('${(progress * 100).toInt()}% watched', style: TextStyle(color: _kAccent, fontSize: 10, fontWeight: FontWeight.w600)),
                           ],
                           if (v.dateTime != null) ...[
-                            const Text('  •  ', style: TextStyle(color: Color(0xFF444455), fontSize: 10)),
+                            Text('  •  ', style: TextStyle(color: _c.textSubtle, fontSize: 10)),
                             Text(v.dateTime!.toString().split('.')[0], style: TextStyle(color: _kMuted, fontSize: 10)),
                           ],
                         ]),
@@ -4324,7 +4386,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                               value: progress,
                               minHeight: 2.5,
                               color: _kAccent,
-                              backgroundColor: Colors.white12,
+                              backgroundColor: _c.surfaceHigh,
                             ),
                           ),
                         ],
@@ -4332,7 +4394,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     ),
                   ),
                   PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert, color: Colors.white54, size: 20),
+                    icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 20),
                     onSelected: (opt) => _videoMenuAction(opt, v, sourceVideos: videos),
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'play', child: Text('Play')),
@@ -4400,9 +4462,9 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: _kCard, title: const Text('Delete this video?', style: TextStyle(color: Colors.white, fontSize: 15)),
+        backgroundColor: _kCard, title: Text('Delete this video?', style: TextStyle(color: _c.textPrimary, fontSize: 15)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: Colors.white70))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: _c.textSecondary))),
           TextButton(onPressed: () { try { File(v.filePath).deleteSync(); _service.scanAllVideos(force: true); } catch (_) {} Navigator.pop(ctx); }, child: const Text('Delete', style: TextStyle(color: Colors.redAccent))),
         ],
       ),
@@ -4421,9 +4483,9 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           builder: (ctx, setDialogState) {
             return AlertDialog(
               backgroundColor: _kCard,
-              title: const Text(
+              title: Text(
                 'Organize Movies into Folders',
-                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+                style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
               ),
               content: SizedBox(
                 width: 440,
@@ -4471,7 +4533,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     else ...[
                       Text(
                         '${plan.length} video${plan.length == 1 ? '' : 's'} will be moved with matching subtitles. Watch progress, favorites, and playlists stay linked.',
-                        style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                        style: TextStyle(color: _c.textSecondary, fontSize: 12.5),
                       ),
                       const SizedBox(height: 10),
                       ConstrainedBox(
@@ -4479,7 +4541,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                         child: ListView.separated(
                           shrinkWrap: true,
                           itemCount: plan.length,
-                          separatorBuilder: (_, __) => const Divider(color: Color(0xFF2D3748), height: 1),
+                          separatorBuilder: (_, __) => Divider(color: _c.divider, height: 1),
                           itemBuilder: (_, i) {
                             final item = plan[i];
                             final rel = p.relative(item.destinationPath, from: targetDir);
@@ -4490,7 +4552,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                                 children: [
                                   Text(
                                     item.displayTitle,
-                                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                    style: TextStyle(color: _c.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -4514,7 +4576,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               actions: [
                 TextButton(
                   onPressed: executing ? null : () => Navigator.pop(ctx),
-                  child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+                  child: Text('Cancel', style: TextStyle(color: _c.textSecondary)),
                 ),
                 if (plan.isNotEmpty)
                   FilledButton(
@@ -4581,7 +4643,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         backgroundColor: _kCard,
         title: Text(
           'Categorize ${v.fileName}',
-          style: const TextStyle(color: Colors.white, fontSize: 15),
+          style: TextStyle(color: _c.textPrimary, fontSize: 15),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
@@ -4596,7 +4658,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             ])
               ListTile(
                 dense: true,
-                title: Text(opt.label, style: const TextStyle(color: Colors.white)),
+                title: Text(opt.label, style: TextStyle(color: _c.textPrimary)),
                 trailing: (current == opt.cat)
                     ? const Icon(Icons.check_rounded, color: Color(0xFF818CF8))
                     : null,
@@ -4618,15 +4680,15 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: const Text('Move to Private Storage?', style: TextStyle(color: Colors.white, fontSize: 15)),
+        title: Text('Move to Private Storage?', style: TextStyle(color: _c.textPrimary, fontSize: 15)),
         content: Text(
           'Move ${videos.length} file${videos.length == 1 ? '' : 's'} into Makaw\'s .nomedia private storage so other gallery apps hide ${videos.length == 1 ? 'it' : 'them'} cleanly?',
-          style: const TextStyle(color: Colors.white70, fontSize: 13),
+          style: TextStyle(color: _c.textSecondary, fontSize: 13),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+            child: Text('Cancel', style: TextStyle(color: _c.textSecondary)),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC084FC)),
@@ -4647,7 +4709,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: _kCard, title: Text(v.fileName, style: const TextStyle(color: Colors.white, fontSize: 15)),
+        backgroundColor: _kCard, title: Text(v.fileName, style: TextStyle(color: _c.textPrimary, fontSize: 15)),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           _infoRow('File', v.fileName),
           _infoRow('Folder', v.folder),
@@ -4660,14 +4722,14 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     );
   }
 
-  Widget _infoRow(String label, String val) { return Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Row(children: [SizedBox(width: 80, child: Text('$label:', style: const TextStyle(color: Color(0xFF666680), fontSize: 12))), Expanded(child: Text(val, style: const TextStyle(color: Colors.white, fontSize: 12)))])); }
+  Widget _infoRow(String label, String val) { return Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Row(children: [SizedBox(width: 80, child: Text('$label:', style: TextStyle(color: _c.textSubtle, fontSize: 12))), Expanded(child: Text(val, style: TextStyle(color: _c.textPrimary, fontSize: 12)))])); }
 
   String _fmtSize(int bytes) { if (bytes < 1024) return '$bytes B'; if (bytes < 1048576) return '${(bytes / 1024).toStringAsFixed(1)} KB'; return '${(bytes / 1048576).toStringAsFixed(1)} MB'; }
 
   // ─── Playlists Tab ────────────────────────────────────────────────────────
   Widget _buildPlaylistsTab() {
     final pls = _service.playlists;
-    if (pls.isEmpty) return const Center(child: Text('No playlists', style: TextStyle(color: Color(0xFF666680))));
+    if (pls.isEmpty) return Center(child: Text('No playlists', style: TextStyle(color: _c.textSubtle)));
     return ListView.builder(
       padding: const EdgeInsets.all(12),
       itemCount: pls.length,
@@ -4679,7 +4741,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
           child: ListTile(
             leading: const Icon(Icons.playlist_play, color: Color(0xFF818CF8)),
-            title: Text(pl['name'], style: const TextStyle(color: Colors.white)),
+            title: Text(pl['name'], style: TextStyle(color: _c.textPrimary)),
             subtitle: Text('$count videos', style: TextStyle(color: _kMuted, fontSize: 12)),
             trailing: IconButton(
               icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
@@ -4695,7 +4757,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   Widget _buildSearchPage() {
     final filtered = _searchQuery.isEmpty ? _service.allVideos
         : _service.allVideos.where((v) => v.fileName.toLowerCase().contains(_searchQuery)).toList();
-    if (filtered.isEmpty) return const Center(child: Text('No results', style: TextStyle(color: Color(0xFF666680))));
+    if (filtered.isEmpty) return Center(child: Text('No results', style: TextStyle(color: _c.textSubtle)));
     return ListView.builder(
       padding: const EdgeInsets.all(12),
       itemCount: filtered.length,
@@ -4707,12 +4769,12 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           child: ListTile(
             leading: ClipRRect(
               borderRadius: BorderRadius.circular(6),
-              child: Container(width: 48, height: 48, color: Colors.black26, child: const Icon(Icons.videocam, color: Color(0xFF818CF8), size: 24)),
+              child: Container(width: 48, height: 48, color: _c.surfaceHigh, child: const Icon(Icons.videocam, color: Color(0xFF818CF8), size: 24)),
             ),
-            title: Text(v.fileName, style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
+            title: Text(v.fileName, style: TextStyle(color: _c.textPrimary, fontSize: 13), overflow: TextOverflow.ellipsis),
             subtitle: Text(v.folder, style: TextStyle(color: _kMuted, fontSize: 11)),
             trailing: PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert, color: Colors.white54, size: 18),
+              icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 18),
               onSelected: (opt) => _videoMenuAction(opt, v),
               itemBuilder: (_) => const [
                 PopupMenuItem(value: 'play', child: Text('Play')),
@@ -4751,8 +4813,12 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       onTap: () => setState(() => _browseSection = label.toLowerCase()),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-        decoration: BoxDecoration(color: active ? _kAccent : _kCard, borderRadius: BorderRadius.circular(16)),
-        child: Text(label, style: TextStyle(color: active ? Colors.black : Colors.white, fontSize: 13, fontWeight: FontWeight.w500)),
+        decoration: BoxDecoration(
+          color: active ? _kAccent : _kCard,
+          borderRadius: BorderRadius.circular(16),
+          border: active ? null : Border.all(color: _c.border),
+        ),
+        child: Text(label, style: TextStyle(color: active ? Colors.black : _c.textPrimary, fontSize: 13, fontWeight: FontWeight.w500)),
       ),
     );
   }
@@ -4771,7 +4837,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
 
   Widget _buildBrowseFavourites() {
     final favFolders = _service.favoriteFolders.entries.toList()..sort((a, b) => b.value.length.compareTo(a.value.length));
-    if (favFolders.isEmpty) return const Center(child: Text('No favourites yet', style: TextStyle(color: Color(0xFF666680))));
+    if (favFolders.isEmpty) return Center(child: Text('No favourites yet', style: TextStyle(color: _c.textSubtle)));
     return ListView.builder(
       padding: const EdgeInsets.all(12),
       itemCount: favFolders.length,
@@ -4782,10 +4848,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
           child: ListTile(
             leading: const Icon(Icons.folder, color: Color(0xFF818CF8)),
-            title: Text(_folderName(entry.key), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500)),
+            title: Text(_folderName(entry.key), style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w500)),
             subtitle: Text('${entry.value.length} videos  •  ${entry.key}', style: TextStyle(color: _kMuted, fontSize: 11)),
             trailing: PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert, color: Colors.white54, size: 18),
+              icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 18),
               onSelected: (opt) {
                 if (opt == 'play') { _service.setQueue(entry.value, 0); _openFolderSheet(entry.key, entry.value); }
                 else if (opt == 'queue') { _service.addToQueue(entry.value); _toast('Added ${entry.value.length} videos to play queue'); }
@@ -4880,9 +4946,9 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
       child: ListTile(
         leading: const Icon(Icons.phone_android, color: Color(0xFF818CF8)),
-        title: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+        title: Text(label, style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w600)),
         subtitle: Text(rootPath, style: TextStyle(color: _kMuted, fontSize: 11)),
-        trailing: const Icon(Icons.chevron_right, color: Color(0xFF666680)),
+        trailing: Icon(Icons.chevron_right, color: _c.textSubtle),
         onTap: () async {
           final dir = Directory(rootPath);
           if (await dir.exists()) setState(() { _storageRoot = rootPath; _storagePath = ''; });
@@ -4901,7 +4967,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         final items = snap.data!;
         final dirs = items.whereType<Directory>().where((d) => !d.path.contains('/.') && !d.path.contains('\\.')).toList()..sort((a, b) => a.path.compareTo(b.path));
         final videoFiles = items.whereType<File>().where((f) => ['.mp4', '.mkv', '.webm', '.avi', '.mov', '.flv', '.wmv', '.3gp'].any((e) => f.path.toLowerCase().endsWith(e))).toList()..sort((a, b) => a.path.compareTo(b.path));
-        if (dirs.isEmpty && videoFiles.isEmpty) return const Center(child: Text('Empty folder', style: TextStyle(color: Color(0xFF666680))));
+        if (dirs.isEmpty && videoFiles.isEmpty) return Center(child: Text('Empty folder', style: TextStyle(color: _c.textSubtle)));
         return ListView.builder(
           padding: const EdgeInsets.all(12),
           itemCount: dirs.length + videoFiles.length,
@@ -4915,10 +4981,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 child: ListTile(
                   dense: true,
                   leading: const Icon(Icons.folder, color: Color(0xFF818CF8), size: 22),
-                  title: Text(_folderName(d.path), style: const TextStyle(color: Colors.white, fontSize: 13)),
+                  title: Text(_folderName(d.path), style: TextStyle(color: _c.textPrimary, fontSize: 13)),
                   subtitle: localVideos > 0 ? Text('$localVideos videos', style: TextStyle(color: _kMuted, fontSize: 10)) : null,
                   trailing: PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert, color: Colors.white54, size: 16),
+                    icon: Icon(Icons.more_vert, color: _c.textSubtle, size: 16),
                     onSelected: (opt) async {
                       if (opt == 'scan') { _service.scanAllVideos(); _toast('Scanning...'); }
                       else if (opt == 'fav') { _service.toggleFavoriteFolder(_folderName(d.path)); _toast('Toggled favourite'); }
@@ -4945,8 +5011,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(8)),
               child: ListTile(
                 dense: true,
-                leading: Container(width: 36, height: 36, decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(4)), child: const Icon(Icons.videocam, color: Color(0xFF818CF8), size: 18)),
-                title: Text(_folderName(f.path), style: const TextStyle(color: Colors.white, fontSize: 12), overflow: TextOverflow.ellipsis),
+                leading: Container(width: 36, height: 36, decoration: BoxDecoration(color: _c.surfaceHigh, borderRadius: BorderRadius.circular(4)), child: const Icon(Icons.videocam, color: Color(0xFF818CF8), size: 18)),
+                title: Text(_folderName(f.path), style: TextStyle(color: _c.textPrimary, fontSize: 12), overflow: TextOverflow.ellipsis),
                 onTap: () { if (v != null) { final idx = _service.allVideos.indexOf(v); setState(() { _playIndex = idx; _page = 'player'; }); } },
               ),
             );
@@ -4966,10 +5032,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
               child: Row(children: [
-                IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context)),
+                IconButton(icon: Icon(Icons.close, color: _c.textPrimary), onPressed: () => Navigator.pop(context)),
                 const SizedBox(width: 8),
-                Expanded(child: Text(title, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold))),
-                Text('${videos.length}', style: const TextStyle(color: Color(0xFF666680), fontSize: 12)),
+                Expanded(child: Text(title, style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold))),
+                Text('${videos.length}', style: TextStyle(color: _c.textSubtle, fontSize: 12)),
                 const SizedBox(width: 8),
               ]),
             ),
@@ -4984,18 +5050,18 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               itemBuilder: (_, i) => GestureDetector(
                 onTap: () { final idx = _service.allVideos.indexOf(videos[i]); Navigator.pop(context); setState(() { _playIndex = idx; _page = 'player'; }); },
                 child: Container(
-                  decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFF2D3748), width: 0.5)),
+                  decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(10), border: Border.all(color: _c.borderStrong, width: 0.5)),
                   clipBehavior: Clip.antiAlias,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: Container(
-                          width: double.infinity, color: Colors.black26,
+                          width: double.infinity, color: _c.surfaceHigh,
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
-                              Container(color: const Color(0xFF1A202C), child: const Icon(Icons.videocam, color: Color(0xFF818CF8), size: 36)),
+                              Container(color: _c.surfaceHigh, child: const Icon(Icons.videocam, color: Color(0xFF818CF8), size: 36)),
                               Positioned(
                                 right: 4, bottom: 4,
                                 child: Container(
@@ -5010,7 +5076,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       ),
                       Padding(
                         padding: const EdgeInsets.all(8),
-                        child: Text(videos[i].fileName, style: const TextStyle(color: Colors.white, fontSize: 11), maxLines: 2, overflow: TextOverflow.ellipsis),
+                        child: Text(videos[i].fileName, style: TextStyle(color: _c.textPrimary, fontSize: 11), maxLines: 2, overflow: TextOverflow.ellipsis),
                       ),
                     ],
                   ),
@@ -5029,7 +5095,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     return Stack(
       children: [
         pls.isEmpty
-            ? const Center(child: Text('No playlists', style: TextStyle(color: Color(0xFF666680))))
+            ? Center(child: Text('No playlists', style: TextStyle(color: _c.textSubtle)))
             : ListView.builder(
                 padding: const EdgeInsets.all(12),
                 itemCount: pls.length,
@@ -5041,7 +5107,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
                     child: ListTile(
                       leading: const Icon(Icons.playlist_play, color: Color(0xFF818CF8)),
-                      title: Text(pl['name'], style: const TextStyle(color: Colors.white)),
+                      title: Text(pl['name'], style: TextStyle(color: _c.textPrimary)),
                       subtitle: Text('${videos.length} videos', style: TextStyle(color: _kMuted, fontSize: 12)),
                       onTap: videos.isNotEmpty ? () => _openPlaylistVideos(pl['name'], videos) : null,
                       trailing: IconButton(
@@ -5070,11 +5136,11 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: const Text('New Playlist', style: TextStyle(color: Colors.white)),
-        content: TextField(controller: ctrl, autofocus: true, style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(hintText: 'Playlist name', hintStyle: TextStyle(color: Color(0xFF666680)))),
+        title: Text('New Playlist', style: TextStyle(color: _c.textPrimary)),
+        content: TextField(controller: ctrl, autofocus: true, style: TextStyle(color: _c.textPrimary),
+          decoration: InputDecoration(hintText: 'Playlist name', hintStyle: TextStyle(color: _c.textSubtle))),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: Colors.white70))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: _c.textSecondary))),
           TextButton(onPressed: () {
             final name = ctrl.text.trim();
             if (name.isNotEmpty) {
@@ -5103,17 +5169,17 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             Padding(
               padding: const EdgeInsets.all(12),
               child: Row(children: [
-                IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context)),
+                IconButton(icon: Icon(Icons.close, color: _c.textPrimary), onPressed: () => Navigator.pop(context)),
                 const SizedBox(width: 8),
-                Expanded(child: Text(plName, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold))),
+                Expanded(child: Text(plName, style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold))),
                 TextButton.icon(onPressed: () { final first = videos.isNotEmpty ? _service.allVideos.indexOf(videos[0]) : 0; Navigator.pop(context); setState(() { _playIndex = first; _page = 'player'; }); }, icon: const Icon(Icons.play_arrow, size: 18, color: Color(0xFF818CF8)), label: const Text('Play All', style: TextStyle(color: Color(0xFF818CF8)))),
               ]),
             ),
             Expanded(child: ListView.builder(
               controller: sc, itemCount: videos.length,
               itemBuilder: (_, i) => ListTile(
-                leading: ClipRRect(borderRadius: BorderRadius.circular(6), child: Container(width: 44, height: 44, color: Colors.black26, child: const Icon(Icons.videocam, color: Color(0xFF818CF8), size: 20))),
-                title: Text(videos[i].fileName, style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
+                leading: ClipRRect(borderRadius: BorderRadius.circular(6), child: Container(width: 44, height: 44, color: _c.surfaceHigh, child: const Icon(Icons.videocam, color: Color(0xFF818CF8), size: 20))),
+                title: Text(videos[i].fileName, style: TextStyle(color: _c.textPrimary, fontSize: 13), overflow: TextOverflow.ellipsis),
                 trailing: IconButton(
                   icon: const Icon(Icons.remove_circle_outline, color: Colors.redAccent, size: 20),
                   tooltip: 'Remove from playlist',
@@ -5147,7 +5213,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   Widget _moreTile(IconData icon, String label, VoidCallback onTap) {
     return Container(
       decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
-      child: ListTile(leading: Icon(icon, color: _kAccent), title: Text(label, style: const TextStyle(color: Colors.white)), trailing: const Icon(Icons.chevron_right, color: Color(0xFF666680)), onTap: onTap),
+      child: ListTile(leading: Icon(icon, color: _kAccent), title: Text(label, style: TextStyle(color: _c.textPrimary)), trailing: Icon(Icons.chevron_right, color: _c.textSubtle), onTap: onTap),
     );
   }
 
@@ -5189,18 +5255,18 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       builder: (_) => DraggableScrollableSheet(
         initialChildSize: 0.5, maxChildSize: 0.8, minChildSize: 0.3,
         builder: (_, sc) => CustomScrollView(controller: sc, slivers: [
-          const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(16), child: Text('Add to Playlist', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)))),
+          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(16), child: Text('Add to Playlist', style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)))),
           SliverList(delegate: SliverChildBuilderDelegate((_, i) {
             final pl = _service.playlists[i];
             return ListTile(
               leading: const Icon(Icons.playlist_play, color: Color(0xFF818CF8)),
-              title: Text(pl['name'], style: const TextStyle(color: Colors.white)),
+              title: Text(pl['name'], style: TextStyle(color: _c.textPrimary)),
               onTap: () { _service.addToPlaylist(pl['name'], v.id); Navigator.pop(context); _toast('Added to ${pl['name']}'); },
             );
           }, childCount: _service.playlists.length)),
           SliverToBoxAdapter(child: ListTile(
             leading: const Icon(Icons.add, color: Color(0xFF818CF8)),
-            title: const Text('New Playlist', style: TextStyle(color: Colors.white)),
+            title: Text('New Playlist', style: TextStyle(color: _c.textPrimary)),
             onTap: () { Navigator.pop(context); _createPlaylistDialog(videoId: v.id); },
           )),
           const SliverToBoxAdapter(child: SizedBox(height: 16)),
@@ -5215,23 +5281,23 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: const Text('Download Subtitle', style: TextStyle(color: Colors.white, fontSize: 15)),
+        title: Text('Download Subtitle', style: TextStyle(color: _c.textPrimary, fontSize: 15)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('For: ${v.fileName}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            Text('For: ${v.fileName}', style: TextStyle(color: _c.textSubtle, fontSize: 12)),
             const SizedBox(height: 8),
-            const Text('Paste subtitle URL (.srt):', style: TextStyle(color: Colors.white70, fontSize: 13)),
+            Text('Paste subtitle URL (.srt):', style: TextStyle(color: _c.textSecondary, fontSize: 13)),
             const SizedBox(height: 8),
             TextField(
               controller: ctrl,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
-              decoration: InputDecoration(hintText: 'https://.../subtitles.srt', hintStyle: TextStyle(color: _kMuted), border: OutlineInputBorder()),
+              style: TextStyle(color: _c.textPrimary, fontSize: 13),
+              decoration: InputDecoration(hintText: 'https://.../subtitles.srt', hintStyle: TextStyle(color: _kMuted), border: const OutlineInputBorder()),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: Colors.white70))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: _c.textSecondary))),
           TextButton(
             onPressed: () async {
               final url = ctrl.text.trim();

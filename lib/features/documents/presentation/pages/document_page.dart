@@ -8,6 +8,7 @@ import '../../../../core/utils/natural_sort.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../../../core/platform/platform_paths.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../pdf/presentation/pages/pdf_merger_page.dart';
 import '../../../pdf/presentation/pages/pdf_organizer_page.dart';
 import '../../data/services/archive_service.dart';
@@ -43,12 +44,13 @@ class DocumentWidget extends ConsumerStatefulWidget {
 }
 
 class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
-  static const _kDark = Color(0xFF0A0F1A);
-  static const _kSurface = Color(0xFF121826);
-  static const _kCard = Color(0xFF171F33);
-  static const _kBorder = Color(0xFF25304A);
   static const _kAccent = Color(0xFF818CF8);
-  static const _kMuted = Color(0xFF94A3B8);
+  MakawColors get _c => MakawColors.of(context);
+  Color get _kDark => _c.bg;
+  Color get _kSurface => _c.surface;
+  Color get _kCard => _c.surfaceAlt;
+  Color get _kBorder => _c.borderStrong;
+  Color get _kMuted => _c.textMuted;
 
   late String _activeFilter;
   String? _activeExtChip;
@@ -264,20 +266,20 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         .toList();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      color: const Color(0xFF1A2238),
+      color: _c.surfaceHigh,
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.close_rounded, color: Colors.white),
+            icon: Icon(Icons.close_rounded, color: _c.textPrimary),
             onPressed: () => setState(() {
               _selectMode = false;
               _selectedPaths.clear();
             }),
           ),
-          Text('${_selectedPaths.length} selected', style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+          Text('${_selectedPaths.length} selected', style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w700)),
           const Spacer(),
           IconButton(
-            icon: const Icon(Icons.select_all_rounded, color: Colors.white70, size: 20),
+            icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
             tooltip: 'Select All',
             onPressed: () => setState(() => _selectedPaths.addAll(scope.map((d) => d.filePath))),
           ),
@@ -390,12 +392,12 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       return AppBar(
         backgroundColor: _kSurface,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          icon: Icon(Icons.arrow_back_rounded, color: _c.textPrimary),
           onPressed: () => setState(() => _selectedFolder = null),
         ),
         title: Text(
           DocumentService.folderDisplayName(_selectedFolder!),
-          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+          style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
         ),
       );
     }
@@ -405,7 +407,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       elevation: 0,
       titleSpacing: 4,
       leading: IconButton(
-        icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+        icon: Icon(Icons.arrow_back_rounded, color: _c.textPrimary),
         onPressed: () {
           if (Navigator.of(context).canPop()) Navigator.of(context).pop();
         },
@@ -414,8 +416,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           ? TextField(
               controller: _searchCtrl,
               autofocus: true,
-              style: const TextStyle(color: Colors.white, fontSize: 15),
-              decoration: const InputDecoration(
+              style: TextStyle(color: _c.textPrimary, fontSize: 15),
+              decoration: InputDecoration(
                 hintText: 'Search books, docs, sheets, slides...',
                 hintStyle: TextStyle(color: _kMuted, fontSize: 14),
                 border: InputBorder.none,
@@ -424,14 +426,14 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             )
           : Row(
               children: [
-                const Flexible(
+                Flexible(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
                     child: Text(
                       'Documents',
                       maxLines: 1,
-                      style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700),
+                      style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.w700),
                     ),
                   ),
                 ),
@@ -452,7 +454,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       actions: [
         if (!isDesktop)
           IconButton(
-            icon: Icon(_showSearch ? Icons.close_rounded : Icons.search_rounded, color: Colors.white),
+            icon: Icon(_showSearch ? Icons.close_rounded : Icons.search_rounded, color: _c.textPrimary),
             tooltip: _showSearch ? 'Close Search' : 'Search Documents',
             onPressed: () {
               setState(() {
@@ -466,13 +468,13 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           ),
         if (isDesktop) ...[
           IconButton(
-            icon: Icon(_gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded, color: Colors.white),
+            icon: Icon(_gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded, color: _c.textPrimary),
             tooltip: _gridMode ? 'List View' : 'Cover Grid View',
             onPressed: () => setState(() => _gridMode = !_gridMode),
           ),
           PopupMenuButton<_DocSort>(
-            icon: const Icon(Icons.sort_rounded, color: Colors.white),
-            color: const Color(0xFF1A2238),
+            icon: Icon(Icons.sort_rounded, color: _c.textPrimary),
+            color: _c.popupBg,
             tooltip: 'Sort Documents',
             onSelected: (s) => setState(() => _sortBy = s),
             itemBuilder: (_) => [
@@ -510,12 +512,12 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
               '$shownCount ${shownCount == 1 ? 'document' : 'documents'}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: _kMuted, fontSize: 11.5, fontWeight: FontWeight.w600),
+              style: TextStyle(color: _kMuted, fontSize: 11.5, fontWeight: FontWeight.w600),
             ),
           ),
           const SizedBox(width: 8),
           PopupMenuButton<_DocSort>(
-            color: const Color(0xFF1A2238),
+            color: _c.popupBg,
             onSelected: (s) => setState(() => _sortBy = s),
             itemBuilder: (_) => [
               _sortItem(_DocSort.recent, 'Recently Opened / Modified'),
@@ -534,9 +536,9 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.sort_rounded, color: _kMuted, size: 14),
+                  Icon(Icons.sort_rounded, color: _kMuted, size: 14),
                   const SizedBox(width: 5),
-                  Text(sortLabel, style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w600)),
+                  Text(sortLabel, style: TextStyle(color: _c.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w600)),
                 ],
               ),
             ),
@@ -557,7 +559,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                 children: [
                   Icon(_gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded, color: _kAccent, size: 14),
                   const SizedBox(width: 4),
-                  Text(_gridMode ? 'List' : 'Grid', style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w600)),
+                  Text(_gridMode ? 'List' : 'Grid', style: TextStyle(color: _c.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w600)),
                 ],
               ),
             ),
@@ -575,7 +577,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         children: [
           Icon(active ? Icons.check_circle_rounded : Icons.circle_outlined, color: active ? _kAccent : _kMuted, size: 17),
           const SizedBox(width: 8),
-          Text(label, style: TextStyle(color: active ? Colors.white : Colors.white70, fontSize: 13)),
+          Text(label, style: TextStyle(color: active ? _c.textPrimary : _c.textSecondary, fontSize: 13)),
         ],
       ),
     );
@@ -612,7 +614,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                                 padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
                                 child: Row(
                                   children: [
-                                    const Text('CONTINUE READING', style: TextStyle(color: _kMuted, fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                                    Text('CONTINUE READING', style: TextStyle(color: _kMuted, fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1)),
                                     const Spacer(),
                                     Text('${continueItems.length} active', style: const TextStyle(color: _kAccent, fontSize: 11, fontWeight: FontWeight.w600)),
                                   ],
@@ -710,10 +712,10 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                   selectedTileColor: _kAccent.withValues(alpha: 0.16),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   leading: Icon(Icons.bookmark_rounded, color: Color(col.colorHex), size: 18),
-                  title: Text(col.name, style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
+                  title: Text(col.name, style: TextStyle(color: _c.textPrimary, fontSize: 13), overflow: TextOverflow.ellipsis),
                   trailing: Text(
                     '${DocumentStateService.pathsInCollection(col.id).length}',
-                    style: const TextStyle(color: _kMuted, fontSize: 11),
+                    style: TextStyle(color: _kMuted, fontSize: 11),
                   ),
                   onTap: () => setState(() {
                     _activeCollectionId = col.id;
@@ -723,7 +725,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             ],
           ),
         ),
-        const VerticalDivider(width: 1, color: _kBorder),
+        VerticalDivider(width: 1, color: _kBorder),
         // Center Pane: Search + Chips + Grid/List
         Expanded(
           child: Column(
@@ -733,14 +735,14 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                 padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
                 child: TextField(
                   controller: _searchCtrl,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: TextStyle(color: _c.textPrimary, fontSize: 13),
                   decoration: InputDecoration(
                     hintText: 'Filter by title, folder, or format...',
-                    hintStyle: const TextStyle(color: _kMuted, fontSize: 13),
-                    prefixIcon: const Icon(Icons.search_rounded, color: _kMuted, size: 18),
+                    hintStyle: TextStyle(color: _kMuted, fontSize: 13),
+                    prefixIcon: Icon(Icons.search_rounded, color: _kMuted, size: 18),
                     suffixIcon: _searchQuery.isNotEmpty
                         ? IconButton(
-                            icon: const Icon(Icons.clear, color: _kMuted, size: 16),
+                            icon: Icon(Icons.clear, color: _kMuted, size: 16),
                             onPressed: () {
                               _searchCtrl.clear();
                               setState(() => _searchQuery = '');
@@ -783,13 +785,13 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             ],
           ),
         ),
-        const VerticalDivider(width: 1, color: _kBorder),
+        VerticalDivider(width: 1, color: _kBorder),
         // Right Inspector Pane
         Container(
           width: 295,
           color: _kSurface,
           child: selected == null
-              ? const Center(child: Text('Select a document', style: TextStyle(color: _kMuted)))
+              ? Center(child: Text('Select a document', style: TextStyle(color: _kMuted)))
               : _buildInspectorPane(selected),
         ),
       ],
@@ -798,7 +800,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
 
   Widget _sidebarHeader(String label) => Padding(
     padding: const EdgeInsets.fromLTRB(10, 4, 8, 4),
-    child: Text(label, style: const TextStyle(color: _kMuted, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.1)),
+    child: Text(label, style: TextStyle(color: _kMuted, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.1)),
   );
 
   Widget _sidebarTile(String filterKey, IconData icon, String title, {int? count}) {
@@ -809,7 +811,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       selectedTileColor: _kAccent.withValues(alpha: 0.16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       leading: Icon(icon, color: active ? _kAccent : _kMuted, size: 18),
-      title: Text(title, style: TextStyle(color: active ? Colors.white : Colors.white70, fontSize: 13, fontWeight: active ? FontWeight.w700 : FontWeight.w500), overflow: TextOverflow.ellipsis),
+      title: Text(title, style: TextStyle(color: active ? _c.textPrimary : _c.textSecondary, fontSize: 13, fontWeight: active ? FontWeight.w700 : FontWeight.w500), overflow: TextOverflow.ellipsis),
       trailing: count != null
           ? Text('$count', style: TextStyle(color: active ? _kAccent : _kMuted, fontSize: 11))
           : null,
@@ -841,7 +843,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             ),
           ),
           const SizedBox(height: 14),
-          Text(doc.fileName, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
+          Text(doc.fileName, style: TextStyle(color: _c.textPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -857,7 +859,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             state != null && state.normalizedProgress > 0
                 ? 'Reading Progress: $pct% (${state.currentPage}/${state.totalPages})'
                 : 'Not started yet',
-            style: const TextStyle(color: Colors.white70, fontSize: 12),
+            style: TextStyle(color: _c.textSecondary, fontSize: 12),
           ),
           const SizedBox(height: 6),
           ClipRRect(
@@ -865,7 +867,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             child: LinearProgressIndicator(
               value: state?.normalizedProgress ?? 0.0,
               minHeight: 5,
-              backgroundColor: const Color(0xFF25304A),
+              backgroundColor: _c.surfaceHigh,
               color: Color(spec.accentHex),
             ),
           ),
@@ -917,8 +919,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     padding: const EdgeInsets.symmetric(vertical: 3),
     child: Row(
       children: [
-        SizedBox(width: 78, child: Text(label, style: const TextStyle(color: _kMuted, fontSize: 12))),
-        Expanded(child: Text(value, style: const TextStyle(color: Colors.white, fontSize: 12), overflow: TextOverflow.ellipsis)),
+        SizedBox(width: 78, child: Text(label, style: TextStyle(color: _kMuted, fontSize: 12))),
+        Expanded(child: Text(value, style: TextStyle(color: _c.textPrimary, fontSize: 12), overflow: TextOverflow.ellipsis)),
       ],
     ),
   );
@@ -960,7 +962,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                   ),
                   child: Text(
                     label,
-                    style: TextStyle(color: active ? Colors.black : Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    style: TextStyle(color: active ? Colors.black : _c.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
@@ -982,7 +984,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(color: active ? Color(col.colorHex) : _kBorder),
                 ),
-                child: Text(col.name, style: TextStyle(color: active ? Colors.black : Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                child: Text(col.name, style: TextStyle(color: active ? Colors.black : _c.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600)),
               ),
             ),
           );
@@ -1019,11 +1021,11 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFF334155) : const Color(0xFF101624),
+          color: active ? _c.surfaceHigh : _kCard,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: active ? _kAccent : _kBorder),
         ),
-        child: Text(label, style: TextStyle(color: active ? Colors.white : _kMuted, fontSize: 11, fontWeight: FontWeight.w600)),
+        child: Text(label, style: TextStyle(color: active ? _c.textPrimary : _kMuted, fontSize: 11, fontWeight: FontWeight.w600)),
       ),
     ),
   );
@@ -1065,14 +1067,14 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(doc.fileName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                  Text(doc.fileName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _c.textPrimary, fontSize: 12, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 4),
                   Row(
                     children: [
                       Text('$ext · $pct%', style: TextStyle(color: Color(spec.accentHex), fontSize: 10, fontWeight: FontWeight.w700)),
                       const Spacer(),
                       if (st != null && st.totalPages > 1)
-                        Text('p.${st.currentPage}/${st.totalPages}', style: const TextStyle(color: _kMuted, fontSize: 10)),
+                        Text('p.${st.currentPage}/${st.totalPages}', style: TextStyle(color: _kMuted, fontSize: 10)),
                     ],
                   ),
                   const SizedBox(height: 4),
@@ -1184,13 +1186,13 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(doc.fileName, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600, height: 1.2)),
+                  Text(doc.fileName, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: _c.textPrimary, fontSize: 12, fontWeight: FontWeight.w600, height: 1.2)),
                   const SizedBox(height: 3),
                   Text(
                     '${_formatSize(doc.fileSize)} · ${DocumentService.folderDisplayName(doc.folder)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: _kMuted, fontSize: 10),
+                    style: TextStyle(color: _kMuted, fontSize: 10),
                   ),
                 ],
               ),
@@ -1217,9 +1219,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       child: GestureDetector(
         onSecondaryTapDown: (d) => _showContextMenu(doc, d.globalPosition),
         child: Material(
-          color: isMultiSelected
-              ? _kAccent.withValues(alpha: 0.14)
-              : (selected ? const Color(0xFF1F2B47) : _kCard),
+          color: (isMultiSelected || selected) ? _kAccent.withValues(alpha: 0.14) : _kCard,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(13),
             side: BorderSide(
@@ -1265,7 +1265,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                         Row(
                           children: [
                             Expanded(
-                              child: Text(doc.fileName, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+                              child: Text(doc.fileName, style: TextStyle(color: _c.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
                             ),
                             if (pinned) const Padding(padding: EdgeInsets.only(left: 5), child: Icon(Icons.star_rounded, color: Colors.amber, size: 15)),
                             if (isNew) ...[
@@ -1280,7 +1280,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                             Flexible(
                               child: Text(
                                 '$ext · ${_formatSize(doc.fileSize)} · ${DocumentService.folderDisplayName(doc.folder)}',
-                                style: const TextStyle(color: _kMuted, fontSize: 11),
+                                style: TextStyle(color: _kMuted, fontSize: 11),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -1355,7 +1355,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           padding: const EdgeInsets.only(bottom: 8),
           child: Material(
             color: _kCard,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: _kBorder)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: _kBorder)),
             clipBehavior: Clip.antiAlias,
             child: ListTile(
               onTap: () => setState(() => _selectedFolder = entry.key),
@@ -1364,9 +1364,9 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                 decoration: BoxDecoration(color: _kAccent.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10)),
                 child: const Icon(Icons.folder_rounded, color: _kAccent, size: 22),
               ),
-              title: Text(DocumentService.folderDisplayName(entry.key), style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
-              subtitle: Text('${entry.value.length} document${entry.value.length == 1 ? '' : 's'}', style: const TextStyle(color: _kMuted, fontSize: 11)),
-              trailing: const Icon(Icons.chevron_right_rounded, color: _kMuted),
+              title: Text(DocumentService.folderDisplayName(entry.key), style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+              subtitle: Text('${entry.value.length} document${entry.value.length == 1 ? '' : 's'}', style: TextStyle(color: _kMuted, fontSize: 11)),
+              trailing: Icon(Icons.chevron_right_rounded, color: _kMuted),
             ),
           ),
         );
@@ -1376,7 +1376,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
 
   Widget _buildFolderContents() {
     final docs = _applyExtAndSort(_service.folders[_selectedFolder] ?? const []);
-    if (docs.isEmpty) return const Center(child: Text('Folder is empty', style: TextStyle(color: _kMuted)));
+    if (docs.isEmpty) return Center(child: Text('Folder is empty', style: TextStyle(color: _kMuted)));
     return ListView.builder(
       padding: const EdgeInsets.all(12),
       itemCount: docs.length,
@@ -1392,14 +1392,14 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.menu_book_outlined, color: _kMuted, size: 50),
+              Icon(Icons.menu_book_outlined, color: _kMuted, size: 50),
               const SizedBox(height: 12),
               Text(
                 _service.isScanning ? 'Indexing documents...' : 'No documents matched this view',
-                style: const TextStyle(color: Colors.white70, fontSize: 15, fontWeight: FontWeight.w600),
+                style: TextStyle(color: _c.textSecondary, fontSize: 15, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'Scan custom folders or adjust active family filters.',
                 style: TextStyle(color: _kMuted, fontSize: 12),
               ),
@@ -1464,7 +1464,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
       final picked = await showMenu<String>(
         context: context,
-        color: const Color(0xFF1A2238),
+        color: _c.popupBg,
         position: RelativeRect.fromRect(Rect.fromLTWH(pos.dx, pos.dy, 1, 1), Offset.zero & overlay.size),
         items: _menuItems(pinned, ext),
       );
@@ -1472,17 +1472,17 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     } else {
       showModalBottomSheet(
         context: context,
-        backgroundColor: const Color(0xFF141B2D),
+        backgroundColor: _kSurface,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
         builder: (ctx) => SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                title: Text(doc.fileName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                subtitle: Text('${ext.toUpperCase()} · ${_formatSize(doc.fileSize)}', style: const TextStyle(color: _kMuted, fontSize: 12)),
+                title: Text(doc.fileName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700)),
+                subtitle: Text('${ext.toUpperCase()} · ${_formatSize(doc.fileSize)}', style: TextStyle(color: _kMuted, fontSize: 12)),
               ),
-              const Divider(color: _kBorder, height: 1),
+              Divider(color: _kBorder, height: 1),
               for (final item in _menuItems(pinned, ext))
                 ListTile(
                   dense: true,
@@ -1500,76 +1500,79 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   }
 
   List<PopupMenuItem<String>> _menuItems(bool pinned, String ext) => [
-    const PopupMenuItem(value: 'open', child: Text('Open / Resume', style: TextStyle(color: Colors.white))),
-    PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin Document' : 'Pin Document', style: const TextStyle(color: Colors.white))),
-    const PopupMenuItem(value: 'finish', child: Text('Mark as Finished', style: TextStyle(color: Colors.white))),
-    const PopupMenuItem(value: 'collect', child: Text('Add to Collection', style: TextStyle(color: Colors.white))),
+    PopupMenuItem(value: 'open', child: Text('Open / Resume', style: TextStyle(color: _c.textPrimary))),
+    PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin Document' : 'Pin Document', style: TextStyle(color: _c.textPrimary))),
+    PopupMenuItem(value: 'finish', child: Text('Mark as Finished', style: TextStyle(color: _c.textPrimary))),
+    PopupMenuItem(value: 'collect', child: Text('Add to Collection', style: TextStyle(color: _c.textPrimary))),
     if (ext == 'pdf' || ext == 'ai')
-      const PopupMenuItem(value: 'organize', child: Text('Organize PDF Pages', style: TextStyle(color: Colors.white))),
+      PopupMenuItem(value: 'organize', child: Text('Organize PDF Pages', style: TextStyle(color: _c.textPrimary))),
     if (widget.onRevealInExplorer != null)
-      const PopupMenuItem(value: 'reveal', child: Text('Show in File Explorer', style: TextStyle(color: Colors.white))),
-    const PopupMenuItem(value: 'share', child: Text('Share File', style: TextStyle(color: Colors.white))),
+      PopupMenuItem(value: 'reveal', child: Text('Show in File Explorer', style: TextStyle(color: _c.textPrimary))),
+    PopupMenuItem(value: 'share', child: Text('Share File', style: TextStyle(color: _c.textPrimary))),
   ];
 
   void _openToolsSheet() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF141B2D),
+      backgroundColor: _kSurface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Document Tools & Library', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
-              ListTile(
-                leading: const Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFEF4444)),
-                title: const Text('Merge PDFs', style: TextStyle(color: Colors.white)),
-                subtitle: const Text('Combine multiple PDF documents into one file', style: TextStyle(color: _kMuted, fontSize: 12)),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PdfMergerPage()));
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.create_new_folder_outlined, color: _kAccent),
-                title: const Text('Add Scan Folder', style: TextStyle(color: Colors.white)),
-                subtitle: Text('${_service.customScanDirs.length} custom folder(s) added', style: const TextStyle(color: _kMuted, fontSize: 12)),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  final picked = await MakawFolderPicker.pickDirectory(
-                    context,
-                    title: 'Add Scan Folder',
-                  );
-                  if (picked != null && picked.isNotEmpty) {
-                    await _service.addCustomScanDir(picked);
-                  }
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.bookmarks_outlined, color: Color(0xFF34D399)),
-                title: const Text('Create Collection', style: TextStyle(color: Colors.white)),
-                subtitle: const Text('Organize study, work, or reading shelves', style: TextStyle(color: _kMuted, fontSize: 12)),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _promptCreateCollection();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.refresh_rounded, color: Color(0xFF38BDF8)),
-                title: const Text('Re-scan Document Library', style: TextStyle(color: Colors.white)),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _service.scanAllDocuments();
-                },
-              ),
-            ],
+      builder: (ctx) {
+        final sc = MakawColors.of(ctx);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Document Tools & Library', style: TextStyle(color: sc.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 12),
+                ListTile(
+                  leading: const Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFEF4444)),
+                  title: Text('Merge PDFs', style: TextStyle(color: sc.textPrimary)),
+                  subtitle: Text('Combine multiple PDF documents into one file', style: TextStyle(color: sc.textMuted, fontSize: 12)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PdfMergerPage()));
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.create_new_folder_outlined, color: _kAccent),
+                  title: Text('Add Scan Folder', style: TextStyle(color: sc.textPrimary)),
+                  subtitle: Text('${_service.customScanDirs.length} custom folder(s) added', style: TextStyle(color: sc.textMuted, fontSize: 12)),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    final picked = await MakawFolderPicker.pickDirectory(
+                      context,
+                      title: 'Add Scan Folder',
+                    );
+                    if (picked != null && picked.isNotEmpty) {
+                      await _service.addCustomScanDir(picked);
+                    }
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.bookmarks_outlined, color: Color(0xFF34D399)),
+                  title: Text('Create Collection', style: TextStyle(color: sc.textPrimary)),
+                  subtitle: Text('Organize study, work, or reading shelves', style: TextStyle(color: sc.textMuted, fontSize: 12)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _promptCreateCollection();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.refresh_rounded, color: Color(0xFF38BDF8)),
+                  title: Text('Re-scan Document Library', style: TextStyle(color: sc.textPrimary)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _service.scanAllDocuments();
+                  },
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -1577,20 +1580,23 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     final ctrl = TextEditingController();
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A2238),
-        title: const Text('New Collection', style: TextStyle(color: Colors.white)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(hintText: 'e.g. Research, Novels, Tax', hintStyle: TextStyle(color: _kMuted)),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctrl.text), child: const Text('Create')),
-        ],
-      ),
+      builder: (ctx) {
+        final sc = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: sc.popupBg,
+          title: Text('New Collection', style: TextStyle(color: sc.textPrimary)),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            style: TextStyle(color: sc.textPrimary),
+            decoration: InputDecoration(hintText: 'e.g. Research, Novels, Tax', hintStyle: TextStyle(color: sc.textMuted)),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(ctrl.text), child: const Text('Create')),
+          ],
+        );
+      },
     );
     if (name != null && name.trim().isNotEmpty) {
       await DocumentStateService.createCollection(name);
@@ -1601,42 +1607,45 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     final cols = DocumentStateService.cachedCollections;
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF141B2D),
+      backgroundColor: _kSurface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const ListTile(title: Text('Add to Collection', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
-            if (cols.isEmpty)
-              ListTile(
-                leading: const Icon(Icons.add_rounded, color: _kAccent),
-                title: const Text('Create first collection...', style: TextStyle(color: Colors.white)),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _promptCreateCollection();
-                },
-              ),
-            for (final c in cols)
-              ListTile(
-                leading: Icon(Icons.bookmark_rounded, color: Color(c.colorHex)),
-                title: Text(c.name, style: const TextStyle(color: Colors.white)),
-                trailing: DocumentStateService.pathsInCollection(c.id).contains(doc.filePath)
-                    ? const Icon(Icons.check_rounded, color: Color(0xFF10B981))
-                    : null,
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  final paths = DocumentStateService.pathsInCollection(c.id);
-                  if (paths.contains(doc.filePath)) {
-                    await DocumentStateService.removeFromCollection(c.id, doc.filePath);
-                  } else {
-                    await DocumentStateService.addToCollection(c.id, doc.filePath);
-                  }
-                },
-              ),
-          ],
-        ),
-      ),
+      builder: (ctx) {
+        final sc = MakawColors.of(ctx);
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(title: Text('Add to Collection', style: TextStyle(color: sc.textPrimary, fontWeight: FontWeight.w700))),
+              if (cols.isEmpty)
+                ListTile(
+                  leading: const Icon(Icons.add_rounded, color: _kAccent),
+                  title: Text('Create first collection...', style: TextStyle(color: sc.textPrimary)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _promptCreateCollection();
+                  },
+                ),
+              for (final c in cols)
+                ListTile(
+                  leading: Icon(Icons.bookmark_rounded, color: Color(c.colorHex)),
+                  title: Text(c.name, style: TextStyle(color: sc.textPrimary)),
+                  trailing: DocumentStateService.pathsInCollection(c.id).contains(doc.filePath)
+                      ? const Icon(Icons.check_rounded, color: Color(0xFF10B981))
+                      : null,
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    final paths = DocumentStateService.pathsInCollection(c.id);
+                    if (paths.contains(doc.filePath)) {
+                      await DocumentStateService.removeFromCollection(c.id, doc.filePath);
+                    } else {
+                      await DocumentStateService.addToCollection(c.id, doc.filePath);
+                    }
+                  },
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1715,33 +1724,36 @@ class _DocCoverThumbState extends State<_DocCoverThumb> {
     return _fallbackCard();
   }
 
-  Widget _fallbackCard() => Container(
-    decoration: BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [widget.accent.withValues(alpha: 0.24), const Color(0xFF101624)],
+  Widget _fallbackCard() {
+    final c = MakawColors.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [widget.accent.withValues(alpha: 0.24), c.surfaceHigh],
+        ),
+        borderRadius: BorderRadius.circular(widget.compact ? 8 : 10),
+        border: Border.all(color: widget.accent.withValues(alpha: 0.25)),
       ),
-      borderRadius: BorderRadius.circular(widget.compact ? 8 : 10),
-      border: Border.all(color: widget.accent.withValues(alpha: 0.25)),
-    ),
-    child: Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(widget.icon, color: widget.accent, size: widget.compact ? 22 : 34),
-          if (!widget.compact) ...[
-            const SizedBox(height: 6),
-            Text(
-              p.basenameWithoutExtension(widget.doc.fileName),
-              maxLines: 2,
-              textAlign: TextAlign.center,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white54, fontSize: 10),
-            ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(widget.icon, color: widget.accent, size: widget.compact ? 22 : 34),
+            if (!widget.compact) ...[
+              const SizedBox(height: 6),
+              Text(
+                p.basenameWithoutExtension(widget.doc.fileName),
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: c.textSecondary, fontSize: 10),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

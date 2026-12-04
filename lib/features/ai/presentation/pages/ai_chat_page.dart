@@ -1274,7 +1274,10 @@ ${msg.text}
                                     const SizedBox(width: 4),
                                     Text(
                                       a.name,
-                                      style: const TextStyle(fontSize: 11, color: Colors.white70),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
+                                      ),
                                     ),
                                   ],
                                 ),

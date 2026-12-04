@@ -1684,41 +1684,45 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   }
 
   void _showAddBookmarkDialog(String url) {
-    final titleCtl = TextEditingController(text: url.split('/').last.split('?').first.replaceAll(RegExp(r'[-_]'), ' ') );
+    final titleCtl = TextEditingController(text: url.split('/').last.split('?').first.replaceAll(RegExp(r'[-_]'), ' '));
     final urlCtl = TextEditingController(text: url);
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceElevated,
-        title: Text('Add Bookmark', style: TextStyle(color: Colors.white)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtl,
-              style: TextStyle(color: Colors.white, fontSize: 14),
-              decoration: InputDecoration(
-                labelText: 'Name', labelStyle: TextStyle(color: kTextSecondary),
-                enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
-                focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kAccentTeal)),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.popupBg,
+          title: Text('Add Bookmark', style: TextStyle(color: c.textPrimary)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtl,
+                style: TextStyle(color: c.textPrimary, fontSize: 14),
+                decoration: InputDecoration(
+                  labelText: 'Name',
+                  labelStyle: TextStyle(color: c.textMuted),
+                  enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: c.border)),
+                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: c.accentTeal)),
+                ),
               ),
-            ),
-            SizedBox(height: 12),
-            TextField(
-              controller: urlCtl,
-              style: TextStyle(color: Colors.white, fontSize: 14),
-              decoration: InputDecoration(
-                labelText: 'URL', labelStyle: TextStyle(color: kTextSecondary),
-                enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
-                focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kAccentTeal)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: urlCtl,
+                style: TextStyle(color: c.textPrimary, fontSize: 14),
+                decoration: InputDecoration(
+                  labelText: 'URL',
+                  labelStyle: TextStyle(color: c.textMuted),
+                  enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: c.border)),
+                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: c.accentTeal)),
+                ),
               ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text('Cancel', style: TextStyle(color: kTextSecondary))),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: kAccentTeal),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text('Cancel', style: TextStyle(color: c.textMuted))),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: kAccentTeal, foregroundColor: Colors.white),
             onPressed: () {
               final name = titleCtl.text.trim();
               final u = urlCtl.text.trim();
@@ -1731,10 +1735,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
               }
               Navigator.of(ctx).pop();
             },
-            child: Text('Save', style: TextStyle(color: Colors.white)),
+            child: const Text('Save', style: TextStyle(color: Colors.white)),
           ),
         ],
-      ),
+        );
+      },
     );
   }
 
@@ -2327,25 +2332,28 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     if (isDup && mounted) {
       final shouldDownload = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: kSurfaceElevated,
-          title: const Text('Download again?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          content: Text(
-            'You have already downloaded "$resolvedFilename". Do you want to download it again?',
-            style: const TextStyle(color: kTextSecondary, fontSize: 14),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel', style: TextStyle(color: kTextSecondary)),
+        builder: (ctx) {
+          final c = MakawColors.of(ctx);
+          return AlertDialog(
+            backgroundColor: c.popupBg,
+            title: Text('Download again?', style: TextStyle(color: c.textPrimary, fontWeight: FontWeight.bold)),
+            content: Text(
+              'You have already downloaded "$resolvedFilename". Do you want to download it again?',
+              style: TextStyle(color: c.textMuted, fontSize: 14),
             ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF14B8A6)),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Download again'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text('Cancel', style: TextStyle(color: c.textMuted)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF14B8A6), foregroundColor: Colors.white),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Download again'),
+              ),
+            ],
+          );
+        },
       );
 
       if (shouldDownload != true || !_isLiveBrowserTab(source)) {
@@ -2707,64 +2715,68 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     showDialog(
       context: context,
       barrierDismissible: !info.mandatory,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceElevated,
-        title: Row(
-          children: [
-            Icon(Icons.system_update, color: kPrimaryBlue),
-            SizedBox(width: 8),
-            Expanded(child: Text('Update Available', style: TextStyle(fontSize: 16))),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Version ${info.versionName} (build ${info.versionCode})',
-                style: TextStyle(fontWeight: FontWeight.bold)),
-            if (info.releaseNotes.isNotEmpty) ...[
-              SizedBox(height: 8),
-              Text(info.releaseNotes, style: TextStyle(fontSize: 13, color: Colors.grey)),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.popupBg,
+          title: Row(
+            children: [
+              Icon(Icons.system_update, color: c.accentIndigo),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Update Available', style: TextStyle(fontSize: 16, color: c.textPrimary))),
             ],
-            SizedBox(height: 12),
-            if (info.mandatory)
-              Container(
-                padding: EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.red.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.warning, color: Colors.red, size: 16),
-                    SizedBox(width: 6),
-                    Expanded(child: Text('This update is required to continue using the app.',
-                        style: TextStyle(color: Colors.red[200], fontSize: 12))),
-                  ],
-                ),
-              ),
-          ],
-        ),
-        actions: [
-          if (!info.mandatory)
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text('Later', style: TextStyle(color: Colors.grey)),
-            ),
-          ElevatedButton.icon(
-            icon: Icon(Icons.download, size: 16),
-            label: Text('Update'),
-            onPressed: () {
-              Navigator.pop(ctx);
-              _downloadAndInstallUpdate(info);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: kPrimaryBlue,
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            ),
           ),
-        ],
-      ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Version ${info.versionName} (build ${info.versionCode})',
+                  style: TextStyle(fontWeight: FontWeight.bold, color: c.textPrimary)),
+              if (info.releaseNotes.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(info.releaseNotes, style: TextStyle(fontSize: 13, color: c.textMuted)),
+              ],
+              const SizedBox(height: 12),
+              if (info.mandatory)
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.warning, color: Colors.red, size: 16),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text('This update is required to continue using the app.',
+                          style: TextStyle(color: c.isDark ? Colors.red[200] : Colors.red[800], fontSize: 12))),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            if (!info.mandatory)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text('Later', style: TextStyle(color: c.textMuted)),
+              ),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.download, size: 16),
+              label: const Text('Update'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _downloadAndInstallUpdate(info);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kPrimaryBlue,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -2778,13 +2790,14 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
+          final c = MakawColors.of(ctx);
           progressController.stream.listen((p) {
             if (ctx.mounted) {
               setDialogState(() => progress = p);
             }
           });
           return AlertDialog(
-            backgroundColor: kSurfaceElevated,
+            backgroundColor: c.popupBg,
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -3393,30 +3406,33 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   void _showFindInPage() {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceElevated,
-        title: Text('Find in Page', style: TextStyle(color: Colors.white)),
-        content: TextField(
-          controller: _findController,
-          style: TextStyle(color: Theme.of(ctx).colorScheme.onSurface),
-          decoration: InputDecoration(
-            hintText: 'Search...',
-            hintStyle: TextStyle(color: Theme.of(ctx).colorScheme.onSurface.withOpacity(0.6)),
-            filled: true,
-            fillColor: Theme.of(ctx).cardColor,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.popupBg,
+          title: Text('Find in Page', style: TextStyle(color: c.textPrimary)),
+          content: TextField(
+            controller: _findController,
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(
+              hintText: 'Search...',
+              hintStyle: TextStyle(color: c.textMuted),
+              filled: true,
+              fillColor: c.surfaceAlt,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+            ),
+            onSubmitted: (q) {
+              if (q.isNotEmpty) {
+                _activeWebview?.findAllAsync(find: q);
+              }
+              Navigator.of(ctx).pop();
+            },
           ),
-          onSubmitted: (q) {
-            if (q.isNotEmpty) {
-              _activeWebview?.findAllAsync(find: q);
-            }
-            Navigator.of(ctx).pop();
-          },
-        ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text('Cancel', style: TextStyle(color: Theme.of(ctx).colorScheme.onSurface.withOpacity(0.6)))),
         ],
-      ),
+        );
+      },
     );
   }
 
@@ -4243,13 +4259,15 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     final videoPath = activeVideo ?? lastVideo;
     if (videoPath != null &&
         videoPath.isNotEmpty &&
-        !_dismissedHomeItems.contains('video_tile_$videoPath')) {
+        !_dismissedHomeItems.contains('video_tile_$videoPath') &&
+        File(videoPath).existsSync()) {
       return _buildHomeVideoPlayerCard(videoPath);
     }
     return null;
   }
 
   Widget _buildHomeMusicPlayerCard() {
+    final c = MakawColors.of(context);
     return AnimatedBuilder(
       animation: _musicService,
       builder: (_, __) {
@@ -4260,25 +4278,28 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         final sliderMax = durMs > 0 ? durMs.toDouble() : 1.0;
         final sliderVal = posMs.toDouble().clamp(0.0, sliderMax);
         final isFav = _musicService.isFavorite(song.id);
+        final cardColors = c.isDark
+            ? const [Color(0xFF172236), Color(0xFF1E293B)]
+            : const [Color(0xFFFFFFFF), Color(0xFFF8FAFC)];
 
         return Container(
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFF172236), Color(0xFF1E293B)],
+              colors: cardColors,
             ),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: _musicService.isPlaying
-                  ? kAccentTeal.withValues(alpha: 0.45)
-                  : const Color(0xFF334155),
+                  ? c.accentTeal.withValues(alpha: 0.45)
+                  : c.border,
             ),
-            boxShadow: const [
+            boxShadow: [
               BoxShadow(
-                color: Color(0x3D000000),
+                color: c.isDark ? const Color(0x3D000000) : const Color(0x140F172A),
                 blurRadius: 14,
-                offset: Offset(0, 5),
+                offset: const Offset(0, 5),
               ),
             ],
           ),
@@ -4289,96 +4310,102 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  InkWell(
-                    onTap: () => _switchToView('music'),
-                    borderRadius: BorderRadius.circular(14),
-                    child: MediaArtworkWidget(
-                      filePath: song.filePath,
-                      isVideo: false,
-                      width: 64,
-                      height: 64,
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () => _switchToView('music'),
                       borderRadius: BorderRadius.circular(14),
-                      fit: BoxFit.cover,
-                      fallbackColor: const Color(0xFF0F172A),
-                      iconColor: kAccentTeal,
+                      child: MediaArtworkWidget(
+                        filePath: song.filePath,
+                        isVideo: false,
+                        width: 64,
+                        height: 64,
+                        borderRadius: BorderRadius.circular(14),
+                        fit: BoxFit.cover,
+                        fallbackColor: c.surfaceHigh,
+                        iconColor: c.accentTeal,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
-                    child: InkWell(
-                      onTap: () => _switchToView('music'),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            song.displayTitle,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              height: 1.22,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () => _switchToView('music'),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              song.displayTitle,
+                              style: TextStyle(
+                                color: c.textPrimary,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                height: 1.22,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${song.displayArtist}${song.displayAlbum.isNotEmpty && song.displayAlbum != "Unknown Album" ? " · ${song.displayAlbum}" : ""}',
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.72),
-                              fontSize: 12.5,
+                            const SizedBox(height: 4),
+                            Text(
+                              '${song.displayArtist}${song.displayAlbum.isNotEmpty && song.displayAlbum != "Unknown Album" ? " · ${song.displayAlbum}" : ""}',
+                              style: TextStyle(
+                                color: c.textMuted,
+                                fontSize: 12.5,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              if (song.formatBadge.isNotEmpty) ...[
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: kAccentTeal.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(5),
-                                    border: Border.all(color: kAccentTeal.withValues(alpha: 0.35)),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                if (song.formatBadge.isNotEmpty) ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: c.accentTeal.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(5),
+                                      border: Border.all(color: c.accentTeal.withValues(alpha: 0.35)),
+                                    ),
+                                    child: Text(
+                                      song.formatBadge,
+                                      style: TextStyle(
+                                        color: c.accentTeal,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.4,
+                                      ),
+                                    ),
                                   ),
+                                  const SizedBox(width: 8),
+                                ],
+                                MusicVisualizerBars(
+                                  isPlaying: _musicService.isPlaying,
+                                  color: c.accentTeal,
+                                  height: 12,
+                                  barWidth: 2.5,
+                                  spacing: 2,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
                                   child: Text(
-                                    song.formatBadge,
-                                    style: const TextStyle(
-                                      color: kAccentTeal,
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.4,
+                                    '${_homeClock(posMs)} / ${_homeClock(durMs)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: c.textSubtle,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
                               ],
-                              MusicVisualizerBars(
-                                isPlaying: _musicService.isPlaying,
-                                color: kAccentTeal,
-                                height: 12,
-                                barWidth: 2.5,
-                                spacing: 2,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '${_homeClock(posMs)} / ${_homeClock(durMs)}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.55),
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -4386,7 +4413,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Colors.white38, size: 18),
+                        icon: Icon(Icons.close_rounded, color: c.textSubtle, size: 18),
                         constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                         padding: EdgeInsets.zero,
                         tooltip: 'Stop & close',
@@ -4399,7 +4426,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                       ),
                       const SizedBox(height: 4),
                       IconButton(
-                        icon: const Icon(Icons.open_in_full_rounded, color: Colors.white54, size: 16),
+                        icon: Icon(Icons.open_in_full_rounded, color: c.textMuted, size: 16),
                         constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                         padding: EdgeInsets.zero,
                         tooltip: 'Open Music Player',
@@ -4411,13 +4438,13 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
               ),
               const SizedBox(height: 4),
               SliderTheme(
-                data: const SliderThemeData(
+                data: SliderThemeData(
                   trackHeight: 3,
-                  thumbShape: RoundSliderThumbShape(enabledThumbRadius: 5),
-                  overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
-                  activeTrackColor: kAccentTeal,
-                  inactiveTrackColor: Color(0xFF334155),
-                  thumbColor: kAccentTeal,
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                  activeTrackColor: c.accentTeal,
+                  inactiveTrackColor: c.surfaceHigh,
+                  thumbColor: c.accentTeal,
                 ),
                 child: Slider(
                   value: sliderVal,
@@ -4433,14 +4460,14 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   IconButton(
                     icon: Icon(
                       isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                      color: isFav ? const Color(0xFFF472B6) : Colors.white60,
+                      color: isFav ? const Color(0xFFF472B6) : c.textMuted,
                       size: 20,
                     ),
                     tooltip: 'Favourite',
                     onPressed: () => _musicService.toggleFavorite(song.id),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.skip_previous_rounded, color: Colors.white70, size: 26),
+                    icon: Icon(Icons.skip_previous_rounded, color: c.textSecondary, size: 26),
                     tooltip: 'Previous',
                     onPressed: () => _musicService.previousSong(),
                   ),
@@ -4449,19 +4476,19 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                       _musicService.isPlaying
                           ? Icons.pause_circle_filled_rounded
                           : Icons.play_circle_filled_rounded,
-                      color: kAccentTeal,
+                      color: c.accentTeal,
                       size: 40,
                     ),
                     tooltip: _musicService.isPlaying ? 'Pause' : 'Play',
                     onPressed: () => _musicService.togglePlayPause(),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.skip_next_rounded, color: Colors.white70, size: 26),
+                    icon: Icon(Icons.skip_next_rounded, color: c.textSecondary, size: 26),
                     tooltip: 'Next',
                     onPressed: () => _musicService.nextSong(),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.queue_music_rounded, color: Colors.white60, size: 21),
+                    icon: Icon(Icons.queue_music_rounded, color: c.textMuted, size: 21),
                     tooltip: 'Queue',
                     onPressed: _showMiniPlayerQueue,
                   ),
@@ -4475,6 +4502,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   }
 
   Widget _buildHomeVideoPlayerCard(String videoPath) {
+    final c = MakawColors.of(context);
     return AnimatedBuilder(
       animation: _videoService,
       builder: (_, __) {
@@ -4487,25 +4515,44 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
             : _videoService.videoDuration(videoPath);
         final progress = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : _videoService.resumeProgress(videoPath);
         final isPlaying = _videoService.isVideoPlaying && _videoService.activeVideoPath == videoPath;
+        final cardColors = c.isDark
+            ? const [Color(0xFF192038), Color(0xFF1E293B)]
+            : const [Color(0xFFFFFFFF), Color(0xFFF8FAFC)];
+
+        void openSafe() {
+          if (!File(videoPath).existsSync()) {
+            setState(() {
+              _videoService.clearResume(videoPath);
+              if (_videoService.activeVideoPath == videoPath) {
+                _videoService.stopActiveVideo();
+              }
+              _dismissedHomeItems.add('video_tile_$videoPath');
+            });
+            _persistDismissedHomeItems();
+            _showToast('Video file was moved or deleted');
+            return;
+          }
+          _openFile(videoPath, fromHome: true);
+        }
 
         return Container(
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFF192038), Color(0xFF1E293B)],
+              colors: cardColors,
             ),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: isPlaying
-                  ? const Color(0xFF818CF8).withValues(alpha: 0.45)
-                  : const Color(0xFF334155),
+                  ? c.accentIndigo.withValues(alpha: 0.45)
+                  : c.border,
             ),
-            boxShadow: const [
+            boxShadow: [
               BoxShadow(
-                color: Color(0x3D000000),
+                color: c.isDark ? const Color(0x3D000000) : const Color(0x140F172A),
                 blurRadius: 14,
-                offset: Offset(0, 5),
+                offset: const Offset(0, 5),
               ),
             ],
           ),
@@ -4515,51 +4562,58 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
             children: [
               Row(
                 children: [
-                  InkWell(
-                    onTap: () => _openFile(videoPath, fromHome: true),
-                    borderRadius: BorderRadius.circular(12),
-                    child: MediaArtworkWidget(
-                      filePath: videoPath,
-                      isVideo: true,
-                      width: 64,
-                      height: 64,
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: openSafe,
                       borderRadius: BorderRadius.circular(12),
-                      fit: BoxFit.cover,
-                      fallbackColor: const Color(0xFF0F172A),
-                      iconColor: const Color(0xFF818CF8),
+                      child: MediaArtworkWidget(
+                        filePath: videoPath,
+                        isVideo: true,
+                        width: 64,
+                        height: 64,
+                        borderRadius: BorderRadius.circular(12),
+                        fit: BoxFit.cover,
+                        fallbackColor: c.surfaceHigh,
+                        iconColor: c.accentIndigo,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
-                    child: InkWell(
-                      onTap: () => _openFile(videoPath, fromHome: true),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            title,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: openSafe,
+                        borderRadius: BorderRadius.circular(8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                color: c.textPrimary,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            dur > 0
-                                ? '${isPlaying ? "Playing" : "Continue watching"} · ${_homeClock(pos)} / ${_homeClock(dur)}'
-                                : 'Continue watching · ${_homeClock(pos)}',
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.68),
-                              fontSize: 12,
+                            const SizedBox(height: 4),
+                            Text(
+                              dur > 0
+                                  ? '${isPlaying ? "Playing" : "Continue watching"} · ${_homeClock(pos)} / ${_homeClock(dur)}'
+                                  : 'Continue watching · ${_homeClock(pos)}',
+                              style: TextStyle(
+                                color: c.textMuted,
+                                fontSize: 12,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -4568,7 +4622,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                       isPlaying
                           ? Icons.pause_circle_filled_rounded
                           : Icons.play_circle_filled_rounded,
-                      color: const Color(0xFF818CF8),
+                      color: c.accentIndigo,
                       size: 38,
                     ),
                     constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
@@ -4578,13 +4632,13 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                       if (_videoService.activeVideoPath == videoPath && _videoService.onTogglePlayback != null) {
                         _videoService.toggleActiveVideoPlayPause();
                       } else {
-                        _openFile(videoPath, fromHome: true);
+                        openSafe();
                       }
                     },
                   ),
                   const SizedBox(width: 4),
                   IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Colors.white38, size: 18),
+                    icon: Icon(Icons.close_rounded, color: c.textSubtle, size: 18),
                     constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                     padding: EdgeInsets.zero,
                     tooltip: 'Dismiss',
@@ -4605,8 +4659,8 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   borderRadius: BorderRadius.circular(3),
                   child: LinearProgressIndicator(
                     value: progress,
-                    backgroundColor: const Color(0xFF334155),
-                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF818CF8)),
+                    backgroundColor: c.surfaceHigh,
+                    valueColor: AlwaysStoppedAnimation<Color>(c.accentIndigo),
                     minHeight: 3,
                   ),
                 ),
@@ -5246,16 +5300,17 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setDlgState) {
+            final c = MakawColors.of(ctx);
             return AlertDialog(
-              backgroundColor: kSurfaceElevated,
-              title: Text('Clear Browsing Data', style: TextStyle(color: Colors.white, fontSize: 18)),
+              backgroundColor: c.popupBg,
+              title: Text('Clear Browsing Data', style: TextStyle(color: c.textPrimary, fontSize: 18)),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   CheckboxListTile(
                     value: clearHistory,
                     onChanged: (v) => setDlgState(() => clearHistory = v ?? false),
-                    title: Text('Browsing history', style: TextStyle(color: Colors.white, fontSize: 14)),
+                    title: Text('Browsing history', style: TextStyle(color: c.textPrimary, fontSize: 14)),
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
                     activeColor: kAccentTeal,
@@ -5263,7 +5318,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   CheckboxListTile(
                     value: clearCookies,
                     onChanged: (v) => setDlgState(() => clearCookies = v ?? false),
-                    title: Text('Cookies and site data', style: TextStyle(color: Colors.white, fontSize: 14)),
+                    title: Text('Cookies and site data', style: TextStyle(color: c.textPrimary, fontSize: 14)),
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
                     activeColor: kAccentTeal,
@@ -5271,7 +5326,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   CheckboxListTile(
                     value: clearCache,
                     onChanged: (v) => setDlgState(() => clearCache = v ?? false),
-                    title: Text('Cached images and files', style: TextStyle(color: Colors.white, fontSize: 14)),
+                    title: Text('Cached images and files', style: TextStyle(color: c.textPrimary, fontSize: 14)),
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
                     activeColor: kAccentTeal,
@@ -5281,7 +5336,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(ctx).pop(),
-                  child: Text('Cancel', style: TextStyle(color: kTextSecondary)),
+                  child: Text('Cancel', style: TextStyle(color: c.textMuted)),
                 ),
                 TextButton(
                   onPressed: () async {
@@ -5298,7 +5353,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                     }
                     _showToast('Browsing data cleared');
                   },
-                  child: Text('Clear', style: TextStyle(color: kDanger)),
+                  child: const Text('Clear', style: TextStyle(color: kDanger)),
                 ),
               ],
             );
@@ -5311,35 +5366,39 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   void _showBookmarksDialog() {
     showDialog(
       context: context,
-      builder: (ctx2) => AlertDialog(
-        backgroundColor: kSurfaceElevated,
-        title: Text('Bookmarks', style: TextStyle(color: Colors.white)),
-        content: _shortcuts.isEmpty
-            ? Text('No bookmarks', style: TextStyle(color: kTextSecondary))
-            : SizedBox(
-                width: double.minPositive,
-                child: ListView(
-                  shrinkWrap: true,
-                  children: _shortcuts.map((s) => ListTile(
-                    title: Text(s.$1, style: TextStyle(color: Colors.white)),
-                    subtitle: Text(s.$2, style: TextStyle(color: kTextSecondary, fontSize: 11)),
-                    onTap: () { Navigator.of(ctx2).pop(); _navigateOrOpenNewTab(s.$2); },
-                  )).toList(),
+      builder: (ctx2) {
+        final c = MakawColors.of(ctx2);
+        return AlertDialog(
+          backgroundColor: c.popupBg,
+          title: Text('Bookmarks', style: TextStyle(color: c.textPrimary)),
+          content: _shortcuts.isEmpty
+              ? Text('No bookmarks', style: TextStyle(color: c.textMuted))
+              : SizedBox(
+                  width: double.minPositive,
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: _shortcuts.map((s) => ListTile(
+                      title: Text(s.$1, style: TextStyle(color: c.textPrimary)),
+                      subtitle: Text(s.$2, style: TextStyle(color: c.textMuted, fontSize: 11)),
+                      onTap: () { Navigator.of(ctx2).pop(); _navigateOrOpenNewTab(s.$2); },
+                    )).toList(),
+                  ),
                 ),
-              ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx2).pop(), child: Text('Close', style: TextStyle(color: kTextSecondary))),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx2).pop(), child: Text('Close', style: TextStyle(color: c.textMuted))),
+          ],
+        );
+      },
     );
   }
 
   // ─── Browser Content ──────────────────────────────────────────────────────
 
   Widget _buildBrowserContent() {
+    final c = MakawColors.of(context);
     final showDesktopChrome = _usesDesktopBrowser && !_isFullscreen && !_isRootHomeSurface;
     Widget surface = _isBrowserNewTab
-        ? ColoredBox(color: kSurfaceBase, child: _buildBrowserNewTabSurface())
+        ? ColoredBox(color: _isIncognitoActive ? kIncognitoBg : c.bg, child: _buildBrowserNewTabSurface())
         : _buildBrowsingSurface();
     // Populated tabs stay mounted under every browser sub-surface:
     // switching newTab/browsing never destroys/recreates platform views.
@@ -5388,9 +5447,10 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
 
   /// Desktop-only horizontal tab strip (Chrome/Edge style). Hidden on mobile.
   Widget _buildDesktopTabStrip() {
+    final c = MakawColors.of(context);
     final inc = _isIncognitoActive;
-    final bg = inc ? kIncognitoBg : const Color(0xFF0B1120);
-    final hairline = inc ? kIncognitoInput : const Color(0xFF1C2940);
+    final bg = inc ? kIncognitoBg : (c.isDark ? const Color(0xFF0B1120) : const Color(0xFFE2E8F0));
+    final hairline = inc ? kIncognitoInput : c.border;
     return SizedBox(
       height: 40,
       child: Stack(
@@ -5417,7 +5477,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   ),
                 ),
                 IconButton(
-                  icon: Icon(Icons.add_rounded, color: inc ? kIncognitoAccent : Colors.white70, size: 20),
+                  icon: Icon(Icons.add_rounded, color: inc ? kIncognitoAccent : c.textMuted, size: 20),
                   tooltip: 'New tab',
                   onPressed: () => _createBrowserTab(incognito: _isIncognitoActive),
                 ),
@@ -5449,15 +5509,16 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   }
 
 Widget _buildDesktopTabChip(BrowserTab tab) {
+    final c = MakawColors.of(context);
     final active = tab.id == _activeBrowserTabId;
     final inc = _isIncognitoActive;
     // Active tab flows into the page below (Chrome behavior): full strip height,
     // content-colored, no bottom rounding, breaks the hairline underneath it.
     final topPad = active ? 0.0 : 4.0;
-    final fg = inc ? Colors.white : Colors.white.withValues(alpha: 0.85);
+    final fg = inc ? Colors.white : c.textPrimary;
     final tabBg = active
-        ? (inc ? kIncognitoBg : kSurfaceBase)
-        : (inc ? kIncognitoInput : const Color(0xFF16263F));
+        ? (inc ? kIncognitoBg : c.bg)
+        : (inc ? kIncognitoInput : (c.isDark ? const Color(0xFF16263F) : const Color(0xFFCBD5E1)));
     return Padding(
       padding: EdgeInsets.only(top: topPad, right: 4),
       child: InkWell(
@@ -5475,7 +5536,7 @@ Widget _buildDesktopTabChip(BrowserTab tab) {
               Icon(
                 inc ? Icons.visibility_off : (tab.url.isEmpty ? Icons.add_rounded : Icons.public_rounded),
                 size: 13,
-                color: inc ? kIncognitoAccent : Colors.white54,
+                color: inc ? kIncognitoAccent : c.textMuted,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -5489,7 +5550,7 @@ Widget _buildDesktopTabChip(BrowserTab tab) {
 TappableIcon(
                 icon: Icons.close_rounded,
                 iconSize: 14,
-                color: Colors.white38,
+                color: inc ? Colors.white54 : c.textSubtle,
                 onTap: () => _closeBrowserTab(tab.id),
                 tooltip: 'Close tab',
                 target: 30,
@@ -5778,7 +5839,8 @@ TappableIcon(
     if (inProgressVideo != null &&
         !_videoService.isPrivatePath(inProgressVideo) &&
         !showVideoWidget &&
-        !_dismissedHomeItems.contains('video_$inProgressVideo')) {
+        !_dismissedHomeItems.contains('video_$inProgressVideo') &&
+        File(inProgressVideo).existsSync()) {
       final item = HomeActivityItem(
         id: 'video_$inProgressVideo',
         title: p.basename(inProgressVideo),
@@ -6265,13 +6327,14 @@ TappableIcon(
         final list = List<(String, String)>.from(_shortcuts);
         return StatefulBuilder(
           builder: (_, setDialogState) {
+            final c = MakawColors.of(ctx);
             return AlertDialog(
-              backgroundColor: kSurfaceElevated,
-              title: Text('Edit Shortcuts', style: TextStyle(color: Colors.white)),
+              backgroundColor: c.popupBg,
+              title: Text('Edit Shortcuts', style: TextStyle(color: c.textPrimary)),
               content: SizedBox(
                 width: double.maxFinite,
                 child: list.isEmpty
-                    ? Text('No shortcuts. Tap + to add one.', style: TextStyle(color: kTextSecondary))
+                    ? Text('No shortcuts. Tap + to add one.', style: TextStyle(color: c.textMuted))
                     : ListView.builder(
                         shrinkWrap: true,
                         itemCount: list.length,
@@ -6279,10 +6342,10 @@ TappableIcon(
                           final item = list[i];
                           return ListTile(
                             dense: true,
-                            title: Text(item.$1, style: TextStyle(color: Colors.white, fontSize: 14)),
-                            subtitle: Text(item.$2, style: TextStyle(color: kTextSecondary, fontSize: 12)),
+                            title: Text(item.$1, style: TextStyle(color: c.textPrimary, fontSize: 14)),
+                            subtitle: Text(item.$2, style: TextStyle(color: c.textMuted, fontSize: 12)),
                             trailing: IconButton(
-                              icon: Icon(Icons.delete_outline, color: Color(0xFFEF4444), size: 18),
+                              icon: const Icon(Icons.delete_outline, color: Color(0xFFEF4444), size: 18),
                               onPressed: () {
                                 setDialogState(() => list.removeAt(i));
                               },
@@ -6293,8 +6356,8 @@ TappableIcon(
               ),
               actions: [
                 TextButton.icon(
-                  icon: Icon(Icons.add, color: kAccentTeal, size: 18),
-                  label: Text('Add', style: TextStyle(color: kAccentTeal)),
+                  icon: Icon(Icons.add, color: c.accentTeal, size: 18),
+                  label: Text('Add', style: TextStyle(color: c.accentTeal)),
                   onPressed: () => _showAddShortcutDialog(ctx, list, setDialogState),
                 ),
                 TextButton(
@@ -6302,11 +6365,11 @@ TappableIcon(
                     result = list;
                     Navigator.of(ctx).pop();
                   },
-                  child: Text('Save', style: TextStyle(color: kAccentTeal)),
+                  child: Text('Save', style: TextStyle(color: c.accentTeal)),
                 ),
                 TextButton(
                   onPressed: () => Navigator.of(ctx).pop(),
-                  child: Text('Cancel', style: TextStyle(color: kTextSecondary)),
+                  child: Text('Cancel', style: TextStyle(color: c.textMuted)),
                 ),
               ],
             );
@@ -6331,51 +6394,54 @@ TappableIcon(
     final urlCtrl = TextEditingController();
     final added = await showDialog<bool>(
       context: parentCtx,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceElevated,
-        title: Text('Add Shortcut', style: TextStyle(color: Colors.white)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              style: TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: 'Name',
-                labelStyle: TextStyle(color: kTextSecondary),
-                enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
-                focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kAccentTeal)),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.popupBg,
+          title: Text('Add Shortcut', style: TextStyle(color: c.textPrimary)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                style: TextStyle(color: c.textPrimary),
+                decoration: InputDecoration(
+                  labelText: 'Name',
+                  labelStyle: TextStyle(color: c.textMuted),
+                  enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: c.border)),
+                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: c.accentTeal)),
+                ),
               ),
-            ),
-            SizedBox(height: 16),
-            TextField(
-              controller: urlCtrl,
-              style: TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: 'URL',
-                labelStyle: TextStyle(color: kTextSecondary),
-                enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
-                focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kAccentTeal)),
+              const SizedBox(height: 16),
+              TextField(
+                controller: urlCtrl,
+                style: TextStyle(color: c.textPrimary),
+                decoration: InputDecoration(
+                  labelText: 'URL',
+                  labelStyle: TextStyle(color: c.textMuted),
+                  enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: c.border)),
+                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: c.accentTeal)),
+                ),
               ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text('Cancel', style: TextStyle(color: kTextSecondary)),
+            ],
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: kAccentTeal),
-            onPressed: () {
-              if (nameCtrl.text.isNotEmpty && urlCtrl.text.isNotEmpty) {
-                Navigator.of(ctx).pop(true);
-              }
-            },
-            child: Text('Add', style: TextStyle(color: Colors.white)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text('Cancel', style: TextStyle(color: c.textMuted)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: kAccentTeal, foregroundColor: Colors.white),
+              onPressed: () {
+                if (nameCtrl.text.isNotEmpty && urlCtrl.text.isNotEmpty) {
+                  Navigator.of(ctx).pop(true);
+                }
+              },
+              child: const Text('Add'),
           ),
         ],
-      ),
+        );
+      },
     );
     if (added == true) {
       setDialogState(() => list.add((nameCtrl.text, urlCtrl.text)));
@@ -6599,6 +6665,15 @@ TappableIcon(
     final title = filePath.split('\\').last.split('/').last;
 
     if (['mp4', 'mkv', 'webm', 'avi', 'mov', 'flv', 'wmv', '3gp'].contains(ext)) {
+      final isRemote = filePath.startsWith('http://') || filePath.startsWith('https://');
+      if (!isRemote && !File(filePath).existsSync()) {
+        _videoService.clearResume(filePath);
+        if (_videoService.activeVideoPath == filePath) {
+          _videoService.stopActiveVideo();
+        }
+        _showToast('Video file was moved or deleted');
+        return;
+      }
       if (seedParent) {
         _pendingMediaCategory = MediaCategory.video;
         _seedParentToolUnderViewer('media');
@@ -8241,23 +8316,24 @@ TappableIcon(
   // ─── Sniffer Tab ────────────────────────────────────────────────────────────
 
   Widget _buildSnifferTab() {
+    final c = MakawColors.of(context);
     final source = _activeBrowserTab;
     final items = _tabMedia[source.id] ?? <MediaItem>[];
     return Column(
       children: [
         Container(
-          padding: EdgeInsets.all(12),
-          color: kSurfaceElevated,
+          padding: const EdgeInsets.all(12),
+          color: c.surface,
           child: Row(
             children: [
               Icon(
                 source.incognito ? Icons.lock_outline_rounded : Icons.wifi_tethering,
                 color: source.incognito ? const Color(0xFFA78BFA) : kPrimaryBlue,
               ),
-              SizedBox(width: 8),
+              const SizedBox(width: 8),
               Text(
                 source.incognito ? 'Private Media Detector' : 'Media Detector',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: c.textPrimary),
               ),
               Spacer(),
               if (items.isNotEmpty) ...[
@@ -8359,15 +8435,18 @@ TappableIcon(
                                         filename: item.title.isNotEmpty ? item.title : null,
                                       );
                                     },
-                                    child: Container(
-                                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: Color(0xFF374151),
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(color: Color(0xFF4B5563), width: 0.5),
-                                      ),
-                                      child: Text(f.label, style: TextStyle(fontSize: 10, color: Color(0xFF93C5FD))),
-                                    ),
+                                    child: Builder(builder: (chipCtx) {
+                                      final c = MakawColors.of(chipCtx);
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: c.surfaceHigh,
+                                          borderRadius: BorderRadius.circular(4),
+                                          border: Border.all(color: c.borderStrong, width: 0.5),
+                                        ),
+                                        child: Text(f.label, style: TextStyle(fontSize: 10, color: c.accent)),
+                                      );
+                                    }),
                                   );
                                 }).toList(),
                               ),
@@ -8386,14 +8465,15 @@ TappableIcon(
   // ─── Snippets Tab ───────────────────────────────────────────────────────────
 
   Widget _buildSnippetsTab() {
+    final c = MakawColors.of(context);
     final filtered = _snippetSearch.isEmpty
         ? _snippets
         : _snippets.where((s) => s['name']!.toLowerCase().contains(_snippetSearch.toLowerCase())).toList();
     return Column(
       children: [
         Container(
-          padding: EdgeInsets.all(8),
-          color: kSurfaceElevated,
+          padding: const EdgeInsets.all(8),
+          color: c.surface,
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search snippets...',
@@ -8454,8 +8534,8 @@ TappableIcon(
               final lang = p['language'] ?? 'javascript';
               final updated = p['updated_at'] ?? '';
               return Card(
-                color: kSurfaceElevated,
-                margin: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                color: MakawColors.of(ctx).surface,
+                margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 child: ListTile(
                   leading: Icon(Icons.insert_drive_file, color: kPrimaryBlue),
                   title: Text(name, style: TextStyle(fontSize: 14)),
@@ -8508,42 +8588,48 @@ TappableIcon(
           Row(children: [
             Expanded(child: DropdownButton<String>(
               value: _currentBranch.isEmpty ? null : _currentBranch,
-              hint: Text('Branch', style: TextStyle(fontSize: 13)),
+              hint: const Text('Branch', style: TextStyle(fontSize: 13)),
               isExpanded: true,
-              style: TextStyle(fontSize: 13, color: Colors.white),
-              dropdownColor: kSurfaceElevated,
-              items: _branches.map((b) => DropdownMenuItem(value: b, child: Text(b, style: TextStyle(fontSize: 13)))).toList(),
+              style: TextStyle(fontSize: 13, color: MakawColors.of(context).textPrimary),
+              dropdownColor: MakawColors.of(context).surface,
+              items: _branches.map((b) => DropdownMenuItem(value: b, child: Text(b, style: const TextStyle(fontSize: 13)))).toList(),
               onChanged: (b) => _gitCheckout(b!),
             )),
-            IconButton(icon: Icon(Icons.refresh, size: 18), onPressed: _refreshBranches),
+            IconButton(icon: const Icon(Icons.refresh, size: 18), onPressed: _refreshBranches),
           ]),
           _smallBtn('Merge Current Branch', () => _gitMerge(_currentBranch)),
-          SizedBox(height: 6),
+          const SizedBox(height: 6),
           // Conflicts
           if (_conflictedFiles.isNotEmpty)
             Container(
-              padding: EdgeInsets.all(6),
+              padding: const EdgeInsets.all(6),
               color: Colors.red[900],
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('CONFLICTS:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  const Text('CONFLICTS:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.white)),
                   ..._conflictedFiles.map((f) => TextButton(
                     onPressed: () => _showConflictResolver(f),
-                    child: Text(f, style: TextStyle(color: Colors.white, fontSize: 12)),
+                    child: Text(f, style: const TextStyle(color: Colors.white, fontSize: 12)),
                   )),
                 ],
               ),
             ),
-          SizedBox(height: 6),
+          const SizedBox(height: 6),
           // Output
-          Text('Output:', style: TextStyle(color: Colors.grey, fontSize: 11)),
+          Text('Output:', style: TextStyle(color: MakawColors.of(context).textMuted, fontSize: 11)),
           Expanded(
             child: Container(
-              padding: EdgeInsets.all(6),
-              decoration: BoxDecoration(color: kSurfaceBase, border: Border.all(color: kSurfaceBorder)),
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: MakawColors.of(context).surfaceAlt,
+                border: Border.all(color: MakawColors.of(context).borderStrong),
+              ),
               child: SingleChildScrollView(
-                child: SelectableText(_gitOutput, style: TextStyle(fontFamily: 'monospace', fontSize: 10, color: Color(0xFFE2E8F0))),
+                child: SelectableText(
+                  _gitOutput,
+                  style: TextStyle(fontFamily: 'monospace', fontSize: 10, color: MakawColors.of(context).textPrimary),
+                ),
               ),
             ),
           ),

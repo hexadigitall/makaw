@@ -217,3 +217,82 @@ class MakawTheme {
     );
   }
 }
+
+/// Unified light/dark color tokens shared across all app surfaces (`ST1`).
+@immutable
+class MakawColors {
+  final bool isDark;
+  final Color bg;
+  final Color surface;
+  final Color surfaceAlt;
+  final Color surfaceHigh;
+  final Color popupBg;
+  final Color border;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textMuted;
+  final Color textSubtle;
+  final Color accent;
+  final Color accentIndigo;
+  final Color accentTeal;
+
+  const MakawColors({
+    required this.isDark,
+    required this.bg,
+    required this.surface,
+    required this.surfaceAlt,
+    required this.surfaceHigh,
+    required this.popupBg,
+    required this.border,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textMuted,
+    required this.textSubtle,
+    required this.accent,
+    required this.accentIndigo,
+    required this.accentTeal,
+  });
+
+  static const dark = MakawColors(
+    isDark: true,
+    bg: Color(0xFF0F172A),
+    surface: MakawTheme.darkSurface,
+    surfaceAlt: Color(0xFF131B2E),
+    surfaceHigh: Color(0xFF334155),
+    popupBg: MakawTheme.darkPopupBg,
+    border: Color(0x14FFFFFF),
+    textPrimary: Colors.white,
+    textSecondary: Color(0xFFE2E8F0),
+    textMuted: MakawTheme.darkMutedText,
+    textSubtle: Colors.white54,
+    accent: MakawTheme.brandSky,
+    accentIndigo: MakawTheme.brandIndigoLight,
+    accentTeal: MakawTheme.brandTeal,
+  );
+
+  static const light = MakawColors(
+    isDark: false,
+    bg: MakawTheme.lightBg,
+    surface: MakawTheme.lightSurface,
+    surfaceAlt: Color(0xFFF8FAFC),
+    surfaceHigh: Color(0xFFE2E8F0),
+    popupBg: MakawTheme.lightSurface,
+    border: MakawTheme.lightBorder,
+    textPrimary: Color(0xFF0F172A),
+    textSecondary: Color(0xFF1E293B),
+    textMuted: MakawTheme.lightMutedText,
+    textSubtle: Color(0xFF64748B),
+    accent: MakawTheme.brandSkyDark,
+    accentIndigo: MakawTheme.brandIndigo,
+    accentTeal: Color(0xFF0F766E),
+  );
+
+  Color get borderStrong =>
+      isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1);
+  Color get divider =>
+      isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+
+  static MakawColors of(BuildContext context) {
+    return Theme.of(context).brightness == Brightness.dark ? dark : light;
+  }
+}

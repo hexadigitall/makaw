@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../data/services/image_viewer_service.dart';
 import '../../../../app/providers/service_providers.dart';
+import '../../../../core/theme/makaw_theme.dart';
 
 class ImageViewerWidget extends ConsumerStatefulWidget {
   const ImageViewerWidget({super.key});
@@ -18,10 +19,11 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   ImageFileInfo? _viewerImage;
   bool _selectMode = false;
   final Set<int> _selectedIds = {};
-  final _kDark = const Color(0xFF0F0F1A);
   final _kAccent = const Color(0xFF818CF8);
-  final _kMuted = const Color(0xFF666680);
-  final _kCard = const Color(0xFF1A1A2E);
+  MakawColors get _c => MakawColors.of(context);
+  Color get _kDark => _c.bg;
+  Color get _kMuted => _c.textMuted;
+  Color get _kCard => _c.surface;
 
   ImageViewerService? _boundService;
   ImageViewerService get _service => _boundService ?? ref.read(imageViewerServiceProvider) ?? ImageViewerService();
@@ -69,9 +71,10 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
 
     return AppBar(
       backgroundColor: _kDark,
-      title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+      foregroundColor: _c.textPrimary,
+      title: Text(title, style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
       leading: IconButton(
-        icon: const Icon(Icons.arrow_back, color: Colors.white),
+        icon: Icon(Icons.arrow_back, color: _c.textPrimary),
         tooltip: 'Back',
         onPressed: () {
           // One-step back: folder contents → folders list, then pop to hub.
@@ -93,7 +96,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
           ),
         if (isPhotos || isFolders)
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: Colors.white),
+            icon: Icon(Icons.more_vert, color: _c.textPrimary),
             onSelected: (v) {
               if (v == 'select') setState(() => _selectMode = !_selectMode);
               else if (v == 'trash') setState(() => _page = 'trash');
@@ -107,7 +110,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
           ),
         if (isFav || isTrash)
           IconButton(
-            icon: const Icon(Icons.close, color: Colors.white),
+            icon: Icon(Icons.close, color: _c.textPrimary),
             onPressed: () => setState(() => _page = 'photos'),
           ),
       ],
@@ -117,20 +120,20 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   Widget _buildImageSelectBar(List<ImageFileInfo> scope) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      color: const Color(0xFF1E293B),
+      color: _c.surface,
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+            icon: Icon(Icons.close_rounded, color: _c.textSecondary, size: 20),
             onPressed: () => setState(() {
               _selectMode = false;
               _selectedIds.clear();
             }),
           ),
-          Text('${_selectedIds.length} selected', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+          Text('${_selectedIds.length} selected', style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700, fontSize: 13)),
           const Spacer(),
           IconButton(
-            icon: const Icon(Icons.select_all_rounded, color: Colors.white70, size: 20),
+            icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
             tooltip: 'Select All',
             onPressed: () => setState(() => _selectedIds.addAll(scope.map((e) => e.id))),
           ),
@@ -216,8 +219,9 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
         decoration: BoxDecoration(
           color: active ? _kAccent : _kCard,
           borderRadius: BorderRadius.circular(20),
+          border: active ? null : Border.all(color: _c.border),
         ),
-        child: Text(label, style: TextStyle(color: active ? Colors.black : Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+        child: Text(label, style: TextStyle(color: active ? Colors.black : _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
       ),
     );
   }
@@ -233,10 +237,10 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.photo_library, color: Color(0xFF666680), size: 48),
+                Icon(Icons.photo_library, color: _kMuted, size: 48),
                 const SizedBox(height: 12),
                 Text(_service.isScanning ? 'Scanning...' : 'No images found',
-                    style: const TextStyle(color: Color(0xFF666680))),
+                    style: TextStyle(color: _kMuted)),
               ],
             ),
           ),
@@ -257,14 +261,14 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Text(year, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+              child: Text(year, style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
             ),
             ...monthKeys.map((month) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  child: Text(month, style: const TextStyle(color: Color(0xFF818CF8), fontSize: 13, fontWeight: FontWeight.w500)),
+                  child: Text(month, style: TextStyle(color: _c.accentIndigo, fontSize: 13, fontWeight: FontWeight.w500)),
                 ),
                 _buildImageGrid(months[month]!),
               ],
@@ -353,7 +357,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   // ─── Folders Page ─────────────────────────────────────────────────────────
   Widget _buildFoldersPage() {
     if (_service.folders.isEmpty) {
-      return const Center(child: Text('No folders found', style: TextStyle(color: Color(0xFF666680))));
+      return Center(child: Text('No folders found', style: TextStyle(color: _kMuted)));
     }
     final folders = _service.folders.entries.toList()..sort((a, b) => b.value.length.compareTo(a.value.length));
     return ListView.builder(
@@ -366,29 +370,33 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
           onTap: () => setState(() { _selectedFolder = entry.key; _page = 'folders'; }),
           child: Container(
             margin: const EdgeInsets.only(bottom: 10),
-            decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(
+              color: _kCard,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: _c.border, width: 0.6),
+            ),
             child: Row(
               children: [
                 ClipRRect(
                   borderRadius: const BorderRadius.horizontal(left: Radius.circular(12)),
                   child: Image(image: ResizeImage(FileImage(File(thumb.filePath)), width: 144, height: 144), width: 72, height: 72, fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(width: 72, height: 72, color: _kDark, child: const Icon(Icons.folder, color: Color(0xFF818CF8)))),
+                      errorBuilder: (_, __, ___) => Container(width: 72, height: 72, color: _kDark, child: Icon(Icons.folder, color: _c.accentIndigo))),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(entry.key, style: const TextStyle(color: Colors.white, fontSize: 15), overflow: TextOverflow.ellipsis),
+                      Text(entry.key, style: TextStyle(color: _c.textPrimary, fontSize: 15), overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
                       Text('${entry.value.length} ${entry.value.length == 1 ? 'photo' : 'photos'}',
-                          style: const TextStyle(color: Color(0xFF666680), fontSize: 12)),
+                          style: TextStyle(color: _kMuted, fontSize: 12)),
                     ],
                   ),
                 ),
-                const Padding(
-                  padding: EdgeInsets.only(right: 12),
-                  child: Icon(Icons.chevron_right, color: Color(0xFF666680)),
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Icon(Icons.chevron_right, color: _kMuted),
                 ),
               ],
             ),
@@ -415,40 +423,45 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   Widget _buildViewer() {
     final img = _viewerImage!;
     final isFav = _service.isFavorite(img.id);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black87,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => setState(() => _page = 'photos'),
-        ),
-        title: Text(img.fileName, style: const TextStyle(color: Colors.white, fontSize: 14), overflow: TextOverflow.ellipsis),
-        actions: [
-          IconButton(
-            icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? _kAccent : Colors.white),
-            onPressed: () { _service.toggleFavorite(img.id); setState(() {}); },
+    return Theme(
+      data: MakawTheme.materialDarkTheme,
+      child: Builder(
+        builder: (darkCtx) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black87,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back, color: Colors.white),
+              onPressed: () => setState(() => _page = 'photos'),
+            ),
+            title: Text(img.fileName, style: const TextStyle(color: Colors.white, fontSize: 14), overflow: TextOverflow.ellipsis),
+            actions: [
+              IconButton(
+                icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? _kAccent : Colors.white),
+                onPressed: () { _service.toggleFavorite(img.id); setState(() {}); },
+              ),
+            ],
           ),
-        ],
-      ),
-      body: Center(
-        child: InteractiveViewer(
-          minScale: 1.0, maxScale: 5.0,
-          child: Image.file(File(img.filePath), fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white54, size: 64)),
-        ),
-      ),
-      bottomNavigationBar: Container(
-        color: Colors.black87,
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 8, top: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            _iconBtn(Icons.share, 'Share', () => _shareSheet(img)),
-            _iconBtn(Icons.auto_fix_high, 'Auto', () => _autoSheet(img)),
-            _iconBtn(Icons.edit, 'Edit', () => _editPage(img)),
-            _iconBtn(Icons.delete_outline, 'Trash', () => _trashDialog(img)),
-          ],
+          body: Center(
+            child: InteractiveViewer(
+              minScale: 1.0, maxScale: 5.0,
+              child: Image.file(File(img.filePath), fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white54, size: 64)),
+            ),
+          ),
+          bottomNavigationBar: Container(
+            color: Colors.black87,
+            padding: EdgeInsets.only(bottom: MediaQuery.of(darkCtx).padding.bottom + 8, top: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _iconBtn(Icons.share, 'Share', () => _shareSheet(img)),
+                _iconBtn(Icons.auto_fix_high, 'Auto', () => _autoSheet(img)),
+                _iconBtn(Icons.edit, 'Edit', () => _editPage(img)),
+                _iconBtn(Icons.delete_outline, 'Trash', () => _trashDialog(img)),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -764,7 +777,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   Widget _buildFavoritesPage() {
     final favs = _service.favorites;
     if (favs.isEmpty) {
-      return const Center(child: Text('No favourites yet', style: TextStyle(color: Color(0xFF666680))));
+      return Center(child: Text('No favourites yet', style: TextStyle(color: _kMuted)));
     }
     return GridView.builder(
       padding: const EdgeInsets.all(6),
@@ -780,7 +793,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   Widget _buildTrashPage() {
     final items = _service.trashImages;
     if (items.isEmpty) {
-      return const Center(child: Text('Trash is empty', style: TextStyle(color: Color(0xFF666680))));
+      return Center(child: Text('Trash is empty', style: TextStyle(color: _kMuted)));
     }
     return GridView.builder(
       padding: const EdgeInsets.all(6),

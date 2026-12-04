@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/services/document_service.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/storage/file_recents_service.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/widgets/widgets.dart';
 
 /// Recent Activity section for a Documents ecosystem hub — lists recently
@@ -20,7 +21,6 @@ class RecentActivitySection extends ConsumerStatefulWidget {
 
 class _RecentActivitySectionState extends ConsumerState<RecentActivitySection> {
   List<DocumentFileInfo>? _recents;
-  final _kCard = const Color(0xFF1E293B);
 
   static const _icons = <String, IconData>{
     'pdf': Icons.picture_as_pdf,
@@ -82,6 +82,7 @@ class _RecentActivitySectionState extends ConsumerState<RecentActivitySection> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final recents = _recents;
     if (recents == null) {
       return const Padding(
@@ -94,13 +95,13 @@ class _RecentActivitySectionState extends ConsumerState<RecentActivitySection> {
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Column(
           children: [
-            const Icon(Icons.history, color: Color(0xFF475569), size: 32),
+            Icon(Icons.history, color: c.textSubtle, size: 32),
             const SizedBox(height: 8),
-            const Text('No recent documents yet',
-                style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+            Text('No recent documents yet',
+                style: TextStyle(color: c.textMuted, fontSize: 13)),
             const SizedBox(height: 4),
             Text('Documents you open will appear here.',
-                style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 11)),
+                style: TextStyle(color: c.textSubtle, fontSize: 11)),
           ],
         ),
       );
@@ -113,9 +114,9 @@ class _RecentActivitySectionState extends ConsumerState<RecentActivitySection> {
           children: [
             const Icon(Icons.history, color: Color(0xFF818CF8), size: 18),
             const SizedBox(width: 6),
-            const Expanded(
+            Expanded(
               child: Text('Recent Activity',
-                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  style: TextStyle(color: c.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
             ),
             if (recents.isNotEmpty)
               InkWell(
@@ -126,10 +127,10 @@ class _RecentActivitySectionState extends ConsumerState<RecentActivitySection> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.delete_sweep, color: Color(0xFF94A3B8), size: 15),
+                      Icon(Icons.delete_sweep, color: c.textMuted, size: 15),
                       const SizedBox(width: 4),
-                      const Text('Clear',
-                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontWeight: FontWeight.w600)),
+                      Text('Clear',
+                          style: TextStyle(color: c.textMuted, fontSize: 11, fontWeight: FontWeight.w600)),
                     ],
                   ),
                 ),
@@ -143,6 +144,7 @@ class _RecentActivitySectionState extends ConsumerState<RecentActivitySection> {
   }
 
   Widget _buildTile(DocumentFileInfo doc) {
+    final c = MakawColors.of(context);
     final ext = _ext(doc.filePath);
     final color = _colors[ext] ?? const Color(0xFF94A3B8);
     final icon = _icons[ext] ?? Icons.insert_drive_file;
@@ -150,7 +152,7 @@ class _RecentActivitySectionState extends ConsumerState<RecentActivitySection> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: _kCard,
+        color: c.surface,
         borderRadius: BorderRadius.circular(10),
         clipBehavior: Clip.antiAlias,
         child: ListTile(
@@ -161,10 +163,10 @@ class _RecentActivitySectionState extends ConsumerState<RecentActivitySection> {
             child: Icon(icon, color: color, size: 20),
           ),
           title: Text(doc.fileName,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              style: TextStyle(color: c.textPrimary, fontSize: 13),
               overflow: TextOverflow.ellipsis),
           subtitle: Text('${ext.toUpperCase()} · ${DocumentService.folderDisplayName(doc.folder)}',
-              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+              style: TextStyle(color: c.textMuted, fontSize: 11),
               overflow: TextOverflow.ellipsis),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
@@ -172,12 +174,12 @@ class _RecentActivitySectionState extends ConsumerState<RecentActivitySection> {
               TappableIcon(
                 icon: Icons.close,
                 iconSize: 16,
-                color: const Color(0xFF94A3B8),
+                color: c.textMuted,
                 onTap: () => _remove(doc),
                 tooltip: 'Remove from recents',
                 target: 34,
               ),
-              const Icon(Icons.play_arrow_rounded, color: Color(0xFF94A3B8), size: 20),
+              Icon(Icons.play_arrow_rounded, color: c.textMuted, size: 20),
             ],
           ),
           onTap: () => widget.onOpen(doc),

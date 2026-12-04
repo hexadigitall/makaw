@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../platform/file_exclusion_filter.dart';
 import '../platform/platform_paths.dart';
+import '../theme/makaw_theme.dart';
 
 /// Universal folder picker for Makaw tools.
 ///
@@ -151,12 +152,7 @@ class _MakawFolderPickerPage extends StatefulWidget {
 }
 
 class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
-  static const _bg = Color(0xFF0F172A);
-  static const _surface = Color(0xFF1E293B);
-  static const _border = Color(0xFF334155);
-  static const _accent = Color(0xFF38BDF8);
   static const _teal = Color(0xFF14B8A6);
-  static const _muted = Color(0xFF94A3B8);
 
   late String _currentPath;
   late bool _hasAllFilesAccess;
@@ -281,16 +277,17 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: _surface,
+        backgroundColor: c.surface,
         leading: IconButton(
-          icon: const Icon(Icons.close_rounded, color: Colors.white),
+          icon: Icon(Icons.close_rounded, color: c.textPrimary),
           tooltip: 'Cancel',
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: Text(widget.title, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+        title: Text(widget.title, style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
         actions: [
           IconButton(
             icon: const Icon(Icons.create_new_folder_outlined, color: _teal),
@@ -298,7 +295,7 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
             onPressed: _createNewFolder,
           ),
           IconButton(
-            icon: Icon(_showHidden ? Icons.visibility_rounded : Icons.visibility_off_outlined, color: _muted),
+            icon: Icon(_showHidden ? Icons.visibility_rounded : Icons.visibility_off_outlined, color: c.textMuted),
             tooltip: _showHidden ? 'Hide hidden folders' : 'Show hidden folders',
             onPressed: () {
               setState(() => _showHidden = !_showHidden);
@@ -306,7 +303,7 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.edit_location_alt_outlined, color: _muted),
+            icon: Icon(Icons.edit_location_alt_outlined, color: c.textMuted),
             tooltip: 'Go to Path',
             onPressed: _promptGoToPath,
           ),
@@ -340,7 +337,7 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
           if (_quickRoots.isNotEmpty)
             Container(
               height: 46,
-              color: _surface,
+              color: c.surface,
               child: ListView.separated(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 scrollDirection: Axis.horizontal,
@@ -350,17 +347,21 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
                   final root = _quickRoots[idx];
                   final active = _currentPath == root.path;
                   return ActionChip(
-                    avatar: Icon(root.icon, size: 15, color: active ? Colors.black : _accent),
+                    avatar: Icon(
+                      root.icon,
+                      size: 15,
+                      color: active ? (c.isDark ? Colors.black : Colors.white) : c.accent,
+                    ),
                     label: Text(
                       root.label,
                       style: TextStyle(
-                        color: active ? Colors.black : Colors.white,
+                        color: active ? (c.isDark ? Colors.black : Colors.white) : c.textPrimary,
                         fontSize: 12,
                         fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                       ),
                     ),
-                    backgroundColor: active ? _accent : _bg,
-                    side: BorderSide(color: active ? _accent : _border),
+                    backgroundColor: active ? c.accent : c.bg,
+                    side: BorderSide(color: active ? c.accent : c.borderStrong),
                     onPressed: () => _navigateTo(root.path),
                   );
                 },
@@ -368,18 +369,18 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
             ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: const BoxDecoration(
-              color: Color(0xFF141D2F),
+            decoration: BoxDecoration(
+              color: c.surfaceAlt,
               border: Border(
-                top: BorderSide(color: _border, width: 0.6),
-                bottom: BorderSide(color: _border, width: 0.6),
+                top: BorderSide(color: c.borderStrong, width: 0.6),
+                bottom: BorderSide(color: c.borderStrong, width: 0.6),
               ),
             ),
             child: Row(
               children: [
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  icon: Icon(Icons.arrow_upward_rounded, color: _canGoUp ? Colors.white : const Color(0xFF475569), size: 19),
+                  icon: Icon(Icons.arrow_upward_rounded, color: _canGoUp ? c.textPrimary : c.textSubtle, size: 19),
                   tooltip: 'Parent folder',
                   onPressed: _canGoUp ? _goUp : null,
                 ),
@@ -390,7 +391,7 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
                     reverse: true,
                     child: Text(
                       _currentPath,
-                      style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 12.5, fontFamily: 'monospace'),
+                      style: TextStyle(color: c.textSecondary, fontSize: 12.5, fontFamily: 'monospace'),
                     ),
                   ),
                 ),
@@ -399,7 +400,7 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
           ),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator(color: _accent))
+                ? Center(child: CircularProgressIndicator(color: c.accent))
                 : _error != null
                     ? Center(
                         child: Padding(
@@ -409,7 +410,7 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
                             children: [
                               const Icon(Icons.folder_off_outlined, color: Color(0xFFF87171), size: 42),
                               const SizedBox(height: 12),
-                              Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: _muted, fontSize: 13)),
+                              Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: c.textMuted, fontSize: 13)),
                               const SizedBox(height: 12),
                               if (_canGoUp)
                                 OutlinedButton.icon(
@@ -422,15 +423,15 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
                         ),
                       )
                     : (_dirs.isEmpty && _files.isEmpty)
-                        ? const Center(
+                        ? Center(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.folder_open_rounded, color: Color(0xFF475569), size: 46),
-                                SizedBox(height: 10),
-                                Text('Empty folder', style: TextStyle(color: _muted, fontSize: 14)),
-                                SizedBox(height: 4),
-                                Text('Tap "Use This Folder" below to select it', style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+                                Icon(Icons.folder_open_rounded, color: c.textSubtle, size: 46),
+                                const SizedBox(height: 10),
+                                Text('Empty folder', style: TextStyle(color: c.textMuted, fontSize: 14)),
+                                const SizedBox(height: 4),
+                                Text('Tap "Use This Folder" below to select it', style: TextStyle(color: c.textSubtle, fontSize: 12)),
                               ],
                             ),
                           )
@@ -443,11 +444,11 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
                                   leading: const Icon(Icons.folder_rounded, color: Color(0xFFFBBF24), size: 22),
                                   title: Text(
                                     p.basename(d.path),
-                                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
+                                    style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.w500),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                                  trailing: const Icon(Icons.chevron_right_rounded, color: _muted, size: 20),
+                                  trailing: Icon(Icons.chevron_right_rounded, color: c.textMuted, size: 20),
                                   onTap: () => _navigateTo(d.path),
                                 ),
                               if (_files.isNotEmpty) ...[
@@ -455,17 +456,17 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
                                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                                   child: Text(
                                     'FILES IN THIS FOLDER (${_files.length})',
-                                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 0.6),
+                                    style: TextStyle(color: c.textSubtle, fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 0.6),
                                   ),
                                 ),
                                 for (final f in _files.take(40))
                                   ListTile(
                                     dense: true,
                                     enabled: false,
-                                    leading: const Icon(Icons.insert_drive_file_outlined, color: Color(0xFF475569), size: 19),
+                                    leading: Icon(Icons.insert_drive_file_outlined, color: c.textSubtle, size: 19),
                                     title: Text(
                                       p.basename(f.path),
-                                      style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                                      style: TextStyle(color: c.textSubtle, fontSize: 13),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
@@ -478,9 +479,9 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
             top: false,
             child: Container(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-              decoration: const BoxDecoration(
-                color: _surface,
-                border: Border(top: BorderSide(color: _border, width: 0.7)),
+              decoration: BoxDecoration(
+                color: c.surface,
+                border: Border(top: BorderSide(color: c.borderStrong, width: 0.7)),
               ),
               child: Row(
                 children: [
@@ -489,11 +490,11 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text('Selected folder', style: TextStyle(color: _muted, fontSize: 11)),
+                        Text('Selected folder', style: TextStyle(color: c.textMuted, fontSize: 11)),
                         const SizedBox(height: 2),
                         Text(
                           p.basename(_currentPath).isEmpty ? _currentPath : p.basename(_currentPath),
-                          style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700),
+                          style: TextStyle(color: c.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w700),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -560,16 +561,17 @@ class _FolderNameDialogState extends State<_FolderNameDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return AlertDialog(
-      backgroundColor: const Color(0xFF1E293B),
-      title: const Text('New Folder', style: TextStyle(color: Colors.white, fontSize: 16)),
+      backgroundColor: c.surface,
+      title: Text('New Folder', style: TextStyle(color: c.textPrimary, fontSize: 16)),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             'Inside ${widget.parentPath}',
-            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+            style: TextStyle(color: c.textMuted, fontSize: 11.5),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
@@ -577,16 +579,16 @@ class _FolderNameDialogState extends State<_FolderNameDialog> {
           TextField(
             controller: _ctrl,
             autofocus: true,
-            style: const TextStyle(color: Colors.white, fontSize: 14),
+            style: TextStyle(color: c.textPrimary, fontSize: 14),
             decoration: InputDecoration(
               hintText: 'Folder name',
-              hintStyle: const TextStyle(color: Color(0xFF64748B)),
+              hintStyle: TextStyle(color: c.textSubtle),
               errorText: _validationError,
               filled: true,
-              fillColor: const Color(0xFF0F172A),
+              fillColor: c.bg,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: Color(0xFF334155)),
+                borderSide: BorderSide(color: c.borderStrong),
               ),
             ),
           ),
@@ -595,7 +597,7 @@ class _FolderNameDialogState extends State<_FolderNameDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8))),
+          child: Text('Cancel', style: TextStyle(color: c.textMuted)),
         ),
         ElevatedButton(
           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF14B8A6), foregroundColor: Colors.black),
@@ -633,32 +635,33 @@ class _GoToPathDialogState extends State<_GoToPathDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return AlertDialog(
-      backgroundColor: const Color(0xFF1E293B),
-      title: const Text('Go to Folder Path', style: TextStyle(color: Colors.white, fontSize: 16)),
+      backgroundColor: c.surface,
+      title: Text('Go to Folder Path', style: TextStyle(color: c.textPrimary, fontSize: 16)),
       content: TextField(
         controller: _ctrl,
         autofocus: true,
-        style: const TextStyle(color: Colors.white, fontSize: 13),
+        style: TextStyle(color: c.textPrimary, fontSize: 13),
         decoration: InputDecoration(
           hintText: '/storage/emulated/0/Projects',
-          hintStyle: const TextStyle(color: Color(0xFF64748B)),
+          hintStyle: TextStyle(color: c.textSubtle),
           errorText: _err,
           filled: true,
-          fillColor: const Color(0xFF0F172A),
+          fillColor: c.bg,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: Color(0xFF334155)),
+            borderSide: BorderSide(color: c.borderStrong),
           ),
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8))),
+          child: Text('Cancel', style: TextStyle(color: c.textMuted)),
         ),
         ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF38BDF8), foregroundColor: Colors.black),
+          style: ElevatedButton.styleFrom(backgroundColor: c.accent, foregroundColor: Colors.black),
           onPressed: () {
             final target = _ctrl.text.trim();
             if (target.isEmpty || !Directory(target).existsSync()) {

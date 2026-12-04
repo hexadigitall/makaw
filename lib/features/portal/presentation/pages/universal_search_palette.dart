@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import '../../../../core/theme/makaw_theme.dart';
 
 Future<String> getAppDocsDir() async {
   final dir = await getApplicationDocumentsDirectory();
@@ -157,9 +158,10 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final query = _controller.text.trim();
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: c.bg,
       body: SafeArea(
         child: Column(
           children: [
@@ -175,6 +177,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   }
 
   Widget _buildHeader(BuildContext context) {
+    final c = MakawColors.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
       child: Row(
@@ -182,19 +185,19 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
           Text(
             'Universal Search & Command Palette',
             style: TextStyle(
-              color: Colors.white.withOpacity(0.6),
+              color: c.textSecondary,
               fontSize: 13,
               fontWeight: FontWeight.w500,
             ),
           ),
           const Spacer(),
           IconButton(
-            icon: const Icon(Icons.close, color: Colors.white54, size: 22),
+            icon: Icon(Icons.close, color: c.textMuted, size: 22),
             onPressed: () => Navigator.of(context).pop(),
             tooltip: 'Close',
           ),
           IconButton(
-            icon: const Icon(Icons.travel_explore, color: Colors.white38, size: 22),
+            icon: Icon(Icons.travel_explore, color: c.textSubtle, size: 22),
             onPressed: _scanWorkspace,
             tooltip: 'Scan workspace',
           ),
@@ -204,30 +207,31 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   }
 
   Widget _buildSearchField(BuildContext context) {
+    final c = MakawColors.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
       child: Container(
         height: 56,
         decoration: BoxDecoration(
-          color: const Color(0xFF1E293B),
+          color: c.surface,
           borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: Colors.white.withOpacity(0.1)),
+          border: Border.all(color: c.borderStrong),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
-            const Icon(Icons.search, color: Colors.white54, size: 24),
+            Icon(Icons.search, color: c.textMuted, size: 24),
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
                 controller: _controller,
                 focusNode: _focusNode,
                 autofocus: true,
-                style: const TextStyle(color: Colors.white, fontSize: 16),
+                style: TextStyle(color: c.textPrimary, fontSize: 16),
                 textInputAction: TextInputAction.search,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   hintText: 'Search tools, files, and folders...',
-                  hintStyle: TextStyle(color: Colors.white38, fontSize: 15),
+                  hintStyle: TextStyle(color: c.textSubtle, fontSize: 15),
                   border: InputBorder.none,
                   isDense: true,
                 ),
@@ -245,7 +249,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
             ),
             if (_controller.text.trim().isNotEmpty)
               IconButton(
-                icon: const Icon(Icons.close, color: Colors.white54, size: 20),
+                icon: Icon(Icons.close, color: c.textMuted, size: 20),
                 constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                 onPressed: _controller.clear,
               ),
@@ -311,13 +315,13 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
         const SizedBox(height: 12),
         _buildSectionLabel('Workspace'),
         if (_scanning)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 20),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 20),
             child: Center(
               child: SizedBox(
                 width: 22,
                 height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white38),
+                child: CircularProgressIndicator(strokeWidth: 2, color: MakawColors.of(context).textSubtle),
               ),
             ),
           )
@@ -328,7 +332,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
                   title: e.name,
                   subtitle: e.path,
                   icon: e.isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
-                  accent: e.isDir ? const Color(0xFFFBBF24) : const Color(0xFF94A3B8),
+                  accent: e.isDir ? const Color(0xFFFBBF24) : MakawColors.of(context).textMuted,
                   onTap: () => widget.onOpenFile(e.path),
                 )))
           else
@@ -336,7 +340,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
               padding: const EdgeInsets.symmetric(vertical: 20),
               child: Text(
                 'Scan your workspace to index files & folders.',
-                style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 13),
+                style: TextStyle(color: MakawColors.of(context).textSubtle, fontSize: 13),
               ),
             ),
         ],
@@ -345,12 +349,13 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   }
 
   Widget _buildSectionLabel(String label) {
+    final c = MakawColors.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
       child: Text(
         label,
         style: TextStyle(
-          color: Colors.white.withOpacity(0.45),
+          color: c.textMuted,
           fontSize: 12,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.4,
@@ -360,6 +365,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   }
 
   Widget _buildResultTile(UniversalSearchResult r) {
+    final c = MakawColors.of(context);
     return InkWell(
       onTap: r.onTap,
       child: Padding(
@@ -370,7 +376,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: const Color(0xFF334155),
+                color: c.surfaceHigh,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(r.icon, color: r.accent, size: 20),
@@ -384,20 +390,20 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
                     r.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500),
+                    style: TextStyle(color: c.textPrimary, fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     r.subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 12),
+                    style: TextStyle(color: c.textSubtle, fontSize: 12),
                   ),
                 ],
               ),
             ),
             const SizedBox(width: 8),
-            const Icon(Icons.chevron_right, color: Colors.white24, size: 18),
+            Icon(Icons.chevron_right, color: c.textSubtle, size: 18),
           ],
         ),
       ),
@@ -405,10 +411,11 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   }
 
   Widget _buildWebSuggestion(BuildContext context, String query) {
+    final c = MakawColors.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
       child: Material(
-        color: const Color(0xFF1E293B),
+        color: c.surface,
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
@@ -421,7 +428,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF334155),
+                    color: c.surfaceHigh,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: const Icon(Icons.language_rounded, color: Color(0xFF38BDF8), size: 22),
@@ -435,17 +442,17 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
                         'Search “$query” on the Web',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500),
+                        style: TextStyle(color: c.textPrimary, fontSize: 15, fontWeight: FontWeight.w500),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         'No tools or files match — open Google results in the browser',
-                        style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 12),
+                        style: TextStyle(color: c.textSubtle, fontSize: 12),
                       ),
                     ],
                   ),
                 ),
-                const Icon(Icons.open_in_new, color: Colors.white38, size: 18),
+                Icon(Icons.open_in_new, color: c.textSubtle, size: 18),
               ],
             ),
           ),

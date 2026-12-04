@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../browser/data/services/password_service.dart';
 
 class PasswordsPage extends StatefulWidget {
@@ -169,43 +170,45 @@ class _PasswordsPageState extends State<PasswordsPage>
 
   void _toast(String msg) {
     if (!mounted) return;
+    final c = MakawColors.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(msg),
+        content: Text(msg, style: TextStyle(color: c.textPrimary)),
         duration: const Duration(seconds: 2),
-        backgroundColor: const Color(0xFF334155),
+        backgroundColor: c.surfaceHigh,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: c.surface,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: Icon(Icons.arrow_back, color: c.textPrimary),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: _isLocked
-            ? const Text(
+            ? Text(
                 'Passwords',
-                style: TextStyle(color: Colors.white, fontSize: 17),
+                style: TextStyle(color: c.textPrimary, fontSize: 17),
               )
             : TextField(
                 controller: _searchController,
-                style: const TextStyle(color: Colors.white, fontSize: 16),
-                decoration: const InputDecoration(
+                style: TextStyle(color: c.textPrimary, fontSize: 16),
+                decoration: InputDecoration(
                   hintText: 'Search passwords',
-                  hintStyle: TextStyle(color: Colors.white38, fontSize: 16),
+                  hintStyle: TextStyle(color: c.textSubtle, fontSize: 16),
                   border: InputBorder.none,
                   prefixIcon: Icon(
                     Icons.search,
-                    color: Colors.white38,
+                    color: c.textSubtle,
                     size: 22,
                   ),
-                  prefixIconConstraints: BoxConstraints(minWidth: 40),
+                  prefixIconConstraints: const BoxConstraints(minWidth: 40),
                 ),
                 onChanged: (v) {
                   _query = v.trim();
@@ -222,7 +225,7 @@ class _PasswordsPageState extends State<PasswordsPage>
           else ...[
             if (_query.isNotEmpty)
               IconButton(
-                icon: const Icon(Icons.close, color: Colors.white70),
+                icon: Icon(Icons.close, color: c.textSecondary),
                 onPressed: () {
                   _searchController.clear();
                   _query = '';
@@ -230,7 +233,7 @@ class _PasswordsPageState extends State<PasswordsPage>
                 },
               ),
             IconButton(
-              icon: const Icon(Icons.lock_outline, color: Colors.white70),
+              icon: Icon(Icons.lock_outline, color: c.textSecondary),
               tooltip: 'Lock vault',
               onPressed: _service.lock,
             ),
@@ -255,6 +258,7 @@ class _PasswordsPageState extends State<PasswordsPage>
   }
 
   Widget _buildLockedState() {
+    final c = MakawColors.of(context);
     final subtitle = _storageUnavailable
         ? 'Secure storage is unavailable. Saved passwords remain locked.'
         : _hasPin
@@ -266,22 +270,23 @@ class _PasswordsPageState extends State<PasswordsPage>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.lock_outline, size: 72, color: Colors.white24),
+            Icon(Icons.lock_outline, size: 72, color: c.textSubtle),
             const SizedBox(height: 20),
-            const Text(
+            Text(
               'Passwords are locked',
-              style: TextStyle(color: Colors.white70, fontSize: 17),
+              style: TextStyle(color: c.textSecondary, fontSize: 17),
             ),
             const SizedBox(height: 8),
             Text(
               subtitle,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white38, fontSize: 13),
+              style: TextStyle(color: c.textSubtle, fontSize: 13),
             ),
             const SizedBox(height: 24),
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFFF472B6),
+                foregroundColor: Colors.black,
               ),
               onPressed: _hasPin ? _showUnlockDialog : _showCreatePinDialog,
               icon: const Icon(Icons.lock_open),
@@ -294,20 +299,21 @@ class _PasswordsPageState extends State<PasswordsPage>
   }
 
   Widget _buildEmptyState() {
+    final c = MakawColors.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.password, size: 64, color: Colors.white24),
+          Icon(Icons.password, size: 64, color: c.textSubtle),
           const SizedBox(height: 16),
           Text(
             _query.isNotEmpty ? 'No results' : 'No saved passwords',
-            style: const TextStyle(color: Colors.white54, fontSize: 16),
+            style: TextStyle(color: c.textMuted, fontSize: 16),
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Saved login credentials will appear here',
-            style: TextStyle(color: Colors.white38, fontSize: 13),
+            style: TextStyle(color: c.textSubtle, fontSize: 13),
           ),
         ],
       ),
@@ -315,6 +321,7 @@ class _PasswordsPageState extends State<PasswordsPage>
   }
 
   Widget _buildList() {
+    final c = MakawColors.of(context);
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 24),
       itemCount: _entries.length,
@@ -322,7 +329,7 @@ class _PasswordsPageState extends State<PasswordsPage>
         final e = _entries[i];
         return ListTile(
           leading: CircleAvatar(
-            backgroundColor: const Color(0xFF1E293B),
+            backgroundColor: c.surface,
             child: Text(
               e.domain.isNotEmpty ? e.domain[0].toUpperCase() : '?',
               style: const TextStyle(
@@ -333,14 +340,14 @@ class _PasswordsPageState extends State<PasswordsPage>
           ),
           title: Text(
             e.domain,
-            style: const TextStyle(color: Colors.white, fontSize: 14),
+            style: TextStyle(color: c.textPrimary, fontSize: 14),
           ),
           subtitle: Text(
             '${e.username}  •  ••••••••',
-            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+            style: TextStyle(color: c.textMuted, fontSize: 13),
           ),
           trailing: IconButton(
-            icon: const Icon(Icons.more_vert, color: Colors.white38, size: 18),
+            icon: Icon(Icons.more_vert, color: c.textSubtle, size: 18),
             onPressed: () => _showEntrySheet(e),
           ),
           onTap: () => _showEntrySheet(e),
@@ -365,12 +372,13 @@ class _PasswordsPageState extends State<PasswordsPage>
     bool reveal = false;
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF1E293B),
+      backgroundColor: MakawColors.of(context).surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          final c = MakawColors.of(ctx);
           _entrySheetContext = ctx;
           if (_isLocked) {
             return const SizedBox.shrink();
@@ -384,7 +392,7 @@ class _PasswordsPageState extends State<PasswordsPage>
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.white24,
+                    color: c.borderStrong,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -392,8 +400,8 @@ class _PasswordsPageState extends State<PasswordsPage>
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                   child: Text(
                     e.domain,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: c.textPrimary,
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
                     ),
@@ -405,8 +413,8 @@ class _PasswordsPageState extends State<PasswordsPage>
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(
                     reveal ? e.password : '••••••••',
-                    style: const TextStyle(
-                      color: Color(0xFF94A3B8),
+                    style: TextStyle(
+                      color: c.textMuted,
                       fontSize: 13,
                     ),
                   ),
@@ -458,11 +466,12 @@ class _PasswordsPageState extends State<PasswordsPage>
     VoidCallback onTap, {
     Color? color,
   }) {
+    final c = MakawColors.of(context);
     return ListTile(
-      leading: Icon(icon, color: color ?? Colors.white70, size: 22),
+      leading: Icon(icon, color: color ?? c.textSecondary, size: 22),
       title: Text(
         label,
-        style: TextStyle(color: color ?? Colors.white, fontSize: 14),
+        style: TextStyle(color: color ?? c.textPrimary, fontSize: 14),
       ),
       onTap: onTap,
       dense: true,
@@ -504,19 +513,20 @@ class _CreatePinDialogState extends State<_CreatePinDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return AlertDialog(
-      backgroundColor: const Color(0xFF1E293B),
-      title: const Text(
+      backgroundColor: c.surface,
+      title: Text(
         'Create a master PIN',
-        style: TextStyle(color: Colors.white, fontSize: 18),
+        style: TextStyle(color: c.textPrimary, fontSize: 18),
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Set a master PIN (at least 4 digits) to protect saved passwords.',
-            style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+            style: TextStyle(color: c.textMuted, fontSize: 13),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -525,12 +535,12 @@ class _CreatePinDialogState extends State<_CreatePinDialog> {
             autofocus: true,
             obscureText: true,
             keyboardType: TextInputType.number,
-            style: const TextStyle(color: Colors.white),
-            decoration: const InputDecoration(
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(
               labelText: 'Master PIN',
-              labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+              labelStyle: TextStyle(color: c.textMuted),
               hintText: '••••',
-              hintStyle: TextStyle(color: Colors.white38),
+              hintStyle: TextStyle(color: c.textSubtle),
             ),
           ),
           const SizedBox(height: 8),
@@ -539,12 +549,12 @@ class _CreatePinDialogState extends State<_CreatePinDialog> {
             controller: _confirmCtl,
             obscureText: true,
             keyboardType: TextInputType.number,
-            style: const TextStyle(color: Colors.white),
-            decoration: const InputDecoration(
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(
               labelText: 'Confirm PIN',
-              labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+              labelStyle: TextStyle(color: c.textMuted),
               hintText: '••••',
-              hintStyle: TextStyle(color: Colors.white38),
+              hintStyle: TextStyle(color: c.textSubtle),
             ),
           ),
           if (_errorText != null) ...[
@@ -563,9 +573,9 @@ class _CreatePinDialogState extends State<_CreatePinDialog> {
             _confirmCtl.clear();
             Navigator.of(context).pop(false);
           },
-          child: const Text(
+          child: Text(
             'Cancel',
-            style: TextStyle(color: Color(0xFF94A3B8)),
+            style: TextStyle(color: c.textMuted),
           ),
         ),
         TextButton(
@@ -626,11 +636,12 @@ class _UnlockPinDialogState extends State<_UnlockPinDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return AlertDialog(
-      backgroundColor: const Color(0xFF1E293B),
-      title: const Text(
+      backgroundColor: c.surface,
+      title: Text(
         'Enter master PIN',
-        style: TextStyle(color: Colors.white, fontSize: 18),
+        style: TextStyle(color: c.textPrimary, fontSize: 18),
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -642,10 +653,10 @@ class _UnlockPinDialogState extends State<_UnlockPinDialog> {
             autofocus: true,
             obscureText: true,
             keyboardType: TextInputType.number,
-            style: const TextStyle(color: Colors.white),
-            decoration: const InputDecoration(
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(
               hintText: '••••',
-              hintStyle: TextStyle(color: Colors.white38),
+              hintStyle: TextStyle(color: c.textSubtle),
             ),
           ),
           if (_errorText != null) ...[
@@ -663,9 +674,9 @@ class _UnlockPinDialogState extends State<_UnlockPinDialog> {
             _ctl.clear();
             Navigator.of(context).pop(false);
           },
-          child: const Text(
+          child: Text(
             'Cancel',
-            style: TextStyle(color: Color(0xFF94A3B8)),
+            style: TextStyle(color: c.textMuted),
           ),
         ),
         TextButton(
@@ -732,12 +743,13 @@ class _PasswordEditorDialogState extends State<_PasswordEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final existing = widget.existing;
     return AlertDialog(
-      backgroundColor: const Color(0xFF1E293B),
+      backgroundColor: c.surface,
       title: Text(
         existing == null ? 'Add password' : 'Edit password',
-        style: const TextStyle(color: Colors.white, fontSize: 18),
+        style: TextStyle(color: c.textPrimary, fontSize: 18),
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -745,29 +757,29 @@ class _PasswordEditorDialogState extends State<_PasswordEditorDialog> {
         children: [
           TextField(
             controller: _domainCtl,
-            style: const TextStyle(color: Colors.white),
-            decoration: const InputDecoration(
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(
               labelText: 'Domain',
-              labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+              labelStyle: TextStyle(color: c.textMuted),
             ),
           ),
           const SizedBox(height: 8),
           TextField(
             controller: _userCtl,
-            style: const TextStyle(color: Colors.white),
-            decoration: const InputDecoration(
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(
               labelText: 'Username',
-              labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+              labelStyle: TextStyle(color: c.textMuted),
             ),
           ),
           const SizedBox(height: 8),
           TextField(
             controller: _passCtl,
-            style: const TextStyle(color: Colors.white),
+            style: TextStyle(color: c.textPrimary),
             obscureText: true,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Password',
-              labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+              labelStyle: TextStyle(color: c.textMuted),
             ),
           ),
           if (_errorText != null) ...[
@@ -782,9 +794,9 @@ class _PasswordEditorDialogState extends State<_PasswordEditorDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text(
+          child: Text(
             'Cancel',
-            style: TextStyle(color: Color(0xFF94A3B8)),
+            style: TextStyle(color: c.textMuted),
           ),
         ),
         TextButton(

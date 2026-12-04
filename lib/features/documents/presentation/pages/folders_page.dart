@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../core/platform/platform_paths.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
 import '../../data/services/archive_service.dart';
@@ -63,10 +64,11 @@ class _FoldersPageState extends State<FoldersPage> {
   bool get _isHome => _pathStack.isEmpty;
   String get _currentPath => _isHome ? '/' : _pathStack.last;
 
-  static const _kDark = Color(0xFF0A0F1A);
   static const _kAccent = Color(0xFF818CF8);
-  static const _kCard = Color(0xFF141C2E);
-  static const _kBorder = Color(0xFF1E293B);
+  MakawColors get _c => MakawColors.of(context);
+  Color get _kDark => _c.bg;
+  Color get _kCard => _c.surface;
+  Color get _kBorder => _c.divider;
 
   void _seedInitialPathStack(String targetDir) {
     final sep = Platform.pathSeparator;
@@ -306,18 +308,18 @@ class _FoldersPageState extends State<FoldersPage> {
       return AppBar(
         backgroundColor: _kCard,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          icon: Icon(Icons.arrow_back_rounded, color: _c.textPrimary),
           onPressed: _back,
         ),
         title: TextField(
           controller: _searchCtrl,
           autofocus: true,
-          style: const TextStyle(color: Colors.white, fontSize: 15),
+          style: TextStyle(color: _c.textPrimary, fontSize: 15),
           decoration: InputDecoration(
             hintText: _isHome
                 ? 'Fast search across device storage...'
                 : 'Search in ${_displayName(_currentPath)}...',
-            hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14),
+            hintStyle: TextStyle(color: _c.textSubtle, fontSize: 14),
             border: InputBorder.none,
           ),
           onChanged: _triggerSearch,
@@ -325,7 +327,7 @@ class _FoldersPageState extends State<FoldersPage> {
         actions: [
           if (_searchCtrl.text.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.clear_rounded, color: Colors.white70),
+              icon: Icon(Icons.clear_rounded, color: _c.textSecondary),
               onPressed: () {
                 _searchCtrl.clear();
                 _triggerSearch('');
@@ -340,11 +342,11 @@ class _FoldersPageState extends State<FoldersPage> {
       elevation: 0,
       title: Text(
         _isHome ? 'File Explorer' : _displayName(_currentPath),
-        style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+        style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
         overflow: TextOverflow.ellipsis,
       ),
       leading: IconButton(
-        icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+        icon: Icon(Icons.arrow_back_rounded, color: _c.textPrimary),
         onPressed: _back,
       ),
       actions: [
@@ -355,13 +357,13 @@ class _FoldersPageState extends State<FoldersPage> {
         ),
         if (!_isHome) ...[
           IconButton(
-            icon: const Icon(Icons.create_new_folder_outlined, color: Colors.white70, size: 22),
+            icon: Icon(Icons.create_new_folder_outlined, color: _c.textSecondary, size: 22),
             tooltip: 'New Folder',
             onPressed: _createFolderDialog,
           ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.sort_rounded, color: Colors.white70, size: 22),
-            color: _kCard,
+            icon: Icon(Icons.sort_rounded, color: _c.textSecondary, size: 22),
+            color: _c.popupBg,
             tooltip: 'Sort',
             onSelected: (v) {
               setState(() {
@@ -379,7 +381,7 @@ class _FoldersPageState extends State<FoldersPage> {
           ),
         ],
         IconButton(
-          icon: const Icon(Icons.refresh_rounded, color: Colors.white70),
+          icon: Icon(Icons.refresh_rounded, color: _c.textSecondary),
           tooltip: 'Refresh',
           onPressed: () => _isHome ? _ensurePermission() : _load(_currentPath),
         ),
@@ -396,10 +398,10 @@ class _FoldersPageState extends State<FoldersPage> {
           Icon(
             selected ? Icons.radio_button_checked : Icons.radio_button_off,
             size: 16,
-            color: selected ? _kAccent : Colors.white38,
+            color: selected ? _kAccent : _c.textSubtle,
           ),
           const SizedBox(width: 8),
-          Text(label, style: TextStyle(color: selected ? _kAccent : Colors.white, fontSize: 13)),
+          Text(label, style: TextStyle(color: selected ? _kAccent : _c.textPrimary, fontSize: 13)),
         ],
       ),
     );
@@ -421,20 +423,20 @@ class _FoldersPageState extends State<FoldersPage> {
       child: ListView(
         scrollDirection: Axis.horizontal,
         children: [
-          for (final c in cats)
+          for (final cat in cats)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
               child: FilterChip(
-                selected: _searchCategory == c.$1,
-                avatar: Icon(c.$3, size: 14, color: _searchCategory == c.$1 ? Colors.white : _kAccent),
-                label: Text(c.$2, style: TextStyle(fontSize: 11.5, color: _searchCategory == c.$1 ? Colors.white : Colors.white70)),
+                selected: _searchCategory == cat.$1,
+                avatar: Icon(cat.$3, size: 14, color: _searchCategory == cat.$1 ? Colors.white : _kAccent),
+                label: Text(cat.$2, style: TextStyle(fontSize: 11.5, color: _searchCategory == cat.$1 ? Colors.white : _c.textSecondary)),
                 backgroundColor: _kDark,
                 selectedColor: const Color(0xFF6366F1),
-                side: BorderSide(color: _searchCategory == c.$1 ? _kAccent : _kBorder),
+                side: BorderSide(color: _searchCategory == cat.$1 ? _kAccent : _c.borderStrong),
                 showCheckmark: false,
                 visualDensity: VisualDensity.compact,
                 onSelected: (_) {
-                  setState(() => _searchCategory = c.$1);
+                  setState(() => _searchCategory = cat.$1);
                   _triggerSearch(_searchCtrl.text);
                 },
               ),
@@ -448,12 +450,12 @@ class _FoldersPageState extends State<FoldersPage> {
     final parts = _currentPath.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).toList();
     return Container(
       height: 36,
-      color: const Color(0xFF0E1525),
+      color: _c.surfaceAlt,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: parts.length + 1,
-        separatorBuilder: (_, __) => const Icon(Icons.chevron_right_rounded, size: 15, color: Color(0xFF64748B)),
+        separatorBuilder: (_, __) => Icon(Icons.chevron_right_rounded, size: 15, color: _c.textSubtle),
         itemBuilder: (_, idx) {
           if (idx == 0) {
             return InkWell(
@@ -477,7 +479,7 @@ class _FoldersPageState extends State<FoldersPage> {
                 child: Text(
                   parts[idx - 1],
                   style: TextStyle(
-                    color: isLast ? Colors.white : const Color(0xFF94A3B8),
+                    color: isLast ? _c.textPrimary : _c.textMuted,
                     fontSize: 12,
                     fontWeight: isLast ? FontWeight.bold : FontWeight.w500,
                   ),
@@ -493,21 +495,21 @@ class _FoldersPageState extends State<FoldersPage> {
   Widget _buildSelectionBar() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      color: const Color(0xFF1E293B),
+      color: _c.surface,
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+            icon: Icon(Icons.close_rounded, color: _c.textSecondary, size: 20),
             visualDensity: VisualDensity.compact,
             onPressed: () => setState(() {
               _selectMode = false;
               _selectedPaths.clear();
             }),
           ),
-          Text('${_selectedPaths.length} selected', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+          Text('${_selectedPaths.length} selected', style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.bold, fontSize: 13)),
           const Spacer(),
           IconButton(
-            icon: const Icon(Icons.select_all_rounded, color: Colors.white70, size: 20),
+            icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
             tooltip: 'Select All',
             onPressed: () {
               final src = _searchMode ? _searchResults : _entries;
@@ -562,37 +564,37 @@ class _FoldersPageState extends State<FoldersPage> {
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: _kAccent.withValues(alpha: 0.35)),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                Icon(Icons.search_rounded, color: _kAccent, size: 20),
-                SizedBox(width: 10),
+                const Icon(Icons.search_rounded, color: _kAccent, size: 20),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     'Search any file, folder, .zip or .rar across device...',
-                    style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                    style: TextStyle(color: _c.textMuted, fontSize: 13),
                   ),
                 ),
-                Icon(Icons.bolt_rounded, color: Color(0xFFFBBF24), size: 18),
+                const Icon(Icons.bolt_rounded, color: Color(0xFFFBBF24), size: 18),
               ],
             ),
           ),
         ),
         const SizedBox(height: 18),
-        const Row(
+        Row(
           children: [
-            Icon(Icons.storage_rounded, color: _kAccent, size: 18),
-            SizedBox(width: 8),
-            Text('Quick access', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
+            const Icon(Icons.storage_rounded, color: _kAccent, size: 18),
+            const SizedBox(width: 8),
+            Text('Quick access', style: TextStyle(color: _c.textPrimary, fontSize: 15, fontWeight: FontWeight.bold)),
           ],
         ),
         const SizedBox(height: 10),
         for (final r in roots) _buildRootTile(r),
         const SizedBox(height: 12),
-        const Divider(color: Color(0xFF1E293B)),
+        Divider(color: _c.divider),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'Long-press any files or folders to compress (.zip / .tar.gz). Tap any .zip or .rar to inspect and extract.',
-          style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+          style: TextStyle(color: _c.textSubtle, fontSize: 12),
         ),
       ],
     );
@@ -605,13 +607,13 @@ class _FoldersPageState extends State<FoldersPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.folder_off, size: 56, color: Color(0xFF64748B)),
+            Icon(Icons.folder_off, size: 56, color: _c.textSubtle),
             const SizedBox(height: 16),
-            const Text('Full file access required',
-                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            Text('Full file access required',
+                style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
-            const Text('Enable "All files access" to browse, search, zip & extract files.',
-                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13), textAlign: TextAlign.center),
+            Text('Enable "All files access" to browse, search, zip & extract files.',
+                style: TextStyle(color: _c.textMuted, fontSize: 13), textAlign: TextAlign.center),
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _ensurePermission,
@@ -630,7 +632,10 @@ class _FoldersPageState extends State<FoldersPage> {
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
         color: _kCard,
-        borderRadius: BorderRadius.circular(12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: _c.border, width: 0.6),
+        ),
         clipBehavior: Clip.antiAlias,
         child: ListTile(
           onTap: () => _go(r.path),
@@ -639,9 +644,9 @@ class _FoldersPageState extends State<FoldersPage> {
             decoration: BoxDecoration(color: _rootColor(r.kind).withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
             child: Icon(_rootIcon(r.kind), color: _rootColor(r.kind), size: 24),
           ),
-          title: Text(r.label, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
-          subtitle: Text(r.path, style: const TextStyle(color: Color(0xFF64748B), fontSize: 11), overflow: TextOverflow.ellipsis),
-          trailing: const Icon(Icons.chevron_right_rounded, color: Color(0xFF64748B)),
+          title: Text(r.label, style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
+          subtitle: Text(r.path, style: TextStyle(color: _c.textSubtle, fontSize: 11), overflow: TextOverflow.ellipsis),
+          trailing: Icon(Icons.chevron_right_rounded, color: _c.textSubtle),
         ),
       ),
     );
@@ -677,27 +682,27 @@ class _FoldersPageState extends State<FoldersPage> {
 
   Widget _buildSearchResultsBody() {
     if (_searching) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(color: _kAccent),
-            SizedBox(height: 12),
-            Text('Searching storage...', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+            const CircularProgressIndicator(color: _kAccent),
+            const SizedBox(height: 12),
+            Text('Searching storage...', style: TextStyle(color: _c.textMuted, fontSize: 13)),
           ],
         ),
       );
     }
     if (_searchQuery.trim().isEmpty && _searchCategory == 'all') {
-      return const Center(
+      return Center(
         child: Text('Type a filename or tap a category chip above',
-            style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+            style: TextStyle(color: _c.textSubtle, fontSize: 13)),
       );
     }
     if (_searchResults.isEmpty) {
-      return const Center(
+      return Center(
         child: Text('No matching files or folders found',
-            style: TextStyle(color: Color(0xFF64748B), fontSize: 14)),
+            style: TextStyle(color: _c.textSubtle, fontSize: 14)),
       );
     }
     return ListView.builder(
@@ -713,7 +718,7 @@ class _FoldersPageState extends State<FoldersPage> {
     if (_loading) return const Center(child: CircularProgressIndicator(color: _kAccent));
     if (_error != null) return _buildError(_error!);
     if (_entries.isEmpty) {
-      return const Center(child: Text('Folder is empty', style: TextStyle(color: Color(0xFF64748B))));
+      return Center(child: Text('Folder is empty', style: TextStyle(color: _c.textSubtle)));
     }
     return RefreshIndicator(
       color: _kAccent,
@@ -735,10 +740,10 @@ class _FoldersPageState extends State<FoldersPage> {
         children: [
           const Icon(Icons.error_outline, color: Color(0xFFF87171), size: 48),
           const SizedBox(height: 12),
-          Text(msg, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+          Text(msg, style: TextStyle(color: _c.textMuted, fontSize: 13)),
           const SizedBox(height: 8),
-          const Text('You may need all-files access to read this location.',
-              style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+          Text('You may need all-files access to read this location.',
+              style: TextStyle(color: _c.textSubtle, fontSize: 12)),
           const SizedBox(height: 16),
           FilledButton(onPressed: _ensurePermission, style: FilledButton.styleFrom(backgroundColor: _kAccent), child: const Text('Grant access')),
         ],
@@ -822,8 +827,8 @@ class _FoldersPageState extends State<FoldersPage> {
       padding: const EdgeInsets.only(bottom: 5),
       child: Material(
         color: selected
-            ? const Color(0xFF232F4D)
-            : (isHighlighted ? const Color(0xFF1A2942) : _kCard),
+            ? _c.accentIndigo.withValues(alpha: 0.14)
+            : (isHighlighted ? _c.accentTeal.withValues(alpha: 0.14) : _kCard),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(11),
           side: BorderSide(
@@ -851,12 +856,12 @@ class _FoldersPageState extends State<FoldersPage> {
                   child: const Icon(Icons.folder_rounded, color: _kAccent, size: 24),
                 )
               : _buildLeading(e),
-          title: Text(e.name, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
+          title: Text(e.name, style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
           subtitle: Text(
             showParentPath
                 ? '${e.isDirectory ? 'Folder' : e.sizeLabel}  \u2022  ${p.dirname(e.path)}'
                 : (e.isDirectory ? 'Folder' : '${e.sizeLabel}  \u2022  ${_fmtDate(e.modified)}'),
-            style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
+            style: TextStyle(color: _c.textSubtle, fontSize: 11),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -867,9 +872,9 @@ class _FoldersPageState extends State<FoldersPage> {
                   onChanged: (_) => handleTap(),
                 )
               : PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF94A3B8), size: 19),
-                  color: const Color(0xFF1E293B),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFF334155))),
+                  icon: Icon(Icons.more_vert_rounded, color: _c.textMuted, size: 19),
+                  color: _c.popupBg,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: _c.borderStrong)),
                   onSelected: (v) {
                     if (v == 'open') handleTap();
                     else if (v == 'extract') _extractArchive(e.path, createSubfolder: true);
@@ -882,17 +887,17 @@ class _FoldersPageState extends State<FoldersPage> {
                     else if (v == 'delete') _deletePathsDialog([e.path]);
                   },
                   itemBuilder: (_) => [
-                    PopupMenuItem(value: 'open', child: Text(e.isDirectory ? 'Open Folder' : (isArchive ? 'Inspect Archive' : 'Open'), style: const TextStyle(color: Colors.white))),
+                    PopupMenuItem(value: 'open', child: Text(e.isDirectory ? 'Open Folder' : (isArchive ? 'Inspect Archive' : 'Open'), style: TextStyle(color: _c.textPrimary))),
                     if (isArchive) ...[
                       const PopupMenuItem(value: 'extract', child: Text('Extract to Folder', style: TextStyle(color: Color(0xFFFB923C), fontWeight: FontWeight.w600))),
-                      const PopupMenuItem(value: 'extract_here', child: Text('Extract Here', style: TextStyle(color: Colors.white))),
+                      PopupMenuItem(value: 'extract_here', child: Text('Extract Here', style: TextStyle(color: _c.textPrimary))),
                     ],
-                    const PopupMenuItem(value: 'zip', child: Text('Compress (.zip)', style: TextStyle(color: Color(0xFF38BDF8)))),
-                    const PopupMenuItem(value: 'targz', child: Text('Compress (.tar.gz)', style: TextStyle(color: Colors.white))),
-                    const PopupMenuItem(value: 'rename', child: Text('Rename', style: TextStyle(color: Colors.white))),
+                    PopupMenuItem(value: 'zip', child: Text('Compress (.zip)', style: TextStyle(color: _c.accent))),
+                    PopupMenuItem(value: 'targz', child: Text('Compress (.tar.gz)', style: TextStyle(color: _c.textPrimary))),
+                    PopupMenuItem(value: 'rename', child: Text('Rename', style: TextStyle(color: _c.textPrimary))),
                     if (!e.isDirectory)
-                      const PopupMenuItem(value: 'share', child: Text('Share', style: TextStyle(color: Colors.white))),
-                    const PopupMenuItem(value: 'info', child: Text('Properties', style: TextStyle(color: Colors.white))),
+                      PopupMenuItem(value: 'share', child: Text('Share', style: TextStyle(color: _c.textPrimary))),
+                    PopupMenuItem(value: 'info', child: Text('Properties', style: TextStyle(color: _c.textPrimary))),
                     const PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: Colors.redAccent))),
                   ],
                 ),
@@ -937,17 +942,17 @@ class _FoldersPageState extends State<FoldersPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(archiveEntry.name, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
+                            Text(archiveEntry.name, style: TextStyle(color: _c.textPrimary, fontSize: 15, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
                             Text(
                               snap.connectionState == ConnectionState.waiting
                                   ? 'Inspecting archive...'
                                   : '${entries.length} items  \u2022  ${archiveEntry.sizeLabel}',
-                              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                              style: TextStyle(color: _c.textMuted, fontSize: 12),
                             ),
                           ],
                         ),
                       ),
-                      IconButton(icon: const Icon(Icons.close, color: Colors.white54), onPressed: () => Navigator.pop(ctx)),
+                      IconButton(icon: Icon(Icons.close, color: _c.textSubtle), onPressed: () => Navigator.pop(ctx)),
                     ],
                   ),
                 ),
@@ -974,8 +979,8 @@ class _FoldersPageState extends State<FoldersPage> {
                       Expanded(
                         child: OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(color: Color(0xFF334155)),
+                            foregroundColor: _c.textPrimary,
+                            side: BorderSide(color: _c.borderStrong),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           ),
                           icon: const Icon(Icons.drive_folder_upload_rounded, size: 18),
@@ -989,17 +994,17 @@ class _FoldersPageState extends State<FoldersPage> {
                     ],
                   ),
                 ),
-                const Divider(color: _kBorder),
+                Divider(color: _kBorder),
                 Expanded(
                   child: snap.connectionState == ConnectionState.waiting
                       ? const Center(child: CircularProgressIndicator(color: Color(0xFFFB923C)))
                       : entries.isEmpty
-                          ? const Center(
+                          ? Center(
                               child: Padding(
-                                padding: EdgeInsets.all(24),
+                                padding: const EdgeInsets.all(24),
                                 child: Text(
                                   'Archive preview unavailable for this format — tap Extract to attempt extraction.',
-                                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                                  style: TextStyle(color: _c.textMuted, fontSize: 13),
                                   textAlign: TextAlign.center,
                                 ),
                               ),
@@ -1013,13 +1018,13 @@ class _FoldersPageState extends State<FoldersPage> {
                                   dense: true,
                                   leading: Icon(
                                     item.isDirectory ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
-                                    color: item.isDirectory ? _kAccent : const Color(0xFF94A3B8),
+                                    color: item.isDirectory ? _kAccent : _c.textMuted,
                                     size: 19,
                                   ),
-                                  title: Text(item.name, style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
+                                  title: Text(item.name, style: TextStyle(color: _c.textPrimary, fontSize: 13), overflow: TextOverflow.ellipsis),
                                   trailing: item.isDirectory
                                       ? null
-                                      : Text(_fmtBytes(item.size), style: const TextStyle(color: Color(0xFF64748B), fontSize: 11)),
+                                      : Text(_fmtBytes(item.size), style: TextStyle(color: _c.textSubtle, fontSize: 11)),
                                 );
                               },
                             ),
@@ -1061,10 +1066,10 @@ class _FoldersPageState extends State<FoldersPage> {
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: _kCard,
-          title: const Text('Archive Notice', style: TextStyle(color: Colors.white, fontSize: 16)),
-          content: Text(res.message, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+          title: Text('Archive Notice', style: TextStyle(color: _c.textPrimary, fontSize: 16)),
+          content: Text(res.message, style: TextStyle(color: _c.textMuted, fontSize: 13)),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close', style: TextStyle(color: Colors.white60))),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Close', style: TextStyle(color: _c.textMuted))),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFFB923C), foregroundColor: Colors.black),
               onPressed: () {
@@ -1093,30 +1098,30 @@ class _FoldersPageState extends State<FoldersPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: Text('Compress to .$ext', style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+        title: Text('Compress to .$ext', style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('${sourcePaths.length} ${sourcePaths.length == 1 ? 'item' : 'items'} selected',
-                style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+                style: TextStyle(color: _c.textMuted, fontSize: 12)),
             const SizedBox(height: 12),
             TextField(
               controller: ctrl,
               autofocus: true,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
+              style: TextStyle(color: _c.textPrimary, fontSize: 14),
               decoration: InputDecoration(
                 labelText: 'Archive Name',
                 suffixText: '.$ext',
-                labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFF334155))),
+                labelStyle: TextStyle(color: _c.textMuted),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: _c.borderStrong)),
                 focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _kAccent)),
               ),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel', style: TextStyle(color: Colors.white60))),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel', style: TextStyle(color: _c.textMuted))),
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(backgroundColor: _kAccent, foregroundColor: Colors.white),
             icon: const Icon(Icons.folder_zip_rounded, size: 17),
@@ -1158,7 +1163,7 @@ class _FoldersPageState extends State<FoldersPage> {
           children: [
             const CircularProgressIndicator(color: Color(0xFFFB923C)),
             const SizedBox(width: 16),
-            Expanded(child: Text(msg, style: const TextStyle(color: Colors.white, fontSize: 13))),
+            Expanded(child: Text(msg, style: TextStyle(color: _c.textPrimary, fontSize: 13))),
           ],
         ),
       ),
@@ -1173,15 +1178,15 @@ class _FoldersPageState extends State<FoldersPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: const Text('New Folder', style: TextStyle(color: Colors.white, fontSize: 16)),
+        title: Text('New Folder', style: TextStyle(color: _c.textPrimary, fontSize: 16)),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(hintText: 'Folder name', hintStyle: TextStyle(color: Color(0xFF64748B))),
+          style: TextStyle(color: _c.textPrimary),
+          decoration: InputDecoration(hintText: 'Folder name', hintStyle: TextStyle(color: _c.textSubtle)),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel', style: TextStyle(color: Colors.white60))),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel', style: TextStyle(color: _c.textMuted))),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create', style: TextStyle(color: _kAccent))),
         ],
       ),
@@ -1202,14 +1207,14 @@ class _FoldersPageState extends State<FoldersPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: const Text('Rename', style: TextStyle(color: Colors.white, fontSize: 16)),
+        title: Text('Rename', style: TextStyle(color: _c.textPrimary, fontSize: 16)),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          style: const TextStyle(color: Colors.white),
+          style: TextStyle(color: _c.textPrimary),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel', style: TextStyle(color: Colors.white60))),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel', style: TextStyle(color: _c.textMuted))),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Rename', style: TextStyle(color: _kAccent))),
         ],
       ),
@@ -1236,10 +1241,10 @@ class _FoldersPageState extends State<FoldersPage> {
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
         title: Text('Delete ${paths.length} ${paths.length == 1 ? 'item' : 'items'}?',
-            style: const TextStyle(color: Colors.white, fontSize: 16)),
-        content: const Text('Deleted files cannot be recovered.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+            style: TextStyle(color: _c.textPrimary, fontSize: 16)),
+        content: Text('Deleted files cannot be recovered.', style: TextStyle(color: _c.textMuted, fontSize: 13)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel', style: TextStyle(color: Colors.white60))),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel', style: TextStyle(color: _c.textMuted))),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
@@ -1270,16 +1275,16 @@ class _FoldersPageState extends State<FoldersPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: Text(e.name, style: const TextStyle(color: Colors.white, fontSize: 15)),
+        title: Text(e.name, style: TextStyle(color: _c.textPrimary, fontSize: 15)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Path: ${e.path}', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+            Text('Path: ${e.path}', style: TextStyle(color: _c.textMuted, fontSize: 12)),
             const SizedBox(height: 6),
-            Text('Type: ${e.isDirectory ? 'Folder' : '${e.ext.toUpperCase()} File'}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-            if (!e.isDirectory) Text('Size: ${e.sizeLabel} (${e.size} B)', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-            Text('Modified: ${e.modified.toLocal().toString().split('.').first}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            Text('Type: ${e.isDirectory ? 'Folder' : '${e.ext.toUpperCase()} File'}', style: TextStyle(color: _c.textSecondary, fontSize: 12)),
+            if (!e.isDirectory) Text('Size: ${e.sizeLabel} (${e.size} B)', style: TextStyle(color: _c.textSecondary, fontSize: 12)),
+            Text('Modified: ${e.modified.toLocal().toString().split('.').first}', style: TextStyle(color: _c.textSecondary, fontSize: 12)),
           ],
         ),
         actions: [

@@ -382,8 +382,11 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
 
   // ─── End lyrics ────────────────────────────────────────────────────────────
 
+  MakawColors get _c => MakawColors.of(context);
+
   @override
   Widget build(BuildContext context) {
+    final showingNowPlaying = _service.showNowPlaying && _service.currentSong != null;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -401,13 +404,17 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         }
         Navigator.of(context).pop();
       },
-      child: Theme(
-        data: MakawTheme.materialDarkTheme,
-        child: Scaffold(
-          backgroundColor: const Color(0xFF0F0F1A),
-          body: _service.showNowPlaying && _service.currentSong != null
-              ? _buildNowPlaying()
-              : _isSearchPage
+      child: showingNowPlaying
+          ? Theme(
+              data: MakawTheme.materialDarkTheme,
+              child: Scaffold(
+                backgroundColor: const Color(0xFF0F0F1A),
+                body: _buildNowPlaying(),
+              ),
+            )
+          : Scaffold(
+              backgroundColor: _c.bg,
+              body: _isSearchPage
                   ? _buildSearchPage()
                   : Column(
                       children: [
@@ -417,8 +424,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                         _buildFooter(),
                       ],
                     ),
-        ),
-      ),
+            ),
     );
   }
 
@@ -431,7 +437,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           Row(
             children: [
               IconButton(
-                icon: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 22),
+                icon: Icon(Icons.arrow_back_rounded, color: _c.textPrimary, size: 22),
                 onPressed: () {
                   if (_service.showNowPlaying) {
                     _service.setShowNowPlaying(false);
@@ -465,11 +471,11 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 child: const Icon(Icons.music_note_rounded, color: Colors.white, size: 16),
               ),
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Makaw Music',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: _c.textPrimary,
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.3,
@@ -485,41 +491,41 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       controller: _searchCtrl,
                       readOnly: true,
                       onTap: () => setState(() => _isSearchPage = true),
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      style: TextStyle(color: _c.textPrimary, fontSize: 13),
                       decoration: InputDecoration(
                         hintText: 'Search songs, albums...',
-                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                        prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF94A3B8), size: 19),
+                        hintStyle: TextStyle(color: _c.textMuted),
+                        prefixIcon: Icon(Icons.search_rounded, color: _c.textMuted, size: 19),
                         suffixIcon: _searchCtrl.text.isNotEmpty
                             ? IconButton(
-                                icon: const Icon(Icons.clear, color: Color(0xFF94A3B8), size: 18),
+                                icon: Icon(Icons.clear, color: _c.textMuted, size: 18),
                                 onPressed: () { _searchCtrl.clear(); setState(() {}); })
                             : null,
                         filled: true,
-                        fillColor: const Color(0xFF131B2E),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: const BorderSide(color: Color(0xFF1E293B))),
-                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: const BorderSide(color: Color(0xFF1E293B))),
+                        fillColor: _c.surfaceAlt,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide(color: _c.divider)),
+                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide(color: _c.divider)),
                         contentPadding: const EdgeInsets.symmetric(vertical: 8),
                       ),
                     ),
                   ),
                 ),
               IconButton(
-                icon: const Icon(Icons.refresh_rounded, color: Color(0xFF818CF8), size: 21),
+                icon: Icon(Icons.refresh_rounded, color: _c.accent, size: 21),
                 tooltip: 'Rescan media',
                 onPressed: () => _service.scanAllSongs(force: true),
               ),
               PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF818CF8), size: 21),
-                color: const Color(0xFF1E293B),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFF334155))),
+                icon: Icon(Icons.more_vert_rounded, color: _c.accent, size: 21),
+                color: _c.popupBg,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: _c.borderStrong)),
                 onSelected: (v) {
                   if (v == 'scan') _service.scanAllSongs(force: true);
                   else if (v == 'settings') _openMusicSettings();
                 },
                 itemBuilder: (_) => [
-                  const PopupMenuItem(value: 'scan', child: ListTile(title: Text('Refresh Library', style: TextStyle(color: Colors.white, fontSize: 13)), leading: Icon(Icons.refresh_rounded, color: Color(0xFF818CF8)))),
-                  const PopupMenuItem(value: 'settings', child: ListTile(title: Text('Music Settings', style: TextStyle(color: Colors.white, fontSize: 13)), leading: Icon(Icons.settings_rounded, color: Color(0xFF818CF8)))),
+                  PopupMenuItem(value: 'scan', child: ListTile(title: Text('Refresh Library', style: TextStyle(color: _c.textPrimary, fontSize: 13)), leading: Icon(Icons.refresh_rounded, color: _c.accent))),
+                  PopupMenuItem(value: 'settings', child: ListTile(title: Text('Music Settings', style: TextStyle(color: _c.textPrimary, fontSize: 13)), leading: Icon(Icons.settings_rounded, color: _c.accent))),
                 ],
               ),
             ],
@@ -531,20 +537,20 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 controller: _searchCtrl,
                 readOnly: true,
                 onTap: () => setState(() => _isSearchPage = true),
-                style: const TextStyle(color: Colors.white, fontSize: 13),
+                style: TextStyle(color: _c.textPrimary, fontSize: 13),
                 decoration: InputDecoration(
                   hintText: 'Search songs, playlists, artists...',
-                  hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                  prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF818CF8), size: 20),
+                  hintStyle: TextStyle(color: _c.textSubtle, fontSize: 13),
+                  prefixIcon: Icon(Icons.search_rounded, color: _c.accent, size: 20),
                   suffixIcon: _searchCtrl.text.isNotEmpty
                       ? IconButton(
-                          icon: const Icon(Icons.clear, color: Color(0xFF94A3B8), size: 18),
+                          icon: Icon(Icons.clear, color: _c.textMuted, size: 18),
                           onPressed: () { _searchCtrl.clear(); setState(() {}); })
                       : null,
                   filled: true,
-                  fillColor: const Color(0xFF131B2E).withValues(alpha: 0.8),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: const BorderSide(color: Color(0xFF1E293B))),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: const BorderSide(color: Color(0xFF1E293B))),
+                  fillColor: _c.surfaceAlt,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: _c.divider)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: _c.divider)),
                   contentPadding: const EdgeInsets.symmetric(vertical: 9),
                 ),
               ),
@@ -567,7 +573,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                  icon: Icon(Icons.arrow_back_rounded, color: _c.textPrimary),
                   onPressed: () { _searchCtrl.clear(); setState(() => _isSearchPage = false); },
                 ),
                 const SizedBox(width: 4),
@@ -576,15 +582,15 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                     controller: _searchCtrl,
                     autofocus: true,
                     onChanged: (_) => setState(() {}),
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    style: TextStyle(color: _c.textPrimary, fontSize: 14),
                     decoration: InputDecoration(
                       hintText: 'Search songs, artists, albums...',
-                      hintStyle: const TextStyle(color: Color(0xFF64748B)),
-                      prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF818CF8), size: 20),
+                      hintStyle: TextStyle(color: _c.textSubtle),
+                      prefixIcon: Icon(Icons.search_rounded, color: _c.accent, size: 20),
                       filled: true,
-                      fillColor: const Color(0xFF131B2E),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: const BorderSide(color: Color(0xFF1E293B))),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: const BorderSide(color: Color(0xFF1E293B))),
+                      fillColor: _c.surfaceAlt,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: _c.divider)),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: _c.divider)),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     ),
                   ),
@@ -594,7 +600,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           ),
           Expanded(
             child: query.isEmpty
-                ? const Center(child: Text('Type to search your music library', style: TextStyle(color: Color(0xFF64748B))))
+                ? Center(child: Text('Type to search your music library', style: TextStyle(color: _c.textSubtle)))
                 : ListView.builder(
                     itemCount: results.length,
                     itemBuilder: (_, i) => _songItem(results[i], i, results),
@@ -616,9 +622,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
             margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
             height: 38,
             decoration: BoxDecoration(
-              color: const Color(0xFF131B2E).withValues(alpha: 0.65),
+              color: _c.surfaceAlt,
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: const Color(0xFF1E293B), width: 1),
+              border: Border.all(color: _c.divider, width: 1),
             ),
             child: TabBar(
               onTap: (i) => _service.setSelectedTab(['Songs', 'Playlists', 'Folders', 'Albums', 'Artists'][i]),
@@ -638,7 +644,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               indicatorSize: TabBarIndicatorSize.tab,
               dividerColor: Colors.transparent,
               labelColor: Colors.white,
-              unselectedLabelColor: const Color(0xFF94A3B8),
+              unselectedLabelColor: _c.textMuted,
               labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
               unselectedLabelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
               isScrollable: true,
@@ -677,8 +683,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     }
     if (songs.isEmpty) {
       return RefreshIndicator(
-        color: const Color(0xFF818CF8),
-        backgroundColor: const Color(0xFF1E293B),
+        color: _c.accent,
+        backgroundColor: _c.surface,
         onRefresh: () async => await _service.scanAllSongs(force: true),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -689,10 +695,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.music_note, color: Color(0xFF94A3B8), size: 48),
+                    Icon(Icons.music_note, color: _c.textMuted, size: 48),
                     const SizedBox(height: 12),
                     Text(_service.scanError.isNotEmpty ? _service.scanError : 'No songs found',
-                        style: const TextStyle(color: Color(0xFF94A3B8))),
+                        style: TextStyle(color: _c.textMuted)),
                   ],
                 ),
               ),
@@ -705,8 +711,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
     final listView = Expanded(
       child: RefreshIndicator(
-        color: const Color(0xFF818CF8),
-        backgroundColor: const Color(0xFF1E293B),
+        color: _c.accent,
+        backgroundColor: _c.surface,
         onRefresh: () async => await _service.scanAllSongs(force: true),
         child: ListView.builder(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -742,15 +748,15 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   FloatingActionButton(
                     heroTag: 'play_land',
                     onPressed: songs.isEmpty ? null : () => _service.playSong(0, fromList: songs),
-                    backgroundColor: const Color(0xFF818CF8),
-                    child: const Icon(Icons.play_arrow, color: Colors.black),
+                    backgroundColor: _c.accent,
+                    child: const Icon(Icons.play_arrow, color: Colors.white),
                   ),
                   const SizedBox(width: 8),
                   FloatingActionButton(
                     heroTag: 'shuffle_land',
                     onPressed: songs.isEmpty ? null : () => _service.playShuffled(songs),
-                    backgroundColor: const Color(0xFF2A2A4E),
-                    child: Icon(Icons.shuffle, color: const Color(0xFF818CF8)),
+                    backgroundColor: _c.surfaceHigh,
+                    child: Icon(Icons.shuffle, color: _c.accent),
                   ),
                 ],
               ),
@@ -785,9 +791,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF131B2E).withValues(alpha: 0.7),
+        color: _c.surfaceAlt,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF1E293B), width: 1),
+        border: Border.all(color: _c.divider, width: 1),
       ),
       child: Column(
         children: [
@@ -799,17 +805,17 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   color: const Color(0xFF6366F1).withValues(alpha: 0.16),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.music_note_rounded, color: Color(0xFF818CF8), size: 15),
+                child: Icon(Icons.music_note_rounded, color: _c.accent, size: 15),
               ),
               const SizedBox(width: 8),
               Text(
                 '${songs.length} Tracks',
-                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                style: TextStyle(color: _c.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
               ),
               if (songs.isNotEmpty) ...[
                 Text(
                   '  \u2022  $totalDurStr',
-                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                  style: TextStyle(color: _c.textMuted, fontSize: 12),
                 ),
               ],
               const Spacer(),
@@ -856,11 +862,11 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   height: 38,
                   child: OutlinedButton.icon(
                     onPressed: songs.isEmpty ? null : () => _service.playShuffled(songs),
-                    icon: const Icon(Icons.shuffle_rounded, size: 18, color: Color(0xFF818CF8)),
-                    label: const Text('Shuffle', style: TextStyle(color: Color(0xFF818CF8), fontSize: 13, fontWeight: FontWeight.w600)),
+                    icon: Icon(Icons.shuffle_rounded, size: 18, color: _c.accent),
+                    label: Text('Shuffle', style: TextStyle(color: _c.accent, fontSize: 13, fontWeight: FontWeight.w600)),
                     style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFF2E3A52), width: 1),
-                      backgroundColor: const Color(0xFF161F33).withValues(alpha: 0.6),
+                      side: BorderSide(color: _c.borderStrong, width: 1),
+                      backgroundColor: _c.surface,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                     ),
@@ -886,45 +892,45 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     }
     return PopupMenuButton<String>(
       onSelected: (v) => _service.setSortMode(v),
-      color: const Color(0xFF1E293B),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFF334155))),
+      color: _c.popupBg,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: _c.borderStrong)),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
         decoration: BoxDecoration(
-          color: const Color(0xFF1A2338),
+          color: _c.surface,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFF2B374E), width: 1),
+          border: Border.all(color: _c.borderStrong, width: 1),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.sort_rounded, color: Color(0xFF818CF8), size: 14),
+            Icon(Icons.sort_rounded, color: _c.accent, size: 14),
             const SizedBox(width: 4),
-            Text(label, style: const TextStyle(color: Color(0xFF818CF8), fontSize: 11, fontWeight: FontWeight.bold)),
+            Text(label, style: TextStyle(color: _c.accent, fontSize: 11, fontWeight: FontWeight.bold)),
           ],
         ),
       ),
       itemBuilder: (_) => [
-        const PopupMenuItem(value: 'name', child: Text('Name (A-Z)', style: TextStyle(color: Colors.white, fontSize: 13))),
-        const PopupMenuItem(value: 'name_desc', child: Text('Name (Z-A)', style: TextStyle(color: Colors.white, fontSize: 13))),
-        const PopupMenuItem(value: 'date', child: Text('Date Added', style: TextStyle(color: Colors.white, fontSize: 13))),
-        const PopupMenuItem(value: 'duration', child: Text('Length', style: TextStyle(color: Colors.white, fontSize: 13))),
-        const PopupMenuItem(value: 'size', child: Text('Size', style: TextStyle(color: Colors.white, fontSize: 13))),
+        PopupMenuItem(value: 'name', child: Text('Name (A-Z)', style: TextStyle(color: _c.textPrimary, fontSize: 13))),
+        PopupMenuItem(value: 'name_desc', child: Text('Name (Z-A)', style: TextStyle(color: _c.textPrimary, fontSize: 13))),
+        PopupMenuItem(value: 'date', child: Text('Date Added', style: TextStyle(color: _c.textPrimary, fontSize: 13))),
+        PopupMenuItem(value: 'duration', child: Text('Length', style: TextStyle(color: _c.textPrimary, fontSize: 13))),
+        PopupMenuItem(value: 'size', child: Text('Size', style: TextStyle(color: _c.textPrimary, fontSize: 13))),
       ],
     );
   }
 
   Widget _selectBar(List<SongInfo> songs) {
     return Container(
-      color: const Color(0xFF1A1A2E),
+      color: _c.surface,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.close, color: Colors.white, size: 20),
+            icon: Icon(Icons.close, color: _c.textPrimary, size: 20),
             onPressed: () { setState(() { _selectMode = false; _selectedIds.clear(); }); },
           ),
-          Text('${_selectedIds.length} Selected', style: const TextStyle(color: Colors.white, fontSize: 14)),
+          Text('${_selectedIds.length} Selected', style: TextStyle(color: _c.textPrimary, fontSize: 14)),
           const Spacer(),
           if (_selectedIds.isNotEmpty)
             IconButton(
@@ -932,7 +938,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               onPressed: () => _deleteSelected(songs),
             ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: Color(0xFF818CF8), size: 20),
+            icon: Icon(Icons.more_vert, color: _c.accent, size: 20),
+            color: _c.popupBg,
             onSelected: (v) => _selectAction(v, songs),
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'select_all', child: Text('Select All')),
@@ -965,9 +972,11 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   void _deleteSelected(List<SongInfo> songs) {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Delete selected files?', style: TextStyle(color: Colors.white)),
+      builder: (ctx) {
+        final dc = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: dc.popupBg,
+          title: Text('Delete selected files?', style: TextStyle(color: dc.textPrimary)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           TextButton(
@@ -982,7 +991,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
             child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
           ),
         ],
-      ),
+      );
+      },
     );
   }
 
@@ -998,14 +1008,14 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2.5),
       decoration: BoxDecoration(
         color: isSel
-            ? const Color(0xFF232D46)
+            ? const Color(0xFF818CF8).withValues(alpha: 0.16)
             : (isCurrent
-                ? const Color(0xFF162036)
-                : const Color(0xFF0F1626).withValues(alpha: 0.5)),
+                ? const Color(0xFF6366F1).withValues(alpha: 0.10)
+                : _c.surfaceAlt),
         border: Border.all(
           color: isCurrent
               ? const Color(0xFF6366F1).withValues(alpha: 0.65)
-              : (isSel ? const Color(0xFF818CF8) : const Color(0xFF1E293B).withValues(alpha: 0.6)),
+              : (isSel ? const Color(0xFF818CF8) : _c.divider),
           width: isCurrent ? 1.2 : 0.8,
         ),
         borderRadius: BorderRadius.circular(12),
@@ -1073,7 +1083,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                             child: Text(
                               song.displayTitle,
                               style: TextStyle(
-                                color: isCurrent ? const Color(0xFF818CF8) : Colors.white,
+                                color: isCurrent ? _c.accent : _c.textPrimary,
                                 fontWeight: isCurrent ? FontWeight.bold : FontWeight.w600,
                                 fontSize: 13.5,
                               ),
@@ -1133,7 +1143,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       Text(
                         '${song.displayArtist}  \u2022  ${fmtMs(song.duration)}',
                         style: TextStyle(
-                          color: isCurrent ? const Color(0xFF818CF8).withValues(alpha: 0.85) : const Color(0xFF94A3B8),
+                          color: isCurrent ? _c.accent.withValues(alpha: 0.85) : _c.textMuted,
                           fontSize: 11.5,
                         ),
                         maxLines: 1,
@@ -1146,7 +1156,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   visualDensity: VisualDensity.compact,
                   icon: Icon(
                     isFav ? Icons.favorite_rounded : Icons.favorite_outline_rounded,
-                    color: isFav ? const Color(0xFFEF4444) : const Color(0xFF64748B),
+                    color: isFav ? const Color(0xFFEF4444) : _c.textSubtle,
                     size: 19,
                   ),
                   onPressed: () {
@@ -1171,20 +1181,21 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         width: 44,
         height: 44,
         borderRadius: BorderRadius.circular(8),
-        fallbackColor: const Color(0xFF1E293B),
-        iconColor: const Color(0xFF818CF8),
+        fallbackColor: _c.surface,
+        iconColor: _c.accent,
       );
     }
     return Container(
       width: 44, height: 44,
-      decoration: BoxDecoration(color: const Color(0xFF1E293B), borderRadius: BorderRadius.circular(8)),
-      child: const Icon(Icons.music_note_rounded, color: Color(0xFF818CF8), size: 22),
+      decoration: BoxDecoration(color: _c.surface, borderRadius: BorderRadius.circular(8)),
+      child: Icon(Icons.music_note_rounded, color: _c.accent, size: 22),
     );
   }
 
   Widget _songMenu(SongInfo song, List<SongInfo>? list) {
     return PopupMenuButton<String>(
-      icon: const Icon(Icons.more_vert, color: Color(0xFF94A3B8), size: 18),
+      icon: Icon(Icons.more_vert, color: _c.textMuted, size: 18),
+      color: _c.popupBg,
       onSelected: (v) {
         if (v == 'play') _service.playSongInfo(song);
         else if (v == 'play_next') _service.playNext(song);
@@ -1207,21 +1218,24 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   void _deleteSong(SongInfo song) {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Delete this song?', style: TextStyle(color: Colors.white)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () {
-              try { File(song.filePath).deleteSync(); } catch (_) {}
-              _service.scanAllSongs();
-              Navigator.pop(ctx);
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final dc = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: dc.popupBg,
+          title: Text('Delete this song?', style: TextStyle(color: dc.textPrimary)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () {
+                try { File(song.filePath).deleteSync(); } catch (_) {}
+                _service.scanAllSongs();
+                Navigator.pop(ctx);
+              },
+              child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1239,7 +1253,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
             children: [
               Text(
                 '${lists.length + 1} Playlists',
-                style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontWeight: FontWeight.bold),
+                style: TextStyle(color: _c.textMuted, fontSize: 13, fontWeight: FontWeight.bold),
               ),
               const Spacer(),
               ElevatedButton.icon(
@@ -1263,9 +1277,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               Container(
                 margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF131B2E).withValues(alpha: 0.6),
+                  color: _c.surfaceAlt,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF1E293B), width: 0.8),
+                  border: Border.all(color: _c.divider, width: 0.8),
                 ),
                 child: ListTile(
                   leading: Container(
@@ -1286,12 +1300,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                     ),
                     child: const Icon(Icons.favorite_rounded, color: Colors.white, size: 22),
                   ),
-                  title: const Text('Favourites', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                  subtitle: Text('${_service.favorites.length} tracks', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+                  title: Text('Favourites', style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold)),
+                  subtitle: Text('${_service.favorites.length} tracks', style: TextStyle(color: _c.textMuted, fontSize: 12)),
                   trailing: PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF94A3B8), size: 18),
-                    color: const Color(0xFF1E293B),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFF334155))),
+                    icon: Icon(Icons.more_vert_rounded, color: _c.textMuted, size: 18),
+                    color: _c.popupBg,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: _c.borderStrong)),
                     onSelected: (v) {
                       if (v == 'open') {
                         GlobalPlayerState.instance.pushToolRoute('playlist');
@@ -1305,8 +1319,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       }
                     },
                     itemBuilder: (_) => [
-                      const PopupMenuItem(value: 'open', child: Text('Open', style: TextStyle(color: Colors.white))),
-                      const PopupMenuItem(value: 'play', child: Text('Play', style: TextStyle(color: Colors.white))),
+                      PopupMenuItem(value: 'open', child: Text('Open', style: TextStyle(color: _c.textPrimary))),
+                      PopupMenuItem(value: 'play', child: Text('Play', style: TextStyle(color: _c.textPrimary))),
                     ],
                   ),
                   onTap: () {
@@ -1324,9 +1338,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 return Container(
                   margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF131B2E).withValues(alpha: 0.6),
+                    color: _c.surfaceAlt,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFF1E293B), width: 0.8),
+                    border: Border.all(color: _c.divider, width: 0.8),
                   ),
                   child: ListTile(
                     leading: Container(
@@ -1347,12 +1361,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       ),
                       child: const Icon(Icons.playlist_play_rounded, color: Colors.white, size: 24),
                     ),
-                    title: Text(pl.name, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                    subtitle: Text('${s.length} tracks', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+                    title: Text(pl.name, style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold)),
+                    subtitle: Text('${s.length} tracks', style: TextStyle(color: _c.textMuted, fontSize: 12)),
                     trailing: PopupMenuButton<String>(
-                      icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF94A3B8), size: 18),
-                      color: const Color(0xFF1E293B),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFF334155))),
+                      icon: Icon(Icons.more_vert_rounded, color: _c.textMuted, size: 18),
+                      color: _c.popupBg,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: _c.borderStrong)),
                       onSelected: (v) {
                         if (v == 'open') {
                           GlobalPlayerState.instance.pushToolRoute('playlist');
@@ -1367,10 +1381,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                         else if (v == 'delete') _service.deletePlaylist(pl.name);
                       },
                       itemBuilder: (_) => [
-                        const PopupMenuItem(value: 'open', child: Text('Open', style: TextStyle(color: Colors.white))),
-                        const PopupMenuItem(value: 'play', child: Text('Play', style: TextStyle(color: Colors.white))),
-                        const PopupMenuItem(value: 'rename', child: Text('Rename', style: TextStyle(color: Colors.white))),
-                        const PopupMenuItem(value: 'export', child: Text('Export .m3u8', style: TextStyle(color: Colors.white))),
+                        PopupMenuItem(value: 'open', child: Text('Open', style: TextStyle(color: _c.textPrimary))),
+                        PopupMenuItem(value: 'play', child: Text('Play', style: TextStyle(color: _c.textPrimary))),
+                        PopupMenuItem(value: 'rename', child: Text('Rename', style: TextStyle(color: _c.textPrimary))),
+                        PopupMenuItem(value: 'export', child: Text('Export .m3u8', style: TextStyle(color: _c.textPrimary))),
                         const PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: Colors.redAccent))),
                       ],
                     ),
@@ -1396,39 +1410,42 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     final ctrl = TextEditingController();
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('New Playlist', style: TextStyle(color: Colors.white)),
-        content: TextField(
-          controller: ctrl, autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-            hintText: 'Playlist name',
-            hintStyle: TextStyle(color: Color(0xFF94A3B8)),
-            enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2A2A4E))),
-            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF818CF8))),
+      builder: (ctx) {
+        final dc = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: dc.popupBg,
+          title: Text('New Playlist', style: TextStyle(color: dc.textPrimary)),
+          content: TextField(
+            controller: ctrl, autofocus: true,
+            style: TextStyle(color: dc.textPrimary),
+            decoration: InputDecoration(
+              hintText: 'Playlist name',
+              hintStyle: TextStyle(color: dc.textMuted),
+              enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: dc.borderStrong)),
+              focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: dc.accent)),
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () {
-              final name = ctrl.text.trim();
-              if (name.isNotEmpty) {
-                if (songId != null && songId > 0) {
-                  _service.addToPlaylist(name, songId);
-                  _toast('Created "$name" and added song');
-                } else {
-                  _service.addToPlaylist(name, -1);
-                  _toast('Created playlist "$name"');
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () {
+                final name = ctrl.text.trim();
+                if (name.isNotEmpty) {
+                  if (songId != null && songId > 0) {
+                    _service.addToPlaylist(name, songId);
+                    _toast('Created "$name" and added song');
+                  } else {
+                    _service.addToPlaylist(name, -1);
+                    _toast('Created playlist "$name"');
+                  }
+                  Navigator.pop(ctx);
                 }
-                Navigator.pop(ctx);
-              }
-            },
-            child: const Text('Create', style: TextStyle(color: Color(0xFF818CF8))),
-          ),
-        ],
-      ),
+              },
+              child: Text('Create', style: TextStyle(color: dc.accent)),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1436,38 +1453,41 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     final ctrl = TextEditingController(text: oldName);
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Rename Playlist', style: TextStyle(color: Colors.white)),
-        content: TextField(
-          controller: ctrl, autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-            hintText: 'New name',
-            hintStyle: TextStyle(color: Color(0xFF94A3B8)),
-            enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2A2A4E))),
-            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF818CF8))),
+      builder: (ctx) {
+        final dc = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: dc.popupBg,
+          title: Text('Rename Playlist', style: TextStyle(color: dc.textPrimary)),
+          content: TextField(
+            controller: ctrl, autofocus: true,
+            style: TextStyle(color: dc.textPrimary),
+            decoration: InputDecoration(
+              hintText: 'New name',
+              hintStyle: TextStyle(color: dc.textMuted),
+              enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: dc.borderStrong)),
+              focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: dc.accent)),
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () {
-              final newName = ctrl.text.trim();
-              if (newName.isNotEmpty && newName != oldName) {
-                final ok = _service.renamePlaylist(oldName, newName);
-                if (!ok) {
-                  _toast('A playlist with that name already exists');
-                  return;
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () {
+                final newName = ctrl.text.trim();
+                if (newName.isNotEmpty && newName != oldName) {
+                  final ok = _service.renamePlaylist(oldName, newName);
+                  if (!ok) {
+                    _toast('A playlist with that name already exists');
+                    return;
+                  }
+                  _toast('Renamed to "$newName"');
                 }
-                _toast('Renamed to "$newName"');
-              }
-              Navigator.pop(ctx);
-            },
-            child: const Text('Rename', style: TextStyle(color: Color(0xFF818CF8))),
-          ),
-        ],
-      ),
+                Navigator.pop(ctx);
+              },
+              child: Text('Rename', style: TextStyle(color: dc.accent)),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1519,7 +1539,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     if (keys.isEmpty) {
       return Center(child: Text(
         type == 'folders' ? 'No folders found' : type == 'albums' ? 'No albums found' : 'No artists found',
-        style: const TextStyle(color: Color(0xFF64748B))));
+        style: TextStyle(color: _c.textSubtle)));
     }
 
     return ListView(
@@ -1529,9 +1549,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         return Container(
           margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
           decoration: BoxDecoration(
-            color: const Color(0xFF131B2E).withValues(alpha: 0.6),
+            color: _c.surfaceAlt,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFF1E293B), width: 0.8),
+            border: Border.all(color: _c.divider, width: 0.8),
           ),
           child: ListTile(
             leading: Container(
@@ -1552,13 +1572,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
             ),
             title: Text(
               k.split(Platform.pathSeparator).last,
-              style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+              style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold),
             ),
             subtitle: Text(
               '$count ${count == 1 ? "track" : "tracks"}',
-              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+              style: TextStyle(color: _c.textMuted, fontSize: 12),
             ),
-            trailing: const Icon(Icons.chevron_right_rounded, color: Color(0xFF64748B), size: 20),
+            trailing: Icon(Icons.chevron_right_rounded, color: _c.textSubtle, size: 20),
             onTap: () => _openGroup(k, map[k]!),
           ),
         );
@@ -1569,39 +1589,42 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   void _openGroup(String title, List<SongInfo> songs) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF0F0F1A),
+      backgroundColor: _c.bg,
       isScrollControlled: true,
-      builder: (_) => DraggableScrollableSheet(
-        initialChildSize: 0.75, maxChildSize: 0.95, minChildSize: 0.5,
-        builder: (_, scrollCtrl) => CustomScrollView(
-          controller: scrollCtrl,
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  children: [
-                    IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context)),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(title, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold))),
-                    TextButton.icon(
-                      onPressed: () { _service.playSong(0, fromList: songs); Navigator.pop(context); },
-                      icon: const Icon(Icons.play_arrow, size: 18, color: Color(0xFF818CF8)),
-                      label: const Text('Play All', style: TextStyle(color: Color(0xFF818CF8))),
-                    ),
-                  ],
+      builder: (ctx) {
+        final dc = MakawColors.of(ctx);
+        return DraggableScrollableSheet(
+          initialChildSize: 0.75, maxChildSize: 0.95, minChildSize: 0.5,
+          builder: (_, scrollCtrl) => CustomScrollView(
+            controller: scrollCtrl,
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      IconButton(icon: Icon(Icons.close, color: dc.textPrimary), onPressed: () => Navigator.pop(ctx)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(title, style: TextStyle(color: dc.textPrimary, fontSize: 16, fontWeight: FontWeight.bold))),
+                      TextButton.icon(
+                        onPressed: () { _service.playSong(0, fromList: songs); Navigator.pop(ctx); },
+                        icon: Icon(Icons.play_arrow, size: 18, color: dc.accent),
+                        label: Text('Play All', style: TextStyle(color: dc.accent)),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) => _songItem(songs[i], i, songs),
-                childCount: songs.length,
+              SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) => _songItem(songs[i], i, songs),
+                  childCount: songs.length,
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1620,7 +1643,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         onTap: () => _service.setShowNowPlaying(true),
         child: Container(
           decoration: BoxDecoration(
-            color: const Color(0xFF131C2E).withValues(alpha: 0.96),
+            color: _c.surface.withValues(alpha: 0.96),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: _accentColor.withValues(alpha: 0.45),
@@ -1651,8 +1674,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                           children: [
                             Text(
                               s.displayTitle,
-                              style: const TextStyle(
-                                color: Colors.white,
+                              style: TextStyle(
+                                color: _c.textPrimary,
                                 fontSize: 13,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -1691,7 +1714,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                         visualDensity: VisualDensity.compact,
                         icon: Icon(
                           isFav ? Icons.favorite_rounded : Icons.favorite_outline_rounded,
-                          color: isFav ? const Color(0xFFEF4444) : const Color(0xFF94A3B8),
+                          color: isFav ? const Color(0xFFEF4444) : _c.textMuted,
                           size: 20,
                         ),
                         onPressed: () {
@@ -1726,7 +1749,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.skip_next_rounded, color: Colors.white70, size: 24),
+                        icon: Icon(Icons.skip_next_rounded, color: _c.textSecondary, size: 24),
                         onPressed: () => _service.nextSong(),
                       ),
                     ],
@@ -1739,7 +1762,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   child: LinearProgressIndicator(
                     value: progress,
                     minHeight: 2.5,
-                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    backgroundColor: _c.border,
                     valueColor: AlwaysStoppedAnimation(_accentColor),
                   ),
                 ),
@@ -1759,23 +1782,23 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         width: 40,
         height: 40,
         borderRadius: BorderRadius.circular(8),
-        fallbackColor: const Color(0xFF1E293B),
-        iconColor: const Color(0xFF818CF8),
+        fallbackColor: _c.surface,
+        iconColor: _c.accent,
       );
     }
     return Container(
       width: 40, height: 40,
-      decoration: BoxDecoration(color: const Color(0xFF1E293B), borderRadius: BorderRadius.circular(8)),
-      child: const Icon(Icons.music_note_rounded, color: Color(0xFF818CF8), size: 20),
+      decoration: BoxDecoration(color: _c.surface, borderRadius: BorderRadius.circular(8)),
+      child: Icon(Icons.music_note_rounded, color: _c.accent, size: 20),
     );
   }
 
   // ---------- Footer ----------
   Widget _buildFooter() {
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFF0D1322),
-        border: Border(top: BorderSide(color: Color(0xFF1E293B), width: 1)),
+      decoration: BoxDecoration(
+        color: _c.surface,
+        border: Border(top: BorderSide(color: _c.divider, width: 1)),
       ),
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 2, top: 4),
       child: Row(
@@ -1797,12 +1820,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: selected ? const Color(0xFF818CF8) : const Color(0xFF64748B), size: 22),
+              Icon(icon, color: selected ? _c.accent : _c.textSubtle, size: 22),
               const SizedBox(height: 3),
               Text(
                 label,
                 style: TextStyle(
-                  color: selected ? const Color(0xFF818CF8) : const Color(0xFF64748B),
+                  color: selected ? _c.accent : _c.textSubtle,
                   fontSize: 10.5,
                   fontWeight: selected ? FontWeight.bold : FontWeight.w500,
                 ),
@@ -1812,8 +1835,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 Container(
                   width: 4,
                   height: 4,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF818CF8),
+                  decoration: BoxDecoration(
+                    color: _c.accent,
                     shape: BoxShape.circle,
                   ),
                 ),
@@ -2433,49 +2456,52 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   void _addToPlaylistSheet(int songId) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1A1A2E),
+      backgroundColor: _c.popupBg,
       isScrollControlled: true,
-      builder: (_) => DraggableScrollableSheet(
-        initialChildSize: 0.5, maxChildSize: 0.8, minChildSize: 0.3,
-        builder: (_, scrollCtrl) => CustomScrollView(
-          controller: scrollCtrl,
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(padding: const EdgeInsets.all(16),
-                  child: Text('Add to Playlist', style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold))),
-            ),
-            if (_service.favorites.every((s) => s.id != songId))
+      builder: (sheetCtx) {
+        final dc = MakawColors.of(sheetCtx);
+        return DraggableScrollableSheet(
+          initialChildSize: 0.5, maxChildSize: 0.8, minChildSize: 0.3,
+          builder: (_, scrollCtrl) => CustomScrollView(
+            controller: scrollCtrl,
+            slivers: [
               SliverToBoxAdapter(
-                child: ListTile(
-                  leading: const Icon(Icons.favorite, color: Color(0xFF818CF8)),
-                  title: const Text('Favourites', style: TextStyle(color: Colors.white)),
-                  onTap: () { _service.toggleFavorite(songId); Navigator.pop(context); _toast('Added to Favourites'); },
+                child: Padding(padding: const EdgeInsets.all(16),
+                    child: Text('Add to Playlist', style: TextStyle(color: dc.textPrimary, fontSize: 16, fontWeight: FontWeight.bold))),
+              ),
+              if (_service.favorites.every((s) => s.id != songId))
+                SliverToBoxAdapter(
+                  child: ListTile(
+                    leading: Icon(Icons.favorite, color: dc.accent),
+                    title: Text('Favourites', style: TextStyle(color: dc.textPrimary)),
+                    onTap: () { _service.toggleFavorite(songId); Navigator.pop(sheetCtx); _toast('Added to Favourites'); },
+                  ),
+                ),
+              SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) {
+                    final pl = _service.playlists[i];
+                    return ListTile(
+                      leading: Icon(Icons.playlist_play, color: dc.accent),
+                      title: Text(pl.name, style: TextStyle(color: dc.textPrimary)),
+                      onTap: () { _service.addToPlaylist(pl.name, songId); Navigator.pop(sheetCtx); _toast('Added to ${pl.name}'); },
+                    );
+                  },
+                  childCount: _service.playlists.length,
                 ),
               ),
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) {
-                  final pl = _service.playlists[i];
-                  return ListTile(
-                    leading: const Icon(Icons.playlist_play, color: Color(0xFF818CF8)),
-                    title: Text(pl.name, style: const TextStyle(color: Colors.white)),
-                    onTap: () { _service.addToPlaylist(pl.name, songId); Navigator.pop(context); _toast('Added to ${pl.name}'); },
-                  );
-                },
-                childCount: _service.playlists.length,
+              SliverToBoxAdapter(
+                child: ListTile(
+                  leading: Icon(Icons.add, color: dc.accent),
+                  title: Text('New Playlist', style: TextStyle(color: dc.textPrimary)),
+                  onTap: () { Navigator.pop(sheetCtx); _newPlaylistDialog(songId: songId); },
+                ),
               ),
-            ),
-            SliverToBoxAdapter(
-              child: ListTile(
-                leading: const Icon(Icons.add, color: Color(0xFF818CF8)),
-                title: const Text('New Playlist', style: TextStyle(color: Colors.white)),
-                onTap: () { Navigator.pop(context); _newPlaylistDialog(songId: songId); },
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          ],
-        ),
-      ),
+              const SliverToBoxAdapter(child: SizedBox(height: 16)),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -2648,177 +2674,179 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   void _openMusicSettings() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF131B2E),
+      backgroundColor: _c.surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (_) => StatefulBuilder(
-        builder: (ctx, setDlg) => DraggableScrollableSheet(
-          initialChildSize: 0.78,
-          maxChildSize: 0.94,
-          minChildSize: 0.45,
-          expand: false,
-          builder: (_, sc) => CustomScrollView(
-            controller: sc,
-            slivers: [
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 16, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 40,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: Colors.white24,
-                            borderRadius: BorderRadius.circular(2),
+        builder: (ctx, setDlg) {
+          final dc = MakawColors.of(ctx);
+          return DraggableScrollableSheet(
+            initialChildSize: 0.78,
+            maxChildSize: 0.94,
+            minChildSize: 0.45,
+            expand: false,
+            builder: (_, sc) => CustomScrollView(
+              controller: sc,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 40,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: dc.borderStrong,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          const Text(
-                            'Music Settings',
-                            style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.bold),
-                          ),
-                          const Spacer(),
-                          TextButton.icon(
-                            onPressed: () {
-                              _service.scanAllSongs(force: true);
-                              Navigator.pop(ctx);
-                            },
-                            icon: const Icon(Icons.refresh_rounded, size: 16, color: Color(0xFF818CF8)),
-                            label: const Text('Scan', style: TextStyle(color: Color(0xFF818CF8))),
-                          ),
-                        ],
-                      ),
-                    ],
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Text(
+                              'Music Settings',
+                              style: TextStyle(color: dc.textPrimary, fontSize: 19, fontWeight: FontWeight.bold),
+                            ),
+                            const Spacer(),
+                            TextButton.icon(
+                              onPressed: () {
+                                _service.scanAllSongs(force: true);
+                                Navigator.pop(ctx);
+                              },
+                              icon: Icon(Icons.refresh_rounded, size: 16, color: dc.accent),
+                              label: Text('Scan', style: TextStyle(color: dc.accent)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              _settingsSectionHeader('Audio & Equalizer'),
-              SliverToBoxAdapter(
-                child: ListTile(
-                  leading: const Icon(Icons.equalizer_rounded, color: Color(0xFF818CF8)),
-                  title: const Text('Equalizer & Bass Boost', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  subtitle: Text(
-                    _service.eqEnabled
-                        ? 'Active: ${_service.eqPreset}${_service.bassBoost > 0 ? " + Bass ${(_service.bassBoost * 100).round()}%" : ""}'
-                        : 'Off (Tap to tune 5-band EQ)',
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                _settingsSectionHeader('Audio & Equalizer'),
+                SliverToBoxAdapter(
+                  child: ListTile(
+                    leading: Icon(Icons.equalizer_rounded, color: dc.accent),
+                    title: Text('Equalizer & Bass Boost', style: TextStyle(color: dc.textPrimary, fontSize: 14)),
+                    subtitle: Text(
+                      _service.eqEnabled
+                          ? 'Active: ${_service.eqPreset}${_service.bassBoost > 0 ? " + Bass ${(_service.bassBoost * 100).round()}%" : ""}'
+                          : 'Off (Tap to tune 5-band EQ)',
+                      style: TextStyle(color: dc.textMuted, fontSize: 12),
+                    ),
+                    trailing: Switch(
+                      value: _service.eqEnabled,
+                      activeColor: dc.accent,
+                      onChanged: (v) async {
+                        await _service.setEqEnabled(v);
+                        setDlg(() {});
+                      },
+                    ),
+                    onTap: () => _openEqualizerSheet(ctx, setDlg),
                   ),
-                  trailing: Switch(
-                    value: _service.eqEnabled,
-                    activeColor: const Color(0xFF818CF8),
-                    onChanged: (v) async {
-                      await _service.setEqEnabled(v);
+                ),
+                SliverToBoxAdapter(
+                  child: SwitchListTile(
+                    secondary: Icon(Icons.compare_arrows_rounded, color: dc.accent),
+                    title: Text('Crossfade Transitions', style: TextStyle(color: dc.textPrimary, fontSize: 14)),
+                    subtitle: Text(
+                      _service.crossfadeEnabled
+                          ? 'Smooth fade out (${_service.crossfadeSec}s before end)'
+                          : 'Gapless direct transitions',
+                      style: TextStyle(color: dc.textMuted, fontSize: 12),
+                    ),
+                    value: _service.crossfadeEnabled,
+                    activeColor: dc.accent,
+                    onChanged: (v) {
+                      _service.setCrossfade(v);
                       setDlg(() {});
                     },
                   ),
-                  onTap: () => _openEqualizerSheet(ctx, setDlg),
                 ),
-              ),
-              SliverToBoxAdapter(
-                child: SwitchListTile(
-                  secondary: const Icon(Icons.compare_arrows_rounded, color: Color(0xFF818CF8)),
-                  title: const Text('Crossfade Transitions', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  subtitle: Text(
-                    _service.crossfadeEnabled
-                        ? 'Smooth fade out (${_service.crossfadeSec}s before end)'
-                        : 'Gapless direct transitions',
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                SliverToBoxAdapter(
+                  child: _settingsTile(
+                    Icons.speed_rounded,
+                    'Playback speed: ${_service.player.speed}x',
+                    () => _speedSheet(),
                   ),
-                  value: _service.crossfadeEnabled,
-                  activeColor: const Color(0xFF818CF8),
-                  onChanged: (v) {
-                    _service.setCrossfade(v);
-                    setDlg(() {});
-                  },
                 ),
-              ),
-              SliverToBoxAdapter(
-                child: _settingsTile(
-                  Icons.speed_rounded,
-                  'Playback speed: ${_service.player.speed}x',
-                  () => _speedSheet(),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: _settingsTile(
-                  Icons.tune_rounded,
-                  'Audio buffer: ${_service.bufferMs}ms',
-                  () => _showBufferPicker(ctx, setDlg),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: _settingsTile(
-                  Icons.bedtime_outlined,
-                  _service.hasTimer ? 'Sleep timer: ${_service.timerMinutes}m remaining' : 'Sleep timer: Off',
-                  () => _timerSheet(),
-                ),
-              ),
-              _settingsSectionHeader('Library & Scanner'),
-              SliverToBoxAdapter(
-                child: _settingsTile(
-                  Icons.sort_rounded,
-                  'Default sort: ${_sortLabel(_service.sortMode)}',
-                  () => _showSortPicker(ctx, setDlg),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: SwitchListTile(
-                  secondary: const Icon(Icons.filter_alt_outlined, color: Color(0xFF818CF8)),
-                  title: const Text('Skip short clips (< 30s)', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  subtitle: const Text(
-                    'Hide ringtones, notifications, and voice notes during scan',
-                    style: TextStyle(color: Colors.white54, fontSize: 12),
+                SliverToBoxAdapter(
+                  child: _settingsTile(
+                    Icons.tune_rounded,
+                    'Audio buffer: ${_service.bufferMs}ms',
+                    () => _showBufferPicker(ctx, setDlg),
                   ),
-                  value: _service.skipShortAudio,
-                  activeColor: const Color(0xFF818CF8),
-                  onChanged: (v) {
-                    _service.setSkipShortAudio(v);
-                    _service.scanAllSongs(force: true);
-                    setDlg(() {});
-                  },
                 ),
-              ),
-              _settingsSectionHeader('Lyrics & Studio'),
-              SliverToBoxAdapter(
-                child: SwitchListTile(
-                  secondary: const Icon(Icons.cloud_download_outlined, color: Color(0xFF818CF8)),
-                  title: const Text('Auto-search online synced lyrics', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  subtitle: const Text(
-                    'Queries lrclib.net / lyrics.ovh when offline .lrc is missing',
-                    style: TextStyle(color: Colors.white54, fontSize: 12),
+                SliverToBoxAdapter(
+                  child: _settingsTile(
+                    Icons.bedtime_outlined,
+                    _service.hasTimer ? 'Sleep timer: ${_service.timerMinutes}m remaining' : 'Sleep timer: Off',
+                    () => _timerSheet(),
                   ),
-                  value: _service.autoFetchLyrics,
-                  activeColor: const Color(0xFF818CF8),
-                  onChanged: (v) {
-                    _service.setAutoFetchLyrics(v);
-                    setDlg(() {});
-                  },
                 ),
-              ),
-              SliverToBoxAdapter(
-                child: SwitchListTile(
-                  secondary: const Icon(Icons.save_alt_rounded, color: Color(0xFF818CF8)),
-                  title: const Text('Save fetched lyrics to MakawLyrics folder', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  subtitle: const Text(
-                    'Caches downloaded .lrc files locally for offline use & sharing',
-                    style: TextStyle(color: Colors.white54, fontSize: 12),
+                _settingsSectionHeader('Library & Scanner'),
+                SliverToBoxAdapter(
+                  child: _settingsTile(
+                    Icons.sort_rounded,
+                    'Default sort: ${_sortLabel(_service.sortMode)}',
+                    () => _showSortPicker(ctx, setDlg),
                   ),
-                  value: _service.saveLrcToFolder,
-                  activeColor: const Color(0xFF818CF8),
-                  onChanged: (v) {
-                    _service.setSaveLrcToFolder(v);
-                    setDlg(() {});
-                  },
                 ),
-              ),
+                SliverToBoxAdapter(
+                  child: SwitchListTile(
+                    secondary: Icon(Icons.filter_alt_outlined, color: dc.accent),
+                    title: Text('Skip short clips (< 30s)', style: TextStyle(color: dc.textPrimary, fontSize: 14)),
+                    subtitle: Text(
+                      'Hide ringtones, notifications, and voice notes during scan',
+                      style: TextStyle(color: dc.textMuted, fontSize: 12),
+                    ),
+                    value: _service.skipShortAudio,
+                    activeColor: dc.accent,
+                    onChanged: (v) {
+                      _service.setSkipShortAudio(v);
+                      _service.scanAllSongs(force: true);
+                      setDlg(() {});
+                    },
+                  ),
+                ),
+                _settingsSectionHeader('Lyrics & Studio'),
+                SliverToBoxAdapter(
+                  child: SwitchListTile(
+                    secondary: Icon(Icons.cloud_download_outlined, color: dc.accent),
+                    title: Text('Auto-search online synced lyrics', style: TextStyle(color: dc.textPrimary, fontSize: 14)),
+                    subtitle: Text(
+                      'Queries lrclib.net / lyrics.ovh when offline .lrc is missing',
+                      style: TextStyle(color: dc.textMuted, fontSize: 12),
+                    ),
+                    value: _service.autoFetchLyrics,
+                    activeColor: dc.accent,
+                    onChanged: (v) {
+                      _service.setAutoFetchLyrics(v);
+                      setDlg(() {});
+                    },
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: SwitchListTile(
+                    secondary: Icon(Icons.save_alt_rounded, color: dc.accent),
+                    title: Text('Save fetched lyrics to MakawLyrics folder', style: TextStyle(color: dc.textPrimary, fontSize: 14)),
+                    subtitle: Text(
+                      'Caches downloaded .lrc files locally for offline use & sharing',
+                      style: TextStyle(color: dc.textMuted, fontSize: 12),
+                    ),
+                    value: _service.saveLrcToFolder,
+                    activeColor: dc.accent,
+                    onChanged: (v) {
+                      _service.setSaveLrcToFolder(v);
+                      setDlg(() {});
+                    },
+                  ),
+                ),
               if (_service.currentSong != null)
                 SliverToBoxAdapter(
                   child: _settingsTile(
@@ -2854,7 +2882,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               const SliverToBoxAdapter(child: SizedBox(height: 36)),
             ],
           ),
-        ),
+        );
+        },
       ),
     );
   }
@@ -2877,15 +2906,17 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   }
 
   void _openEqualizerSheet(BuildContext parentCtx, void Function(void Function()) parentSetDlg) {
+    final parentColors = MakawColors.of(parentCtx);
     showModalBottomSheet(
       context: parentCtx,
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: parentColors.surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setEqState) {
+          final dc = MakawColors.of(ctx);
           final bands = _service.eqBandDb;
           final freqs = _service.eqFreqsHz;
           return SafeArea(
@@ -2897,16 +2928,16 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.equalizer_rounded, color: Color(0xFF818CF8)),
+                      Icon(Icons.equalizer_rounded, color: dc.accent),
                       const SizedBox(width: 8),
-                      const Text(
+                      Text(
                         'Equalizer & Tone',
-                        style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
+                        style: TextStyle(color: dc.textPrimary, fontSize: 17, fontWeight: FontWeight.w700),
                       ),
                       const Spacer(),
                       Switch(
                         value: _service.eqEnabled,
-                        activeColor: const Color(0xFF818CF8),
+                        activeColor: dc.accent,
                         onChanged: (v) async {
                           await _service.setEqEnabled(v);
                           setEqState(() {});
@@ -2924,10 +2955,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       return ChoiceChip(
                         label: Text(preset),
                         selected: active,
-                        selectedColor: const Color(0xFF818CF8),
-                        backgroundColor: const Color(0xFF1E293B),
+                        selectedColor: dc.accent,
+                        backgroundColor: dc.surfaceAlt,
                         labelStyle: TextStyle(
-                          color: active ? Colors.black : Colors.white70,
+                          color: active ? Colors.white : dc.textSecondary,
                           fontSize: 12,
                           fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                         ),
@@ -2943,16 +2974,16 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Bass Boost', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                      Text('${(_service.bassBoost * 100).round()}%', style: const TextStyle(color: Color(0xFF818CF8), fontSize: 12, fontWeight: FontWeight.w700)),
+                      Text('Bass Boost', style: TextStyle(color: dc.textSecondary, fontSize: 13)),
+                      Text('${(_service.bassBoost * 100).round()}%', style: TextStyle(color: dc.accent, fontSize: 12, fontWeight: FontWeight.w700)),
                     ],
                   ),
                   Slider(
                     value: _service.bassBoost,
                     min: 0.0,
                     max: 1.0,
-                    activeColor: const Color(0xFF818CF8),
-                    inactiveColor: Colors.white12,
+                    activeColor: dc.accent,
+                    inactiveColor: dc.borderStrong,
                     onChanged: (v) async {
                       await _service.setBassBoost(v);
                       setEqState(() {});
@@ -2971,7 +3002,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                         return Expanded(
                           child: Column(
                             children: [
-                              Text('${db >= 0 ? '+' : ''}${db.toStringAsFixed(0)}', style: const TextStyle(color: Colors.white70, fontSize: 10)),
+                              Text('${db >= 0 ? '+' : ''}${db.toStringAsFixed(0)}', style: TextStyle(color: dc.textSecondary, fontSize: 10)),
                               Expanded(
                                 child: RotatedBox(
                                   quarterTurns: -1,
@@ -2979,8 +3010,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                                     value: db,
                                     min: -12.0,
                                     max: 12.0,
-                                    activeColor: _service.eqEnabled ? const Color(0xFF818CF8) : Colors.white24,
-                                    inactiveColor: Colors.white12,
+                                    activeColor: _service.eqEnabled ? dc.accent : dc.borderStrong,
+                                    inactiveColor: dc.divider,
                                     onChanged: (val) async {
                                       await _service.setEqBandDb(i, val);
                                       setEqState(() {});
@@ -2989,7 +3020,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                                   ),
                                 ),
                               ),
-                              Text(label, style: const TextStyle(color: Colors.white54, fontSize: 10.5)),
+                              Text(label, style: TextStyle(color: dc.textMuted, fontSize: 10.5)),
                             ],
                           ),
                         );
@@ -3021,18 +3052,21 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     final labels = ['A-Z', 'Z-A', 'Newest first', 'Longest first', 'Largest first'];
     showDialog(
       context: ctx,
-      builder: (dCtx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Sort Order', style: TextStyle(color: Colors.white)),
-        content: Column(mainAxisSize: MainAxisSize.min, children: List.generate(modes.length, (i) =>
-          RadioListTile<String>(
-            title: Text(labels[i], style: const TextStyle(color: Colors.white, fontSize: 14)),
-            value: modes[i], groupValue: _service.sortMode,
-            activeColor: const Color(0xFF818CF8),
-            onChanged: (v) { _service.setSortMode(v!); Navigator.pop(dCtx); setDlg(() {}); },
-          ),
-        )),
-      ),
+      builder: (dCtx) {
+        final dc = MakawColors.of(dCtx);
+        return AlertDialog(
+          backgroundColor: dc.popupBg,
+          title: Text('Sort Order', style: TextStyle(color: dc.textPrimary)),
+          content: Column(mainAxisSize: MainAxisSize.min, children: List.generate(modes.length, (i) =>
+            RadioListTile<String>(
+              title: Text(labels[i], style: TextStyle(color: dc.textPrimary, fontSize: 14)),
+              value: modes[i], groupValue: _service.sortMode,
+              activeColor: dc.accent,
+              onChanged: (v) { _service.setSortMode(v!); Navigator.pop(dCtx); setDlg(() {}); },
+            ),
+          )),
+        );
+      },
     );
   }
 
@@ -3040,18 +3074,21 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     final values = [500, 1000, 2000, 3000, 5000];
     showDialog(
       context: ctx,
-      builder: (dCtx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Audio Buffer', style: TextStyle(color: Colors.white)),
-        content: Column(mainAxisSize: MainAxisSize.min, children: values.map((v) =>
-          RadioListTile<int>(
-            title: Text('${v}ms', style: const TextStyle(color: Colors.white, fontSize: 14)),
-            value: v, groupValue: _service.bufferMs,
-            activeColor: const Color(0xFF818CF8),
-            onChanged: (val) { _service.setBufferMs(val!); Navigator.pop(dCtx); setDlg(() {}); },
-          ),
-        ).toList()),
-      ),
+      builder: (dCtx) {
+        final dc = MakawColors.of(dCtx);
+        return AlertDialog(
+          backgroundColor: dc.popupBg,
+          title: Text('Audio Buffer', style: TextStyle(color: dc.textPrimary)),
+          content: Column(mainAxisSize: MainAxisSize.min, children: values.map((v) =>
+            RadioListTile<int>(
+              title: Text('${v}ms', style: TextStyle(color: dc.textPrimary, fontSize: 14)),
+              value: v, groupValue: _service.bufferMs,
+              activeColor: dc.accent,
+              onChanged: (val) { _service.setBufferMs(val!); Navigator.pop(dCtx); setDlg(() {}); },
+            ),
+          ).toList()),
+        );
+      },
     );
   }
 
@@ -3059,24 +3096,27 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     Navigator.pop(ctx);
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Makaw Music', style: TextStyle(color: Colors.white, fontSize: 16)),
-        content: const Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Version 1.0', style: TextStyle(color: Colors.white54, fontSize: 13)),
-          SizedBox(height: 8),
-          Text('Music player for local audio files. Supports shuffle, lyrics (LRC/plain), playlists, and more.', style: TextStyle(color: Colors.white70, fontSize: 13)),
-        ]),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close', style: TextStyle(color: Color(0xFF818CF8))))],
-      ),
+      builder: (dCtx) {
+        final dc = MakawColors.of(dCtx);
+        return AlertDialog(
+          backgroundColor: dc.popupBg,
+          title: Text('Makaw Music', style: TextStyle(color: dc.textPrimary, fontSize: 16)),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Version 1.0', style: TextStyle(color: dc.textMuted, fontSize: 13)),
+            const SizedBox(height: 8),
+            Text('Music player for local audio files. Supports shuffle, lyrics (LRC/plain), playlists, and more.', style: TextStyle(color: dc.textSecondary, fontSize: 13)),
+          ]),
+          actions: [TextButton(onPressed: () => Navigator.pop(dCtx), child: Text('Close', style: TextStyle(color: dc.accent)))],
+        );
+      },
     );
   }
 
   Widget _settingsTile(IconData icon, String label, VoidCallback onTap) {
     return ListTile(
-      leading: Icon(icon, color: const Color(0xFF818CF8), size: 22),
-      title: Text(label, style: const TextStyle(color: Colors.white, fontSize: 14)),
-      trailing: const Icon(Icons.chevron_right, color: Color(0xFF94A3B8), size: 20),
+      leading: Icon(icon, color: _c.accent, size: 22),
+      title: Text(label, style: TextStyle(color: _c.textPrimary, fontSize: 14)),
+      trailing: Icon(Icons.chevron_right, color: _c.textMuted, size: 20),
       onTap: onTap,
     );
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/widgets/responsive.dart';
 import '../../domain/ecosystem.dart';
 
@@ -47,18 +48,19 @@ class EcosystemHubPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final isDesktop = isDesktopShell || Responsive.isDesktop(context);
     final columns = isDesktop
         ? Responsive.gridColumns(context).clamp(3, 5)
         : 2;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0B1120),
-        foregroundColor: Colors.white,
+        backgroundColor: c.surface,
+        foregroundColor: c.textPrimary,
         leading: IconButton(
-          icon: const Icon(Icons.home_rounded, color: Colors.white),
+          icon: Icon(Icons.home_rounded, color: c.textPrimary),
           onPressed: onGoHome,
           tooltip: 'Makaw Home',
         ),
@@ -79,8 +81,8 @@ class EcosystemHubPage extends StatelessWidget {
                 ecosystem.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: c.textPrimary,
                   fontFamily: 'Outfit',
                   fontWeight: FontWeight.w600,
                   fontSize: 16,
@@ -102,25 +104,25 @@ class EcosystemHubPage extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (onSearch != null) ...[
-                    _buildSearchBar(),
+                    _buildSearchBar(c),
                     const SizedBox(height: 16),
                   ],
                   for (final section in auxSections) ...[
                     section,
                     const SizedBox(height: 20),
-                    _buildSectionDivider(),
+                    _buildSectionDivider(c),
                     const SizedBox(height: 16),
                   ],
                   if (_actions.isNotEmpty) ...[
-                    _buildQuickActionsSection(isDesktop),
+                    _buildQuickActionsSection(c, isDesktop),
                     const SizedBox(height: 20),
-                    _buildSectionDivider(),
+                    _buildSectionDivider(c),
                     const SizedBox(height: 16),
                   ],
-                  _buildToolsSection(columns, isDesktop),
+                  _buildToolsSection(c, columns, isDesktop),
                   if (recentActivity != null) ...[
                     const SizedBox(height: 20),
-                    _buildSectionDivider(),
+                    _buildSectionDivider(c),
                     const SizedBox(height: 16),
                     recentActivity!,
                   ],
@@ -133,9 +135,9 @@ class EcosystemHubPage extends StatelessWidget {
     );
   }
 
-  Widget _buildSearchBar() {
+  Widget _buildSearchBar(MakawColors c) {
     return Material(
-      color: const Color(0xFF1E293B),
+      color: c.surface,
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: onSearch,
@@ -151,16 +153,16 @@ class EcosystemHubPage extends StatelessWidget {
                   'Search ${ecosystem.name} tools, files & folders...',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 14),
+                  style: TextStyle(color: c.textMuted, fontSize: 14),
                 ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.08),
+                  color: c.surfaceHigh,
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: const Icon(Icons.keyboard_arrow_right, color: Colors.white38, size: 18),
+                child: Icon(Icons.keyboard_arrow_right, color: c.textSubtle, size: 18),
               ),
             ],
           ),
@@ -169,18 +171,18 @@ class EcosystemHubPage extends StatelessWidget {
     );
   }
 
-  Widget _buildSectionDivider() {
-    return Container(height: 1, color: Colors.white.withOpacity(0.06));
+  Widget _buildSectionDivider(MakawColors c) {
+    return Container(height: 1, color: c.border);
   }
 
-  Widget _buildQuickActionsSection(bool isDesktop) {
+  Widget _buildQuickActionsSection(MakawColors c, bool isDesktop) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           'QUICK ACTIONS',
           style: TextStyle(
-            color: Colors.white.withOpacity(0.4),
+            color: c.textSubtle,
             fontSize: 11,
             fontWeight: FontWeight.w600,
             letterSpacing: 1.2,
@@ -192,7 +194,7 @@ class EcosystemHubPage extends StatelessWidget {
           runSpacing: 8,
           children: _actions.map((action) {
             return Material(
-              color: const Color(0xFF1E293B),
+              color: c.surface,
               borderRadius: BorderRadius.circular(12),
               child: InkWell(
                 onTap: () {
@@ -214,8 +216,8 @@ class EcosystemHubPage extends StatelessWidget {
                       const SizedBox(width: 8),
                       Text(
                         action.label,
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: c.textPrimary,
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
                         ),
@@ -231,14 +233,14 @@ class EcosystemHubPage extends StatelessWidget {
     );
   }
 
-  Widget _buildToolsSection(int columns, bool isDesktop) {
+  Widget _buildToolsSection(MakawColors c, int columns, bool isDesktop) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           'TOOLS',
           style: TextStyle(
-            color: Colors.white.withOpacity(0.4),
+            color: c.textSubtle,
             fontSize: 11,
             fontWeight: FontWeight.w600,
             letterSpacing: 1.2,
@@ -265,8 +267,9 @@ class EcosystemHubPage extends StatelessWidget {
   }
 
   Widget _buildToolCard(BuildContext context, EcosystemTool tool, bool isDesktop) {
+    final c = MakawColors.of(context);
     return Material(
-      color: const Color(0xFF1E293B),
+      color: c.surface,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: () => onOpenTool(tool),
@@ -291,8 +294,8 @@ class EcosystemHubPage extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: c.textPrimary,
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
                 ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../data/services/news_feed_service.dart';
 import '../../domain/entities/entities.dart';
 
@@ -172,6 +173,7 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
   }
 
   Widget _buildCategory(NewsCategory cat, List<FeedCard> cards) {
+    final c = MakawColors.of(context);
     final count = _visibleCount[cat.name] ?? _pageSize;
     final newCount = _newCardCount[cat.name] ?? 0;
     final displayItems = cards.take(count).toList();
@@ -188,17 +190,17 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
-                Icon(_iconFor(cat.icon), size: 22, color: const Color(0xFF818CF8)),
+                Icon(_iconFor(cat.icon), size: 22, color: c.accentIndigo),
                 const SizedBox(width: 10),
                 Text(cat.name,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: c.textPrimary,
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
                   )),
                 const Spacer(),
                 Text('${cards.length}',
-                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+                  style: TextStyle(color: c.textMuted, fontSize: 12)),
               ],
             ),
           ),
@@ -217,15 +219,15 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: const Color(0xFF1E293B), width: 0.5)),
+                        border: Border(top: BorderSide(color: c.divider, width: 0.5)),
                       ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.expand_more, color: Color(0xFF818CF8), size: 22),
+                          Icon(Icons.expand_more, color: c.accentIndigo, size: 22),
                           const SizedBox(width: 6),
                           Text('Show ${(cards.length - count).clamp(0, _pageSize)} more',
-                            style: const TextStyle(color: Color(0xFF818CF8), fontSize: 13, fontWeight: FontWeight.w500)),
+                            style: TextStyle(color: c.accentIndigo, fontSize: 13, fontWeight: FontWeight.w500)),
                         ],
                       ),
                     ),
@@ -244,23 +246,24 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
   }
 
   Widget _buildNewBanner(String catName, int count) {
+    final c = MakawColors.of(context);
     return GestureDetector(
       onTap: () => _acceptNewCards(catName),
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
         decoration: BoxDecoration(
-          color: const Color(0xFF1E293B),
+          color: c.surface,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFF334155)),
+          border: Border.all(color: c.borderStrong),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.fiber_new, color: Color(0xFF818CF8), size: 18),
+            Icon(Icons.fiber_new, color: c.accentIndigo, size: 18),
             const SizedBox(width: 8),
             Text('$count new article${count == 1 ? '' : 's'}',
-              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500)),
+              style: TextStyle(color: c.textPrimary, fontSize: 13, fontWeight: FontWeight.w500)),
           ],
         ),
       ),
@@ -268,6 +271,7 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
   }
 
   Widget _buildFeedCard(FeedCard card, String categoryName) {
+    final c = MakawColors.of(context);
     return GestureDetector(
       onTap: () {
         widget.service.recordTap(categoryName);
@@ -277,8 +281,9 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
       child: Container(
         width: double.infinity,
         decoration: BoxDecoration(
-          color: const Color(0xFF151E2A),
+          color: c.surface,
           borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: c.border, width: 0.6),
         ),
         clipBehavior: Clip.antiAlias,
         child: Stack(
@@ -294,16 +299,16 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) => Container(
                         height: 140,
-                        color: const Color(0xFF1B242D),
-                        child: const Center(child: Icon(Icons.article, color: Color(0xFF94A3B8), size: 36)),
+                        color: c.surfaceHigh,
+                        child: Center(child: Icon(Icons.article, color: c.textMuted, size: 36)),
                       ),
                     ),
                   )
                   else
                   Container(
                     height: 100,
-                    color: const Color(0xFF1B242D),
-                    child: const Center(child: Icon(Icons.article, color: Color(0xFF94A3B8), size: 36)),
+                    color: c.surfaceHigh,
+                    child: Center(child: Icon(Icons.article, color: c.textMuted, size: 36)),
                   ),
                 Padding(
                   padding: const EdgeInsets.all(16),
@@ -311,15 +316,15 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(card.displayTitle,
-                        style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
+                        style: TextStyle(color: c.textPrimary, fontSize: 17, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 8),
                       Row(
                         children: [
                           Text(card.displaySource,
-                            style: const TextStyle(color: Color(0xFF818CF8), fontSize: 13)),
+                            style: TextStyle(color: c.accentIndigo, fontSize: 13)),
                           const Spacer(),
                           Text(_timeAgo(card.pubDate),
-                            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+                            style: TextStyle(color: c.textMuted, fontSize: 13)),
                         ],
                       ),
                     ],
@@ -352,7 +357,7 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
                   const SizedBox(width: 6),
                   PopupMenuButton<String>(
                     icon: const Icon(Icons.more_vert, color: Colors.white, size: 18),
-                    color: const Color(0xFF1E293B),
+                    color: c.popupBg,
                     onSelected: (v) {
                       if (v == 'share') {
                         if (card.url != null && card.url!.isNotEmpty) {
@@ -370,21 +375,24 @@ class NewsFeedWidgetState extends State<NewsFeedWidget> {
                         widget.onMenuAction?.call(v, newsItem, categoryName);
                       }
                     },
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(value: 'new_tab', child: ListTile(leading: Icon(Icons.open_in_new, color: Colors.white70, size: 20), title: Text('Open in new tab', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      const PopupMenuItem(value: 'new_tab_group', child: ListTile(leading: Icon(Icons.tab, color: Colors.white70, size: 20), title: Text('Open in new tab in group', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      const PopupMenuItem(value: 'incognito', child: ListTile(leading: Icon(Icons.visibility_off, color: Colors.white70, size: 20), title: Text('Open in incognito tab', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      const PopupMenuItem(value: 'reading_list', child: ListTile(leading: Icon(Icons.bookmark_border, color: Colors.white70, size: 20), title: Text('Add to reading list', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      const PopupMenuDivider(),
-                      const PopupMenuItem(value: 'hide', child: ListTile(leading: Icon(Icons.visibility_off, color: Colors.white70, size: 20), title: Text('Hide this', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      PopupMenuItem(value: 'not_interested_author', child: ListTile(leading: Icon(Icons.person_off, color: Colors.white70, size: 20), title: Text('Not interested in... $categoryName', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      PopupMenuItem(value: 'not_interested_category', child: ListTile(leading: Icon(Icons.category, color: Colors.white70, size: 20), title: Text('Not interested in... $categoryName', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      PopupMenuItem(value: 'dont_show_source', child: ListTile(leading: Icon(Icons.block, color: Colors.white70, size: 20), title: Text("Don't show content from... ${card.displaySource}", style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      const PopupMenuDivider(),
-                      const PopupMenuItem(value: 'report', child: ListTile(leading: Icon(Icons.flag_outlined, color: Colors.white70, size: 20), title: Text('Report this', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      const PopupMenuItem(value: 'feedback', child: ListTile(leading: Icon(Icons.feedback_outlined, color: Colors.white70, size: 20), title: Text('Send feedback', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                      const PopupMenuItem(value: 'close', child: ListTile(leading: Icon(Icons.close, color: Colors.white70, size: 20), title: Text('Close', style: TextStyle(color: Colors.white, fontSize: 13)), dense: true)),
-                    ],
+                    itemBuilder: (menuCtx) {
+                      final mc = MakawColors.of(menuCtx);
+                      return [
+                        PopupMenuItem(value: 'new_tab', child: ListTile(leading: Icon(Icons.open_in_new, color: mc.textSecondary, size: 20), title: Text('Open in new tab', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        PopupMenuItem(value: 'new_tab_group', child: ListTile(leading: Icon(Icons.tab, color: mc.textSecondary, size: 20), title: Text('Open in new tab in group', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        PopupMenuItem(value: 'incognito', child: ListTile(leading: Icon(Icons.visibility_off, color: mc.textSecondary, size: 20), title: Text('Open in incognito tab', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        PopupMenuItem(value: 'reading_list', child: ListTile(leading: Icon(Icons.bookmark_border, color: mc.textSecondary, size: 20), title: Text('Add to reading list', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        const PopupMenuDivider(),
+                        PopupMenuItem(value: 'hide', child: ListTile(leading: Icon(Icons.visibility_off, color: mc.textSecondary, size: 20), title: Text('Hide this', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        PopupMenuItem(value: 'not_interested_author', child: ListTile(leading: Icon(Icons.person_off, color: mc.textSecondary, size: 20), title: Text('Not interested in... $categoryName', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        PopupMenuItem(value: 'not_interested_category', child: ListTile(leading: Icon(Icons.category, color: mc.textSecondary, size: 20), title: Text('Not interested in... $categoryName', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        PopupMenuItem(value: 'dont_show_source', child: ListTile(leading: Icon(Icons.block, color: mc.textSecondary, size: 20), title: Text("Don't show content from... ${card.displaySource}", style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        const PopupMenuDivider(),
+                        PopupMenuItem(value: 'report', child: ListTile(leading: Icon(Icons.flag_outlined, color: mc.textSecondary, size: 20), title: Text('Report this', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        PopupMenuItem(value: 'feedback', child: ListTile(leading: Icon(Icons.feedback_outlined, color: mc.textSecondary, size: 20), title: Text('Send feedback', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                        PopupMenuItem(value: 'close', child: ListTile(leading: Icon(Icons.close, color: mc.textSecondary, size: 20), title: Text('Close', style: TextStyle(color: mc.textPrimary, fontSize: 13)), dense: true)),
+                      ];
+                    },
                   ),
                 ],
               ),

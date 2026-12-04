@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../domain/activity_entry.dart';
 
@@ -54,12 +55,14 @@ class ActivityTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final visual = ActivityVisual.forKind(entry);
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
+        color: c.surface,
         borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: c.border, width: 0.5),
       ),
       child: InkWell(
         onTap: onTap,
@@ -85,7 +88,7 @@ class ActivityTile extends StatelessWidget {
                       entry.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+                      style: TextStyle(color: c.textPrimary, fontSize: 13, fontWeight: FontWeight.w500),
                     ),
                     if (showSubtitle && entry.subtitle.isNotEmpty) ...[
                       const SizedBox(height: 2),
@@ -93,7 +96,7 @@ class ActivityTile extends StatelessWidget {
                         entry.subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                        style: TextStyle(color: c.textMuted, fontSize: 11),
                       ),
                     ],
                   ],
@@ -107,7 +110,7 @@ class ActivityTile extends StatelessWidget {
                 TappableIcon(
                   icon: Icons.close,
                   iconSize: 16,
-                  color: const Color(0xFF94A3B8),
+                  color: c.textMuted,
                   onTap: onRemove,
                   tooltip: 'Remove',
                   target: 34,

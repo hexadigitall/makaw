@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/makaw_theme.dart';
 import '../../data/services/browser_search_service.dart';
 import '../../domain/entities/recent_page_item.dart';
 import '../widgets/new_tab_trace.dart';
@@ -209,22 +210,20 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
     _focusNode.requestFocus();
   }
 
-  Color get _surface => const Color(0xFF0F172A);
-  Color get _card => const Color(0xFF1E293B);
-
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final desktop = widget.isDesktop;
     final idle = _state == NewTabState.idle;
     return ColoredBox(
-      color: _surface,
+      color: c.bg,
       child: Material(
         color: Colors.transparent,
         child: SafeArea(
           child: Column(
             children: [
               Container(
-                color: const Color(0xFF0B1120),
+                color: c.isDark ? const Color(0xFF0B1120) : c.surface,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 child: Row(
                   children: [
@@ -232,7 +231,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                       tooltip: idle ? 'Makaw Home' : 'Back',
                       icon: Icon(
                         idle ? Icons.home_rounded : Icons.close,
-                        color: Colors.white70,
+                        color: c.textSecondary,
                       ),
                       onPressed:
                           idle
@@ -255,8 +254,9 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         decoration: BoxDecoration(
-                          color: _card,
+                          color: c.isDark ? c.surface : c.surfaceAlt,
                           borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: c.border),
                         ),
                         child: TextField(
                           key: const ValueKey('nt-omnibox-field'),
@@ -265,20 +265,20 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                           autofocus: widget.autofocus && !desktop,
                           onChanged: _onTextChanged,
                           onSubmitted: (_) => _submit(),
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: c.textPrimary,
                             fontSize: 14,
                           ),
                           textInputAction: TextInputAction.go,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             icon: Icon(
                               Icons.search,
                               size: 18,
-                              color: Colors.white54,
+                              color: c.textMuted,
                             ),
                             hintText: 'Search Google or type a URL',
                             hintStyle: TextStyle(
-                              color: Colors.white54,
+                              color: c.textMuted,
                               fontSize: 13,
                             ),
                             border: InputBorder.none,
@@ -290,13 +290,13 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                       IconButton(
                         tooltip: 'New tab',
                         onPressed: widget.onNewTab,
-                        icon: const Icon(Icons.add, color: Colors.white70),
+                        icon: Icon(Icons.add, color: c.textSecondary),
                       ),
                     if (idle || desktop)
                       IconButton(
                         tooltip: 'Menu',
                         onPressed: widget.onOpenMenu,
-                        icon: const Icon(Icons.more_horiz, color: Colors.white),
+                        icon: Icon(Icons.more_horiz, color: c.textPrimary),
                       ),
                   ],
                 ),
@@ -338,21 +338,22 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
   }
 
   Widget _buildDiscoverHeader(BuildContext context) {
+    final c = MakawColors.of(context);
     return Row(
       children: [
         Container(
           width: 4,
           height: 16,
           decoration: BoxDecoration(
-            color: const Color(0xFF00A7C2),
+            color: c.accentTeal,
             borderRadius: BorderRadius.circular(2),
           ),
         ),
         const SizedBox(width: 10),
-        const Text(
+        Text(
           'Discover',
           style: TextStyle(
-            color: Colors.white70,
+            color: c.textSecondary,
             fontSize: 13,
             fontWeight: FontWeight.w600,
             letterSpacing: 0.3,
@@ -423,8 +424,8 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                 borderRadius: BorderRadius.circular(3),
                 color:
                     safePageIndex == idx
-                        ? const Color(0xFF00A7C2)
-                        : Colors.white24,
+                        ? MakawColors.of(context).accentTeal
+                        : MakawColors.of(context).border,
               ),
             ),
           ),
@@ -444,6 +445,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
   }
 
   Widget _buildRecentSearchesList(BuildContext context) {
+    final c = MakawColors.of(context);
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
@@ -453,7 +455,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
           Text(
             'Recent Searches',
             style: TextStyle(
-              color: Colors.white.withOpacity(0.6),
+              color: c.textMuted,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
@@ -465,7 +467,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
               child: Text(
                 'Your recent searches will show up here.',
                 style: TextStyle(
-                  color: Colors.white.withOpacity(0.4),
+                  color: c.textSubtle,
                   fontSize: 13,
                 ),
               ),
@@ -473,18 +475,18 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
           else
             ..._recentSearches.map(
               (r) => ListTile(
-                leading: const Icon(
+                leading: Icon(
                   Icons.history,
-                  color: Colors.white54,
+                  color: c.textMuted,
                   size: 20,
                 ),
                 title: Text(
                   r.query,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                  style: TextStyle(color: c.textPrimary, fontSize: 14),
                 ),
-                trailing: const Icon(
+                trailing: Icon(
                   Icons.north_west,
-                  color: Colors.white38,
+                  color: c.textSubtle,
                   size: 18,
                 ),
                 onTap: () => _submit(r.query),
@@ -497,19 +499,20 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
   }
 
   Widget _buildSuggestionsList(BuildContext context) {
+    final c = MakawColors.of(context);
     final results = _suggestions;
     return ListView(
       children: [
         if (_typingLoading)
-          const Padding(
-            padding: EdgeInsets.all(24),
+          Padding(
+            padding: const EdgeInsets.all(24),
             child: Center(
               child: SizedBox(
                 width: 22,
                 height: 22,
                 child: CircularProgressIndicator(
                   strokeWidth: 2.4,
-                  color: Colors.white38,
+                  color: c.textSubtle,
                 ),
               ),
             ),
@@ -520,7 +523,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
             child: Center(
               child: Text(
                 'Search Google for "${_controller.text.trim()}"',
-                style: const TextStyle(color: Colors.white70, fontSize: 14),
+                style: TextStyle(color: c.textSecondary, fontSize: 14),
               ),
             ),
           )
@@ -532,12 +535,12 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                 s.kind == SearchSuggestionKind.recent
                     ? Icons.history
                     : Icons.search,
-                color: Colors.white54,
+                color: c.textMuted,
                 size: 20,
               ),
               title: Text(
                 s.query,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
+                style: TextStyle(color: c.textPrimary, fontSize: 14),
               ),
               subtitle:
                   s.kind == SearchSuggestionKind.recent
@@ -545,7 +548,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                       : Text(
                         'google.com',
                         style: TextStyle(
-                          color: Colors.white.withOpacity(0.35),
+                          color: c.textSubtle,
                           fontSize: 11,
                         ),
                       ),
@@ -576,6 +579,7 @@ class _ShortcutTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
@@ -589,15 +593,15 @@ class _ShortcutTile extends StatelessWidget {
               height: 56,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: const Color(0xFF243247),
+                color: c.isDark ? const Color(0xFF243247) : c.surface,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withOpacity(0.08)),
+                border: Border.all(color: c.border),
               ),
               child:
                   isEdit
-                      ? const Icon(
+                      ? Icon(
                         Icons.edit_outlined,
-                        color: Color(0xFF60A5FA),
+                        color: c.accent,
                         size: 22,
                       )
                       : _SiteIcon(url: url!, label: label!),
@@ -607,7 +611,7 @@ class _ShortcutTile extends StatelessWidget {
               isEdit ? 'Edit' : (label ?? ''),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white70, fontSize: 11),
+              style: TextStyle(color: c.textSecondary, fontSize: 11),
             ),
           ],
         ),

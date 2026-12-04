@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/makaw_theme.dart';
 import '../../data/services/news_feed_service.dart';
 
 /// A cache-first Discover feed for the Browser New Tab idle view.
@@ -167,36 +168,37 @@ class _DiscoverNewsFeedWidgetState extends State<DiscoverNewsFeedWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
+        color: c.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withOpacity(0.05)),
+        border: Border.all(color: c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.trending_up, color: Color(0xFF38BDF8), size: 18),
+              Icon(Icons.trending_up, color: c.accent, size: 18),
               const SizedBox(width: 8),
-              const Text(
+              Text(
                 'Trending',
-                style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold),
               ),
               const Spacer(),
               if (_refreshing)
-                const SizedBox(
+                SizedBox(
                   width: 14,
                   height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white38),
+                  child: CircularProgressIndicator(strokeWidth: 2, color: c.textSubtle),
                 )
               else
                 IconButton(
                   tooltip: 'Refresh feeds',
-                  icon: const Icon(Icons.refresh, color: Colors.white54, size: 18),
+                  icon: Icon(Icons.refresh, color: c.textMuted, size: 18),
                   constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                   onPressed: _refresh,
                 ),
@@ -217,16 +219,18 @@ class _DiscoverNewsFeedWidgetState extends State<DiscoverNewsFeedWidget> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                     decoration: BoxDecoration(
-                      color: selected ? const Color(0xFF38BDF8) : const Color(0xFF0F172A),
+                      color: selected ? c.accent : c.bg,
                       borderRadius: BorderRadius.circular(17),
                       border: Border.all(
-                        color: selected ? Colors.transparent : Colors.white.withOpacity(0.12),
+                        color: selected ? Colors.transparent : c.borderStrong,
                       ),
                     ),
                     child: Text(
                       cat.label,
                       style: TextStyle(
-                        color: selected ? Colors.black : Colors.white70,
+                        color: selected
+                            ? (c.isDark ? Colors.black : Colors.white)
+                            : c.textSecondary,
                         fontWeight: selected ? FontWeight.bold : FontWeight.w500,
                         fontSize: 12,
                       ),
@@ -238,13 +242,13 @@ class _DiscoverNewsFeedWidgetState extends State<DiscoverNewsFeedWidget> {
           ),
           const SizedBox(height: 14),
           if (_initializing && _articles.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
               child: Center(
                 child: SizedBox(
                   width: 22,
                   height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.4, color: Color(0xFF38BDF8)),
+                  child: CircularProgressIndicator(strokeWidth: 2.4, color: c.accent),
                 ),
               ),
             )
@@ -255,7 +259,7 @@ class _DiscoverNewsFeedWidgetState extends State<DiscoverNewsFeedWidget> {
                 child: Text(
                   'No articles yet. Pull to refresh or wait for background sync.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 12),
+                  style: TextStyle(color: c.textSubtle, fontSize: 12),
                 ),
               ),
             )
@@ -287,14 +291,15 @@ class _HeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
       child: Container(
         decoration: BoxDecoration(
-          color: const Color(0xFF243247),
+          color: c.isDark ? const Color(0xFF243247) : c.surfaceAlt,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withOpacity(0.05)),
+          border: Border.all(color: c.border),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -306,8 +311,8 @@ class _HeroCard extends StatelessWidget {
                 card.imageUrl!,
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => Container(
-                  color: const Color(0xFF1B242D),
-                  child: const Center(child: Icon(Icons.article, color: Color(0xFF94A3B8), size: 36)),
+                  color: c.surfaceHigh,
+                  child: Center(child: Icon(Icons.article, color: c.textMuted, size: 36)),
                 ),
               ),
             ),
@@ -320,16 +325,16 @@ class _HeroCard extends StatelessWidget {
                     card.displayTitle,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 6),
                   Row(
                     children: [
                       Text(card.displaySource,
-                        style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.w600)),
+                        style: TextStyle(color: c.accent, fontSize: 11, fontWeight: FontWeight.w600)),
                       const SizedBox(width: 8),
                       Text('•  ${_timeAgo(card.pubDate)}',
-                        style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                        style: TextStyle(color: c.textSubtle, fontSize: 11)),
                     ],
                   ),
                 ],
@@ -350,6 +355,7 @@ class _CompactRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final image = card.imageUrl;
     return InkWell(
       onTap: onTap,
@@ -357,9 +363,9 @@ class _CompactRow extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: const Color(0xFF243247),
+          color: c.isDark ? const Color(0xFF243247) : c.surfaceAlt,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.white.withOpacity(0.04)),
+          border: Border.all(color: c.border),
         ),
         child: Row(
           children: [
@@ -371,16 +377,16 @@ class _CompactRow extends StatelessWidget {
                     card.displayTitle,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                    style: TextStyle(color: c.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
                   Row(
                     children: [
                       Text(card.displaySource,
-                        style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.w500)),
+                        style: TextStyle(color: c.accent, fontSize: 11, fontWeight: FontWeight.w500)),
                       const SizedBox(width: 6),
                       Text('•  ${_timeAgo(card.pubDate)}',
-                        style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                        style: TextStyle(color: c.textSubtle, fontSize: 11)),
                     ],
                   ),
                 ],

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../data/activity_service.dart';
 import '../../domain/activity_entry.dart';
 import 'activity_tile.dart';
@@ -77,6 +78,7 @@ class _ActivityFeedSectionState extends ConsumerState<ActivityFeedSection> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final entries = _entries;
     if (entries == null) {
       return const Padding(
@@ -94,7 +96,7 @@ class _ActivityFeedSectionState extends ConsumerState<ActivityFeedSection> {
             const SizedBox(width: 6),
             Expanded(
               child: Text(widget.title,
-                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  style: TextStyle(color: c.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
             ),
             if (entries.isNotEmpty)
               InkWell(
@@ -105,10 +107,10 @@ class _ActivityFeedSectionState extends ConsumerState<ActivityFeedSection> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.delete_sweep, color: Color(0xFF94A3B8), size: 15),
+                      Icon(Icons.delete_sweep, color: c.textMuted, size: 15),
                       const SizedBox(width: 4),
-                      const Text('Clear',
-                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontWeight: FontWeight.w600)),
+                      Text('Clear',
+                          style: TextStyle(color: c.textMuted, fontSize: 11, fontWeight: FontWeight.w600)),
                     ],
                   ),
                 ),
@@ -120,9 +122,13 @@ class _ActivityFeedSectionState extends ConsumerState<ActivityFeedSection> {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: const Color(0xFF1E293B), borderRadius: BorderRadius.circular(12)),
-            child: const Text('No recent activity yet — actions from every ecosystem will appear here.',
-                style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.border, width: 0.5),
+            ),
+            child: Text('No recent activity yet — actions from every ecosystem will appear here.',
+                style: TextStyle(color: c.textSubtle, fontSize: 13)),
           )
         else
           for (final e in entries)

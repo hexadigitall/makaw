@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../domain/ecosystem.dart';
 
 /// Desktop-only Root Portal shell.
@@ -42,6 +43,7 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final width = _expanded ? _expandedWidth : _collapsedWidth;
     // Hosted pages can be pushed onto the Navigator without any Material
     // ancestor, so provide one here for the rail's inked interactions.
@@ -55,44 +57,44 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
             curve: Curves.easeOut,
             width: width,
             height: double.infinity,
-            color: const Color(0xFF0B1120),
-            child: _expanded ? _buildExpandedMenu() : _buildCollapsedMenu(),
+            color: c.surface,
+            child: _expanded ? _buildExpandedMenu(c) : _buildCollapsedMenu(c),
           ),
-          VerticalDivider(width: 1, thickness: 1, color: Colors.white.withOpacity(0.06)),
+          VerticalDivider(width: 1, thickness: 1, color: c.border),
           Expanded(child: widget.child),
         ],
       ),
     );
   }
 
-  Widget _buildCollapsedMenu() {
+  Widget _buildCollapsedMenu(MakawColors c) {
     return Column(
       children: [
         const SizedBox(height: 8),
-        _buildLogoButton(iconOnly: true),
+        _buildLogoButton(c, iconOnly: true),
         const SizedBox(height: 16),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             children: [
-              for (final e in _ecosystems) _buildCollapsedItem(e),
+              for (final e in _ecosystems) _buildCollapsedItem(c, e),
             ],
           ),
         ),
-        _buildToggleButton(expanded: false),
+        _buildToggleButton(c, expanded: false),
         const SizedBox(height: 12),
       ],
     );
   }
 
-  Widget _buildExpandedMenu() {
+  Widget _buildExpandedMenu(MakawColors c) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 8),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _buildLogoButton(iconOnly: false),
+          child: _buildLogoButton(c, iconOnly: false),
         ),
         const SizedBox(height: 8),
         Padding(
@@ -100,7 +102,7 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
           child: Text(
             'ECOSYSTEMS',
             style: TextStyle(
-              color: Colors.white.withOpacity(0.35),
+              color: c.textSubtle,
               fontSize: 11,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.8,
@@ -112,17 +114,17 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             children: [
-              for (final e in _ecosystems) _buildExpandedItem(e),
+              for (final e in _ecosystems) _buildExpandedItem(c, e),
             ],
           ),
         ),
-        _buildToggleButton(expanded: true),
+        _buildToggleButton(c, expanded: true),
         const SizedBox(height: 12),
       ],
     );
   }
 
-  Widget _buildLogoButton({required bool iconOnly}) {
+  Widget _buildLogoButton(MakawColors c, {required bool iconOnly}) {
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: widget.onGoHome,
@@ -134,14 +136,14 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
             Image.asset('assets/makaw_logo_28.png', width: 32, height: 32, fit: BoxFit.contain),
             if (!iconOnly) ...[
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Makaw',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontFamily: 'Outfit',
-                    color: Colors.white,
+                    color: c.textPrimary,
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
                   ),
@@ -154,7 +156,7 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
     );
   }
 
-  Widget _buildCollapsedItem(Ecosystem e) {
+  Widget _buildCollapsedItem(MakawColors c, Ecosystem e) {
     return Tooltip(
       message: e.name,
       waitDuration: const Duration(milliseconds: 400),
@@ -170,7 +172,7 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
-              children: [Icon(e.icon, color: Colors.white54, size: 22)],
+              children: [Icon(e.icon, color: c.textMuted, size: 22)],
             ),
           ),
         ),
@@ -178,7 +180,7 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
     );
   }
 
-  Widget _buildExpandedItem(Ecosystem e) {
+  Widget _buildExpandedItem(MakawColors c, Ecosystem e) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: InkWell(
@@ -191,17 +193,17 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
           ),
           child: Row(
             children: [
-              Icon(e.icon, color: Colors.white54, size: 20),
+              Icon(e.icon, color: c.textMuted, size: 20),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   e.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 13.5, fontWeight: FontWeight.w500),
+                  style: TextStyle(color: c.textSecondary, fontSize: 13.5, fontWeight: FontWeight.w500),
                 ),
               ),
-              const Icon(Icons.chevron_right, color: Colors.white24, size: 18),
+              Icon(Icons.chevron_right, color: c.textSubtle, size: 18),
             ],
           ),
         ),
@@ -209,7 +211,7 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
     );
   }
 
-  Widget _buildToggleButton({required bool expanded}) {
+  Widget _buildToggleButton(MakawColors c, {required bool expanded}) {
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: _toggle,
@@ -218,10 +220,10 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(expanded ? Icons.menu_open : Icons.menu, color: Colors.white38, size: 20),
+            Icon(expanded ? Icons.menu_open : Icons.menu, color: c.textSubtle, size: 20),
             if (expanded) ...[
               const SizedBox(width: 8),
-              Text('Collapse', style: TextStyle(color: Colors.white.withOpacity(0.45), fontSize: 13)),
+              Text('Collapse', style: TextStyle(color: c.textMuted, fontSize: 13)),
             ],
           ],
         ),

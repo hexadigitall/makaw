@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
@@ -103,22 +104,23 @@ class DownloadsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final c = MakawColors.of(context);
     return DefaultTabController(
       length: 2,
       initialIndex: initialPrivate ? 1 : 0,
       child: Scaffold(
-        backgroundColor: const Color(0xFF0F172A),
+        backgroundColor: c.bg,
         appBar: AppBar(
-          backgroundColor: const Color(0xFF1E293B),
+          backgroundColor: c.surface,
           leading: IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            icon: Icon(Icons.arrow_back, color: c.textPrimary),
             onPressed: () => Navigator.of(context).pop(),
           ),
-          title: const Text('Downloads', style: TextStyle(color: Colors.white, fontSize: 17)),
-          bottom: const TabBar(
-            indicatorColor: Color(0xFFFB923C),
-            labelColor: Colors.white,
-            unselectedLabelColor: Color(0xFF94A3B8),
+          title: Text('Downloads', style: TextStyle(color: c.textPrimary, fontSize: 17)),
+          bottom: TabBar(
+            indicatorColor: const Color(0xFFFB923C),
+            labelColor: c.textPrimary,
+            unselectedLabelColor: c.textMuted,
             tabs: [
               Tab(text: 'Downloads'),
               Tab(

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../theme/makaw_theme.dart';
 import 'makaw_toast.dart';
 
 /// Shared helper for extracting & opening external/video links directly inside an
@@ -122,7 +123,7 @@ class MakawExtractedLinksBar extends StatelessWidget {
         children: [
           for (final url in urls)
             ActionChip(
-              backgroundColor: const Color(0xFF1E293B),
+              backgroundColor: MakawColors.of(context).surface,
               side: BorderSide(
                 color: (MakawExternalLinks.isVideoLikeUrl(url)
                         ? const Color(0xFF34D399)
@@ -144,7 +145,7 @@ class MakawExtractedLinksBar extends StatelessWidget {
                   url.replaceFirst(RegExp(r'^https?://'), ''),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 11.5),
+                  style: TextStyle(color: MakawColors.of(context).textPrimary, fontSize: 11.5),
                 ),
               ),
               onPressed: () =>
@@ -193,6 +194,7 @@ class _MakawInAppBrowserSheetState extends State<_MakawInAppBrowserSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final height = MediaQuery.of(context).size.height * 0.90;
     final isVideo = MakawExternalLinks.isVideoLikeUrl(_currentUrl);
     return SizedBox(
@@ -201,15 +203,15 @@ class _MakawInAppBrowserSheetState extends State<_MakawInAppBrowserSheet> {
         children: [
           Container(
             padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
-            decoration: const BoxDecoration(
-              color: Color(0xFF0F172A),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-              border: Border(bottom: BorderSide(color: Color(0xFF1E293B))),
+            decoration: BoxDecoration(
+              color: c.bg,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+              border: Border(bottom: BorderSide(color: c.divider)),
             ),
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.close_rounded, color: Colors.white),
+                  icon: Icon(Icons.close_rounded, color: c.textPrimary),
                   tooltip: 'Return to reader',
                   onPressed: () => Navigator.of(context).pop(),
                 ),
@@ -239,8 +241,8 @@ class _MakawInAppBrowserSheetState extends State<_MakawInAppBrowserSheet> {
                                       : 'In-Reader Browser'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
+                              style: TextStyle(
+                                color: c.textPrimary,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -252,8 +254,8 @@ class _MakawInAppBrowserSheetState extends State<_MakawInAppBrowserSheet> {
                         _currentUrl,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF94A3B8),
+                        style: TextStyle(
+                          color: c.textMuted,
                           fontSize: 10.5,
                         ),
                       ),
@@ -263,26 +265,26 @@ class _MakawInAppBrowserSheetState extends State<_MakawInAppBrowserSheet> {
                 IconButton(
                   icon: Icon(Icons.arrow_back_ios_new_rounded,
                       size: 16,
-                      color: _canGoBack ? Colors.white : Colors.white24),
+                      color: _canGoBack ? c.textPrimary : c.textSubtle.withValues(alpha: 0.4)),
                   tooltip: 'Back',
                   onPressed: _canGoBack ? () => _ctrl?.goBack() : null,
                 ),
                 IconButton(
                   icon: Icon(Icons.arrow_forward_ios_rounded,
                       size: 16,
-                      color: _canGoForward ? Colors.white : Colors.white24),
+                      color: _canGoForward ? c.textPrimary : c.textSubtle.withValues(alpha: 0.4)),
                   tooltip: 'Forward',
                   onPressed: _canGoForward ? () => _ctrl?.goForward() : null,
                 ),
                 IconButton(
-                  icon: const Icon(Icons.refresh_rounded,
-                      size: 19, color: Colors.white70),
+                  icon: Icon(Icons.refresh_rounded,
+                      size: 19, color: c.textSecondary),
                   tooltip: 'Reload',
                   onPressed: () => _ctrl?.reload(),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.copy_rounded,
-                      size: 18, color: Colors.white70),
+                  icon: Icon(Icons.copy_rounded,
+                      size: 18, color: c.textSecondary),
                   tooltip: 'Copy URL',
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: _currentUrl));
@@ -296,7 +298,7 @@ class _MakawInAppBrowserSheetState extends State<_MakawInAppBrowserSheet> {
             LinearProgressIndicator(
               value: _progress,
               minHeight: 2.5,
-              backgroundColor: const Color(0xFF0F172A),
+              backgroundColor: c.bg,
               color: const Color(0xFF38BDF8),
             ),
           Expanded(

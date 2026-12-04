@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../data/history_service.dart';
 import '../../domain/history_item.dart';
 
@@ -140,22 +141,23 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
   void _showItemActions(HistoryItem item) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: Color(0xFF1E293B),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      backgroundColor: MakawColors.of(context).surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (ctx) {
+        final c = MakawColors.of(ctx);
         return SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                margin: EdgeInsets.only(top: 8),
+                margin: const EdgeInsets.only(top: 8),
                 width: 40, height: 4,
-                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                decoration: BoxDecoration(color: c.borderStrong, borderRadius: BorderRadius.circular(2)),
               ),
               Padding(
-                padding: EdgeInsets.all(16),
+                padding: const EdgeInsets.all(16),
                 child: Text(item.displayTitle,
-                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                  style: TextStyle(color: c.textPrimary, fontSize: 15, fontWeight: FontWeight.w600),
                   maxLines: 1, overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -166,15 +168,20 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
               _actionTile(Icons.content_copy, 'Copy Link', () {
                 Clipboard.setData(ClipboardData(text: item.url));
                 Navigator.of(ctx).pop();
+                final mc = MakawColors.of(context);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Link copied'), duration: Duration(seconds: 1), backgroundColor: Color(0xFF334155)),
+                  SnackBar(
+                    content: Text('Link copied', style: TextStyle(color: mc.textPrimary)),
+                    duration: const Duration(seconds: 1),
+                    backgroundColor: mc.surfaceHigh,
+                  ),
                 );
               }),
               _actionTile(Icons.delete_outline, 'Delete', () async {
                 Navigator.of(ctx).pop();
                 await HistoryService.deleteByUrl(item.url);
                 await _loadHistory();
-              }, color: Color(0xFFF87171)),
+              }, color: const Color(0xFFF87171)),
             ],
           ),
         );
@@ -183,9 +190,10 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
   }
 
   Widget _actionTile(IconData icon, String label, VoidCallback onTap, {Color? color}) {
+    final c = MakawColors.of(context);
     return ListTile(
-      leading: Icon(icon, color: color ?? Colors.white70, size: 22),
-      title: Text(label, style: TextStyle(color: color ?? Colors.white, fontSize: 14)),
+      leading: Icon(icon, color: color ?? c.textSecondary, size: 22),
+      title: Text(label, style: TextStyle(color: color ?? c.textPrimary, fontSize: 14)),
       onTap: onTap,
       dense: true,
     );
@@ -199,11 +207,12 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
     showDialog(
       context: context,
       builder: (ctx) {
+        final c = MakawColors.of(ctx);
         return StatefulBuilder(
           builder: (ctx, setDlgState) {
             return AlertDialog(
-              backgroundColor: Color(0xFF1E293B),
-              title: Text('Clear Browsing Data', style: TextStyle(color: Colors.white, fontSize: 18)),
+              backgroundColor: c.surface,
+              title: Text('Clear Browsing Data', style: TextStyle(color: c.textPrimary, fontSize: 18)),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -215,7 +224,7 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(ctx).pop(),
-                  child: Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8))),
+                  child: Text('Cancel', style: TextStyle(color: c.textMuted)),
                 ),
                 TextButton(
                   onPressed: () async {
@@ -234,12 +243,17 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
                       // WebView cache is cleared from the main app
                     }
                     if (mounted) {
+                      final mc = MakawColors.of(context);
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Browsing data cleared'), duration: Duration(seconds: 1), backgroundColor: Color(0xFF334155)),
+                        SnackBar(
+                          content: Text('Browsing data cleared', style: TextStyle(color: mc.textPrimary)),
+                          duration: const Duration(seconds: 1),
+                          backgroundColor: mc.surfaceHigh,
+                        ),
                       );
                     }
                   },
-                  child: Text('Clear', style: TextStyle(color: Color(0xFFF87171))),
+                  child: const Text('Clear', style: TextStyle(color: Color(0xFFF87171))),
                 ),
               ],
             );
@@ -259,36 +273,38 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
   }
 
   Widget _checkboxTile(String title, bool value, ValueChanged<bool?> onChanged) {
+    final c = MakawColors.of(context);
     return CheckboxListTile(
       value: value,
       onChanged: onChanged,
-      title: Text(title, style: TextStyle(color: Colors.white, fontSize: 14)),
+      title: Text(title, style: TextStyle(color: c.textPrimary, fontSize: 14)),
       contentPadding: EdgeInsets.zero,
       controlAffinity: ListTileControlAffinity.leading,
-      activeColor: Color(0xFF00897B),
+      activeColor: const Color(0xFF00897B),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return Scaffold(
-      backgroundColor: Color(0xFF0F172A),
+      backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: Color(0xFF1E293B),
+        backgroundColor: c.surface,
         leading: IconButton(
-          icon: Icon(Icons.arrow_back, color: Colors.white),
+          icon: Icon(Icons.arrow_back, color: c.textPrimary),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: TextField(
           controller: _searchController,
           focusNode: _searchFocus,
-          style: TextStyle(color: Colors.white, fontSize: 16),
+          style: TextStyle(color: c.textPrimary, fontSize: 16),
           decoration: InputDecoration(
             hintText: 'Search history',
-            hintStyle: TextStyle(color: Colors.white38, fontSize: 16),
+            hintStyle: TextStyle(color: c.textSubtle, fontSize: 16),
             border: InputBorder.none,
-            prefixIcon: Icon(Icons.search, color: Colors.white38, size: 22),
-            prefixIconConstraints: BoxConstraints(minWidth: 40),
+            prefixIcon: Icon(Icons.search, color: c.textSubtle, size: 22),
+            prefixIconConstraints: const BoxConstraints(minWidth: 40),
           ),
           onChanged: (v) {
             _searchQuery = v.trim();
@@ -298,7 +314,7 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
         actions: [
           if (_searchQuery.isNotEmpty)
             IconButton(
-              icon: Icon(Icons.close, color: Colors.white70),
+              icon: Icon(Icons.close, color: c.textSecondary),
               onPressed: () {
                 _searchController.clear();
                 _searchQuery = '';
@@ -307,14 +323,14 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
               },
             ),
           IconButton(
-            icon: Icon(Icons.delete_sweep, color: Color(0xFFF87171)),
+            icon: const Icon(Icons.delete_sweep, color: Color(0xFFF87171)),
             onPressed: _items.isEmpty ? null : _showClearBrowsingDataDialog,
             tooltip: 'Clear browsing data',
           ),
         ],
       ),
       body: _isLoading
-          ? Center(child: CircularProgressIndicator(color: Color(0xFF00897B)))
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFF00897B)))
           : _items.isEmpty
               ? _buildEmptyState()
               : _buildGroupedList(),
@@ -322,20 +338,21 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
   }
 
   Widget _buildEmptyState() {
+    final c = MakawColors.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.history, size: 64, color: Colors.white24),
-          SizedBox(height: 16),
+          Icon(Icons.history, size: 64, color: c.textSubtle),
+          const SizedBox(height: 16),
           Text(
             _searchQuery.isNotEmpty ? 'No results found' : 'No browsing history',
-            style: TextStyle(color: Colors.white54, fontSize: 16),
+            style: TextStyle(color: c.textMuted, fontSize: 16),
           ),
-          SizedBox(height: 8),
+          const SizedBox(height: 8),
           Text(
             _searchQuery.isNotEmpty ? 'Try a different search' : 'Visit some websites to see history here',
-            style: TextStyle(color: Colors.white38, fontSize: 13),
+            style: TextStyle(color: c.textSubtle, fontSize: 13),
           ),
         ],
       ),
@@ -343,14 +360,15 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
   }
 
   Widget _buildGroupedList() {
+    final c = MakawColors.of(context);
     final groups = _groupedItems;
     final sectionOrder = ['Today', 'Yesterday', 'This Week', 'Older'];
     final sections = sectionOrder.where((s) => groups.containsKey(s)).toList();
 
     return RefreshIndicator(
       onRefresh: _loadHistory,
-      color: Color(0xFF00897B),
-      backgroundColor: Color(0xFF1E293B),
+      color: const Color(0xFF00897B),
+      backgroundColor: c.surface,
       child: ListView.builder(
         padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 20),
         itemCount: sections.length,
@@ -364,7 +382,7 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
                 padding: EdgeInsets.fromLTRB(16, sectionIndex == 0 ? 12 : 20, 16, 8),
                 child: Text(
                   section.toUpperCase(),
-                  style: TextStyle(
+                  style: const TextStyle(
                     color: Color(0xFF00897B),
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -384,15 +402,16 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
   }
 
   Widget _buildHistoryTile(HistoryItem item) {
+    final c = MakawColors.of(context);
     final expanded = _expanded.contains(item.url);
     return Dismissible(
       key: ValueKey('history_${item.url}'),
       direction: DismissDirection.endToStart,
       background: Container(
-        color: Color(0xFFF87171).withValues(alpha: 0.85),
+        color: const Color(0xFFF87171).withValues(alpha: 0.85),
         alignment: Alignment.centerRight,
-        padding: EdgeInsets.only(right: 20),
-        child: Icon(Icons.delete_outline, color: Colors.white, size: 24),
+        padding: const EdgeInsets.only(right: 20),
+        child: const Icon(Icons.delete_outline, color: Colors.white, size: 24),
       ),
       onDismissed: (_) async {
         setState(() => _allItems.removeWhere((e) {
@@ -410,7 +429,7 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
           },
           onLongPress: () => _showItemActions(item),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -420,7 +439,7 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: Color(0xFF1E293B),
+                        color: c.surface,
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: ClipRRect(
@@ -431,23 +450,23 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
                                 width: 40,
                                 height: 40,
                                 fit: BoxFit.contain,
-                                errorBuilder: (_, __, ___) => Icon(Icons.language, color: Color(0xFF00897B), size: 22),
+                                errorBuilder: (_, __, ___) => const Icon(Icons.language, color: Color(0xFF00897B), size: 22),
                               )
-                            : Icon(Icons.language, color: Color(0xFF00897B), size: 22),
+                            : const Icon(Icons.language, color: Color(0xFF00897B), size: 22),
                       ),
                     ),
-                    SizedBox(width: 12),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             item.displayTitle,
-                            style: TextStyle(color: Colors.white, fontSize: 14),
+                            style: TextStyle(color: c.textPrimary, fontSize: 14),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          SizedBox(height: 3),
+                          const SizedBox(height: 3),
                           GestureDetector(
                             onTap: () => setState(() {
                               expanded ? _expanded.remove(item.url) : _expanded.add(item.url);
@@ -459,7 +478,7 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
                                   child: Text(
                                     '${item.domain} \u00b7 ${_formatTime(item.timestamp)}'
                                     '${item.visitCount > 1 ? ' \u00b7 ${item.visitCount} visits' : ''}',
-                                    style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                                    style: TextStyle(color: c.textSubtle, fontSize: 12),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -467,7 +486,7 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
                                 Icon(
                                   expanded ? Icons.expand_less : Icons.expand_more,
                                   size: 16,
-                                  color: Color(0xFF64748B),
+                                  color: c.textSubtle,
                                 ),
                               ],
                             ),
@@ -475,21 +494,21 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
                         ],
                       ),
                     ),
-                    SizedBox(width: 8),
+                    const SizedBox(width: 8),
                     IconButton(
-                      icon: Icon(Icons.more_vert, color: Colors.white38, size: 18),
+                      icon: Icon(Icons.more_vert, color: c.textSubtle, size: 18),
                       onPressed: () => _showItemActions(item),
                       padding: EdgeInsets.zero,
-                      constraints: BoxConstraints(minWidth: 32, minHeight: 32),
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     ),
                   ],
                 ),
                 if (expanded)
                   Container(
-                    margin: EdgeInsets.only(left: 52, top: 8),
-                    padding: EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(left: 52, top: 8),
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: Color(0xFF1E293B),
+                      color: c.surface,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Column(
@@ -497,28 +516,28 @@ class _MakawHistoryPageState extends State<MakawHistoryPage> {
                       children: [
                         Text(
                           item.url,
-                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                          style: TextStyle(color: c.textMuted, fontSize: 12),
                         ),
-                        SizedBox(height: 6),
+                        const SizedBox(height: 6),
                         Text(
                           item.visitCount > 1
                               ? 'Visited ${item.visitCount} times'
                               : 'Visited ${_formatFullTime(item.timestamp)}',
-                          style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                          style: TextStyle(color: c.textSubtle, fontSize: 12),
                         ),
                         if (item.visitCount > 1) ...[
-                          SizedBox(height: 6),
+                          const SizedBox(height: 6),
                           ...item.visitTimes.take(6).map((t) => Padding(
-                                padding: EdgeInsets.only(bottom: 2),
+                                padding: const EdgeInsets.only(bottom: 2),
                                 child: Row(
                                   children: [
                                     Icon(Icons.schedule,
-                                        size: 12, color: Color(0xFF475569)),
-                                    SizedBox(width: 6),
+                                        size: 12, color: c.textSubtle),
+                                    const SizedBox(width: 6),
                                     Text(
                                       _formatFullTime(t),
                                       style: TextStyle(
-                                          color: Color(0xFF94A3B8), fontSize: 12),
+                                          color: c.textMuted, fontSize: 12),
                                     ),
                                   ],
                                 ),

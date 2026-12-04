@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../../../core/platform/platform_paths.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/widgets/responsive.dart';
 import '../../../../core/widgets/adaptive_container.dart';
 import '../../../documents/data/services/archive_service.dart';
@@ -72,10 +73,9 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     _selectedPaths.clear();
   });
 
-  static const _bg = Color(0xFF0F172A);
-  static const _surface = Color(0xFF1E293B);
-  static const _surfaceHigh = Color(0xFF334155);
   static const _accent = Color(0xFFF87171); // Media Red / Coral
+  Color get _surface => MakawColors.of(context).surface;
+  Color get _surfaceHigh => MakawColors.of(context).surfaceHigh;
 
   @override
   void initState() {
@@ -133,16 +133,17 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final isDesktop = Responsive.isDesktop(context);
 
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0B1120),
-        foregroundColor: Colors.white,
+        backgroundColor: c.isDark ? const Color(0xFF0B1120) : c.surface,
+        foregroundColor: c.textPrimary,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          icon: Icon(Icons.arrow_back_rounded, color: c.textPrimary),
           onPressed: widget.onHome,
           tooltip: 'Back',
         ),
@@ -170,17 +171,17 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.smart_display_rounded, color: Color(0xFF38BDF8)),
+            icon: Icon(Icons.smart_display_rounded, color: c.accent),
             tooltip: 'Open Video Tool',
             onPressed: widget.onOpenVideoPlayer,
           ),
           IconButton(
-            icon: const Icon(Icons.library_music_rounded, color: Color(0xFF818CF8)),
+            icon: Icon(Icons.library_music_rounded, color: c.accentIndigo),
             tooltip: 'Open Music Tool',
             onPressed: widget.onOpenMusicPlayer,
           ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert_rounded, color: Colors.white70),
+            icon: Icon(Icons.more_vert_rounded, color: c.textSecondary),
             tooltip: 'Library options',
             onSelected: (value) {
               if (value == 'refresh') {
@@ -231,22 +232,23 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildSelectionActionBar() {
+    final c = MakawColors.of(context);
     final allSongsSelected = _filteredSongs.where((s) => _selectedPaths.contains(s.filePath)).toList();
     final allVideosSelected = _filteredVideos.where((v) => _selectedPaths.contains(v.filePath)).toList();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      color: const Color(0xFF141826),
+      color: c.surfaceAlt,
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.close_rounded, color: Colors.white),
+            icon: Icon(Icons.close_rounded, color: c.textPrimary),
             onPressed: _exitSelectMode,
           ),
-          Text('${_selectedPaths.length} selected', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
+          Text('${_selectedPaths.length} selected', style: TextStyle(color: c.textPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
           const Spacer(),
           if (allSongsSelected.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.play_arrow_rounded, color: Color(0xFF38BDF8)),
+              icon: Icon(Icons.play_arrow_rounded, color: c.accent),
               tooltip: 'Play Selected Songs',
               onPressed: () {
                 widget.onPlaySong(allSongsSelected.first, allSongsSelected);
@@ -255,7 +257,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
             ),
           if (allVideosSelected.isNotEmpty && allSongsSelected.isEmpty)
             IconButton(
-              icon: const Icon(Icons.play_arrow_rounded, color: Color(0xFF38BDF8)),
+              icon: Icon(Icons.play_arrow_rounded, color: c.accent),
               tooltip: 'Play First Selected',
               onPressed: () {
                 widget.onPlayVideo(allVideosSelected.first);
@@ -268,7 +270,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
             onPressed: _selectedPaths.isEmpty ? null : _zipSelectedMedia,
           ),
           IconButton(
-            icon: const Icon(Icons.share_rounded, color: Color(0xFF818CF8)),
+            icon: Icon(Icons.share_rounded, color: c.accentIndigo),
             tooltip: 'Share Selected',
             onPressed: _selectedPaths.isEmpty
                 ? null
@@ -294,19 +296,19 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(res.success ? 'ZIP saved: ${p.basename(outZip)}' : res.message),
-        backgroundColor: const Color(0xFF1E293B),
       ),
     );
   }
 
   Future<void> _confirmDeleteSelected() async {
+    final c = MakawColors.of(context);
     final count = _selectedPaths.length;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A2238),
-        title: Text('Delete $count file${count == 1 ? '' : 's'}?', style: const TextStyle(color: Colors.white)),
-        content: const Text('This permanently removes the selected media files from storage.', style: TextStyle(color: Colors.white70)),
+        backgroundColor: c.popupBg,
+        title: Text('Delete $count file${count == 1 ? '' : 's'}?', style: TextStyle(color: c.textPrimary)),
+        content: Text('This permanently removes the selected media files from storage.', style: TextStyle(color: c.textMuted)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
@@ -333,20 +335,21 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildMiniPlayer() {
+    final c = MakawColors.of(context);
     final song = widget.musicService.currentSong;
     if (song != null) {
       final progress = widget.musicService.duration.inMilliseconds > 0
           ? (widget.musicService.position.inMilliseconds / widget.musicService.duration.inMilliseconds).clamp(0.0, 1.0)
           : 0.0;
       return Container(
-        color: const Color(0xFF1E293B),
+        color: c.surface,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             LinearProgressIndicator(
               value: progress,
-              backgroundColor: const Color(0xFF334155),
-              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF00A7C2)),
+              backgroundColor: c.surfaceHigh,
+              valueColor: AlwaysStoppedAnimation<Color>(c.accentTeal),
               minHeight: 2,
             ),
             InkWell(
@@ -367,8 +370,8 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       width: 44,
                       height: 44,
                       borderRadius: BorderRadius.circular(8),
-                      fallbackColor: const Color(0xFF334155),
-                      iconColor: const Color(0xFF00A7C2),
+                      fallbackColor: c.surfaceHigh,
+                      iconColor: c.accentTeal,
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -380,8 +383,8 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                             song.displayTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: c.textPrimary,
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
@@ -392,7 +395,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.6),
+                              color: c.textMuted,
                               fontSize: 12,
                             ),
                           ),
@@ -400,7 +403,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.skip_previous_rounded, color: Colors.white70, size: 24),
+                      icon: Icon(Icons.skip_previous_rounded, color: c.textSecondary, size: 24),
                       constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                       padding: EdgeInsets.zero,
                       onPressed: () => widget.musicService.previousSong(),
@@ -408,7 +411,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                     IconButton(
                       icon: Icon(
                         widget.musicService.isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded,
-                        color: const Color(0xFF00A7C2),
+                        color: c.accentTeal,
                         size: 38,
                       ),
                       constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
@@ -416,7 +419,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       onPressed: () => widget.musicService.togglePlayPause(),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.skip_next_rounded, color: Colors.white70, size: 24),
+                      icon: Icon(Icons.skip_next_rounded, color: c.textSecondary, size: 24),
                       constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                       padding: EdgeInsets.zero,
                       onPressed: () => widget.musicService.nextSong(),
@@ -437,14 +440,14 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       final isPlaying = widget.videoService.isVideoPlaying;
 
       return Container(
-        color: const Color(0xFF1E293B),
+        color: c.surface,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             LinearProgressIndicator(
               value: progress,
-              backgroundColor: const Color(0xFF334155),
-              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF818CF8)),
+              backgroundColor: c.surfaceHigh,
+              valueColor: AlwaysStoppedAnimation<Color>(c.accentIndigo),
               minHeight: 2,
             ),
             InkWell(
@@ -471,8 +474,8 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       width: 44,
                       height: 44,
                       borderRadius: BorderRadius.circular(8),
-                      fallbackColor: const Color(0xFF334155),
-                      iconColor: const Color(0xFF818CF8),
+                      fallbackColor: c.surfaceHigh,
+                      iconColor: c.accentIndigo,
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -484,8 +487,8 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                             title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: c.textPrimary,
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
@@ -494,7 +497,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                           Text(
                             isPlaying ? 'Playing video' : 'Paused',
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.6),
+                              color: c.textMuted,
                               fontSize: 12,
                             ),
                           ),
@@ -504,7 +507,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                     IconButton(
                       icon: Icon(
                         isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded,
-                        color: const Color(0xFF818CF8),
+                        color: c.accentIndigo,
                         size: 38,
                       ),
                       constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
@@ -524,31 +527,32 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildTopControls() {
+    final c = MakawColors.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      color: const Color(0xFF0B1120),
+      color: c.isDark ? const Color(0xFF0B1120) : c.surface,
       child: Column(
         children: [
           // Search input
           Container(
             height: 42,
             decoration: BoxDecoration(
-              color: _surface,
+              color: c.isDark ? _surface : c.surfaceAlt,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+              border: Border.all(color: c.border),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: [
-                const Icon(Icons.search_rounded, color: Colors.white54, size: 20),
+                Icon(Icons.search_rounded, color: c.textMuted, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
                     controller: _searchController,
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
-                    decoration: const InputDecoration(
+                    style: TextStyle(color: c.textPrimary, fontSize: 14),
+                    decoration: InputDecoration(
                       hintText: 'Search songs, videos, or photos...',
-                      hintStyle: TextStyle(color: Colors.white38, fontSize: 14),
+                      hintStyle: TextStyle(color: c.textSubtle, fontSize: 14),
                       border: InputBorder.none,
                       isDense: true,
                     ),
@@ -561,7 +565,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       _searchController.clear();
                       setState(() => _searchQuery = '');
                     },
-                    child: const Icon(Icons.close_rounded, color: Colors.white54, size: 18),
+                    child: Icon(Icons.close_rounded, color: c.textMuted, size: 18),
                   ),
               ],
             ),
@@ -590,6 +594,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildCategoryPill(String label, MediaCategory category, IconData icon) {
+    final c = MakawColors.of(context);
     final isSelected = _selectedCategory == category;
     return InkWell(
       onTap: () => setState(() => _selectedCategory = category),
@@ -601,18 +606,18 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           color: isSelected ? _accent : _surface,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: isSelected ? _accent : Colors.white.withValues(alpha: 0.08),
+            color: isSelected ? _accent : c.border,
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 15, color: isSelected ? Colors.white : Colors.white70),
+            Icon(icon, size: 15, color: isSelected ? Colors.white : c.textSecondary),
             const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
-                color: isSelected ? Colors.white : Colors.white70,
+                color: isSelected ? Colors.white : c.textSecondary,
                 fontSize: 12,
                 fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
               ),
@@ -721,13 +726,14 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     String actionLabel = 'See all',
     IconData? actionIcon,
   }) {
+    final c = MakawColors.of(context);
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(
           title,
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: c.textPrimary,
             fontSize: 16,
             fontWeight: FontWeight.bold,
             fontFamily: 'Outfit',
@@ -747,6 +753,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildMusicList() {
+    final c = MakawColors.of(context);
     final songs = _filteredSongs;
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -759,15 +766,17 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF1E1B4B), Color(0xFF312E81)],
+                gradient: LinearGradient(
+                  colors: c.isDark
+                      ? const [Color(0xFF1E1B4B), Color(0xFF312E81)]
+                      : const [Color(0xFFEEF2FF), Color(0xFFE0E7FF)],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFF818CF8).withValues(alpha: 0.4)),
+                border: Border.all(color: c.accentIndigo.withValues(alpha: 0.4)),
                 boxShadow: [
-                  BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 6, offset: const Offset(0, 2)),
+                  BoxShadow(color: Colors.black.withValues(alpha: c.isDark ? 0.3 : 0.06), blurRadius: 6, offset: const Offset(0, 2)),
                 ],
               ),
               child: Row(
@@ -776,29 +785,29 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF818CF8).withValues(alpha: 0.2),
+                      color: c.accentIndigo.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.library_music_rounded, color: Color(0xFF818CF8), size: 22),
+                    child: Icon(Icons.library_music_rounded, color: c.accentIndigo, size: 22),
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           'Open Makaw Music Tool',
-                          style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                          style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold),
                         ),
-                        SizedBox(height: 2),
+                        const SizedBox(height: 2),
                         Text(
                           'Playlists \u2022 Albums \u2022 Folders \u2022 Artists \u2022 Queue',
-                          style: TextStyle(color: Color(0xFFA5B4FC), fontSize: 11),
+                          style: TextStyle(color: c.isDark ? const Color(0xFFA5B4FC) : MakawTheme.brandIndigo, fontSize: 11),
                         ),
                       ],
                     ),
                   ),
-                  const Icon(Icons.arrow_forward_ios_rounded, color: Color(0xFF818CF8), size: 16),
+                  Icon(Icons.arrow_forward_ios_rounded, color: c.accentIndigo, size: 16),
                 ],
               ),
             ),
@@ -812,6 +821,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildSongTile(SongInfo song, List<SongInfo> queue) {
+    final c = MakawColors.of(context);
     final isCurrent = widget.musicService.currentSong?.id == song.id;
     final isPlaying = isCurrent && widget.musicService.isPlaying;
     final isNew = widget.musicService.isNewSong(song);
@@ -822,13 +832,13 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: selected
-            ? const Color(0xFF38BDF8).withValues(alpha: 0.16)
+            ? c.accent.withValues(alpha: 0.16)
             : (isCurrent ? _accent.withValues(alpha: 0.12) : _surface),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: selected
-              ? const Color(0xFF38BDF8)
-              : (isCurrent ? _accent.withValues(alpha: 0.6) : Colors.white.withValues(alpha: 0.04)),
+              ? c.accent
+              : (isCurrent ? _accent.withValues(alpha: 0.6) : c.border),
           width: (selected || isCurrent) ? 1.5 : 1,
         ),
       ),
@@ -869,7 +879,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: isCurrent ? _accent : Colors.white,
+                  color: isCurrent ? _accent : c.textPrimary,
                   fontWeight: isCurrent ? FontWeight.bold : FontWeight.w600,
                   fontSize: 14,
                 ),
@@ -899,10 +909,10 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                   song.formatBadge,
                   style: TextStyle(
                     color: song.isLossless
-                        ? const Color(0xFF06B6D4)
+                        ? (c.isDark ? const Color(0xFF06B6D4) : const Color(0xFF0E7490))
                         : (widget.musicService.hasMultipleFormats(song)
-                            ? const Color(0xFFF59E0B)
-                            : const Color(0xFF818CF8)),
+                            ? (c.isDark ? const Color(0xFFF59E0B) : const Color(0xFFB45309))
+                            : c.accentIndigo),
                     fontSize: 9.5,
                     fontWeight: FontWeight.bold,
                     letterSpacing: 0.5,
@@ -928,12 +938,12 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           song.artist.isNotEmpty ? song.artist : 'Unknown Artist',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: isCurrent ? _accent.withValues(alpha: 0.8) : Colors.white54, fontSize: 12),
+          style: TextStyle(color: isCurrent ? _accent.withValues(alpha: 0.85) : c.textMuted, fontSize: 12),
         ),
         trailing: _selectMode
             ? Icon(
                 selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                color: selected ? const Color(0xFF38BDF8) : Colors.white54,
+                color: selected ? c.accent : c.textMuted,
               )
             : IconButton(
                 icon: Icon(
@@ -950,6 +960,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildVideoGrid(bool isDesktop) {
+    final c = MakawColors.of(context);
     final videos = _filteredVideos;
     final cols = isDesktop ? 4 : 2;
 
@@ -965,12 +976,12 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
               child: Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
+                  color: c.surface,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.3)),
+                  border: Border.all(color: c.accent.withValues(alpha: 0.35)),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.2),
+                      color: Colors.black.withValues(alpha: c.isDark ? 0.2 : 0.06),
                       blurRadius: 6,
                       offset: const Offset(0, 2),
                     ),
@@ -982,29 +993,29 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF38BDF8).withValues(alpha: 0.2),
+                        color: c.accent.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(Icons.smart_display_rounded, color: Color(0xFF38BDF8), size: 22),
+                      child: Icon(Icons.smart_display_rounded, color: c.accent, size: 22),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             'Open Makaw Video Tool',
-                            style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                            style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold),
                           ),
-                          SizedBox(height: 2),
+                          const SizedBox(height: 2),
                           Text(
                             'Playlists \u2022 Folders \u2022 Resume Watching \u2022 Video Browser',
-                            style: TextStyle(color: Color(0xFFBAE6FD), fontSize: 11),
+                            style: TextStyle(color: c.accent, fontSize: 11),
                           ),
                         ],
                       ),
                     ),
-                    const Icon(Icons.arrow_forward_ios_rounded, color: Color(0xFF38BDF8), size: 16),
+                    Icon(Icons.arrow_forward_ios_rounded, color: c.accent, size: 16),
                   ],
                 ),
               ),
@@ -1030,6 +1041,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildVideoCard(VideoFileInfo video, double? width) {
+    final c = MakawColors.of(context);
     final progress = widget.videoService.resumeProgress(video.filePath);
     final isCurrent = widget.videoService.activeVideoPath == video.filePath;
     final isPlaying = isCurrent && widget.videoService.isVideoPlaying;
@@ -1045,13 +1057,13 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         width: width,
         decoration: BoxDecoration(
           color: selected
-              ? const Color(0xFF38BDF8).withValues(alpha: 0.16)
+              ? c.accent.withValues(alpha: 0.16)
               : (isCurrent ? _accent.withValues(alpha: 0.12) : _surface),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: selected
-                ? const Color(0xFF38BDF8)
-                : (isCurrent ? _accent.withValues(alpha: 0.8) : Colors.white.withValues(alpha: 0.06)),
+                ? c.accent
+                : (isCurrent ? _accent.withValues(alpha: 0.8) : c.border),
             width: (selected || isCurrent) ? 2 : 1,
           ),
         ),
@@ -1135,7 +1147,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                 video.fileName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: isCurrent ? _accent : Colors.white, fontSize: 12, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500),
+                style: TextStyle(color: isCurrent ? _accent : MakawColors.of(context).textPrimary, fontSize: 12, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500),
               ),
             ),
           ],
@@ -1248,17 +1260,18 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildEmptyState(String title, String subtitle) {
+    final c = MakawColors.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.perm_media_outlined, size: 48, color: Colors.white24),
+            Icon(Icons.perm_media_outlined, size: 48, color: c.textSubtle),
             const SizedBox(height: 16),
-            Text(title, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            Text(title, style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
-            Text(subtitle, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54, fontSize: 13)),
+            Text(subtitle, textAlign: TextAlign.center, style: TextStyle(color: c.textMuted, fontSize: 13)),
           ],
         ),
       ),

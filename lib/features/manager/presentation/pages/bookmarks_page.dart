@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/storage/bookmark_service.dart';
+import '../../../../core/theme/makaw_theme.dart';
 
 class BookmarksPage extends StatefulWidget {
   const BookmarksPage({super.key});
@@ -52,23 +53,24 @@ class _BookmarksPageState extends State<BookmarksPage> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: c.surface,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: Icon(Icons.arrow_back, color: c.textPrimary),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: TextField(
           controller: _searchController,
-          style: const TextStyle(color: Colors.white, fontSize: 16),
-          decoration: const InputDecoration(
+          style: TextStyle(color: c.textPrimary, fontSize: 16),
+          decoration: InputDecoration(
             hintText: 'Search bookmarks',
-            hintStyle: TextStyle(color: Colors.white38, fontSize: 16),
+            hintStyle: TextStyle(color: c.textSubtle, fontSize: 16),
             border: InputBorder.none,
-            prefixIcon: Icon(Icons.search, color: Colors.white38, size: 22),
-            prefixIconConstraints: BoxConstraints(minWidth: 40),
+            prefixIcon: Icon(Icons.search, color: c.textSubtle, size: 22),
+            prefixIconConstraints: const BoxConstraints(minWidth: 40),
           ),
           onChanged: (v) {
             _query = v.trim();
@@ -78,7 +80,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
         actions: [
           if (_query.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.close, color: Colors.white70),
+              icon: Icon(Icons.close, color: c.textSecondary),
               onPressed: () {
                 _searchController.clear();
                 _query = '';
@@ -126,14 +128,14 @@ class _BookmarksPageState extends State<BookmarksPage> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Row(
         children: [
-          _folderChip('All', _selectedFolderId == null, Icon(Icons.collections_bookmark), () {
+          _folderChip('All', _selectedFolderId == null, const Icon(Icons.collections_bookmark), () {
             setState(() => _selectedFolderId = null);
             _load();
           }, onLongPress: null),
           ..._folders.map((f) => _folderChip(
             f.name,
             f.id == _selectedFolderId,
-            Icon(Icons.folder, color: const Color(0xFFFBBF24)),
+            const Icon(Icons.folder, color: Color(0xFFFBBF24)),
             () {
               setState(() => _selectedFolderId = f.id);
               _load();
@@ -149,7 +151,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
               icon: const Icon(Icons.close, size: 16),
               label: const Text('Clear filter'),
             ),
-          SizedBox(width: 4),
+          const SizedBox(width: 4),
           if (selectedTitle.id != null) _bookmarkCount(selectedTitle.id!),
         ],
       ),
@@ -157,19 +159,21 @@ class _BookmarksPageState extends State<BookmarksPage> {
   }
 
   Widget _bookmarkCount(int folderId) {
+    final c = MakawColors.of(context);
     final count = _allBookmarks?.where((b) => b.folderId == folderId).length ?? 0;
     return Padding(
       padding: const EdgeInsets.only(left: 8),
-      child: Text('$count', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+      child: Text('$count', style: TextStyle(color: c.textSubtle, fontSize: 12)),
     );
   }
 
   Widget _folderChip(String label, bool selected, Widget icon, VoidCallback onTap,
       {VoidCallback? onLongPress}) {
+    final c = MakawColors.of(context);
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: Material(
-        color: selected ? const Color(0xFFFBBF24) : const Color(0xFF1E293B),
+        color: selected ? const Color(0xFFFBBF24) : c.surface,
         borderRadius: BorderRadius.circular(20),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
@@ -184,7 +188,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
                 const SizedBox(width: 6),
                 Text(label,
                     style: TextStyle(
-                      color: selected ? Colors.white : Colors.white70,
+                      color: selected ? Colors.black : c.textSecondary,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                     )),
@@ -197,6 +201,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
   }
 
   Widget _buildBookmarkTile(Bookmark b) {
+    final c = MakawColors.of(context);
     final folder = _folders.firstWhere(
       (f) => f.id == b.folderId,
       orElse: () => BookmarkFolder(id: null, name: '', createdAt: DateTime.now()),
@@ -221,7 +226,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
+                  color: c.surface,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: ClipRRect(
@@ -236,14 +241,14 @@ class _BookmarksPageState extends State<BookmarksPage> {
                   children: [
                     Text(
                       b.title,
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                      style: TextStyle(color: c.textPrimary, fontSize: 14),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 3),
                     Text(
                       '${_host(b.url)}${b.folderId != null ? ' \u2022 ${folder.name}' : ''}',
-                      style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                      style: TextStyle(color: c.textSubtle, fontSize: 12),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -258,11 +263,11 @@ class _BookmarksPageState extends State<BookmarksPage> {
                               .map((t) => Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF1E293B),
+                                      color: c.surface,
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text('#$t',
-                                        style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 10)),
+                                        style: TextStyle(color: c.accent, fontSize: 10)),
                                   ))
                               .toList(),
                         ),
@@ -272,7 +277,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
               ),
               const SizedBox(width: 8),
               IconButton(
-                icon: const Icon(Icons.more_vert, color: Colors.white38, size: 18),
+                icon: Icon(Icons.more_vert, color: c.textSubtle, size: 18),
                 onPressed: () => _showBookmarkSheet(b),
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -306,21 +311,22 @@ class _BookmarksPageState extends State<BookmarksPage> {
   }
 
   Widget _buildEmptyState() {
+    final c = MakawColors.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.bookmarks_outlined, size: 64, color: Colors.white24),
+          Icon(Icons.bookmarks_outlined, size: 64, color: c.textSubtle),
           const SizedBox(height: 16),
           Text(
             _query.isNotEmpty ? 'No results found' : 'No bookmarks yet',
-            style: const TextStyle(color: Colors.white54, fontSize: 16),
+            style: TextStyle(color: c.textMuted, fontSize: 16),
           ),
           if (_query.isEmpty) ...[
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Save sites you visit often to see them here',
-              style: TextStyle(color: Colors.white38, fontSize: 13),
+              style: TextStyle(color: c.textSubtle, fontSize: 13),
             ),
           ],
         ],
@@ -332,36 +338,39 @@ class _BookmarksPageState extends State<BookmarksPage> {
     final ctl = TextEditingController();
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('New folder', style: TextStyle(color: Colors.white, fontSize: 18)),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-            hintText: 'Folder name',
-            hintStyle: TextStyle(color: Colors.white38),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.surface,
+          title: Text('New folder', style: TextStyle(color: c.textPrimary, fontSize: 18)),
+          content: TextField(
+            controller: ctl,
+            autofocus: true,
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(
+              hintText: 'Folder name',
+              hintStyle: TextStyle(color: c.textSubtle),
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8))),
-          ),
-          TextButton(
-            onPressed: () async {
-              final name = ctl.text.trim();
-              if (name.isNotEmpty) {
-                await BookmarkService.createFolder(name, parentId: _selectedFolderId);
-              }
-              if (ctx.mounted) Navigator.of(ctx).pop();
-              await _load();
-            },
-            child: const Text('Create', style: TextStyle(color: Color(0xFFFBBF24))),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text('Cancel', style: TextStyle(color: c.textMuted)),
+            ),
+            TextButton(
+              onPressed: () async {
+                final name = ctl.text.trim();
+                if (name.isNotEmpty) {
+                  await BookmarkService.createFolder(name, parentId: _selectedFolderId);
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                await _load();
+              },
+              child: const Text('Create', style: TextStyle(color: Color(0xFFFBBF24))),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -374,108 +383,111 @@ class _BookmarksPageState extends State<BookmarksPage> {
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          backgroundColor: const Color(0xFF1E293B),
-          title: const Text('Add bookmark', style: TextStyle(color: Colors.white, fontSize: 18)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: titleCtl,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(labelText: 'Title', labelStyle: TextStyle(color: Color(0xFF94A3B8))),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: urlCtl,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(labelText: 'URL', labelStyle: TextStyle(color: Color(0xFF94A3B8))),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int?>(
-                  value: folderId,
-                  dropdownColor: const Color(0xFF1E293B),
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Folder',
-                    labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+        builder: (ctx, setDlg) {
+          final c = MakawColors.of(ctx);
+          return AlertDialog(
+            backgroundColor: c.surface,
+            title: Text('Add bookmark', style: TextStyle(color: c.textPrimary, fontSize: 18)),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: titleCtl,
+                    style: TextStyle(color: c.textPrimary),
+                    decoration: InputDecoration(labelText: 'Title', labelStyle: TextStyle(color: c.textMuted)),
                   ),
-                  items: [
-                    const DropdownMenuItem<int?>(value: null, child: Text('No folder')),
-                    ..._folders.map((f) => DropdownMenuItem<int?>(
-                      value: f.id,
-                      child: Text(f.name),
-                    )),
-                  ],
-                  onChanged: (v) => setDlg(() => folderId = v),
-                ),
-                const SizedBox(height: 12),
-                if (tags.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: tags.map((t) => Chip(
-                        label: Text('#$t', style: const TextStyle(color: Colors.white, fontSize: 12)),
-                        backgroundColor: const Color(0xFF334155),
-                        deleteIconColor: const Color(0xFFF87171),
-                        onDeleted: () => setDlg(() => tags.remove(t)),
-                      )).toList(),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: urlCtl,
+                    style: TextStyle(color: c.textPrimary),
+                    decoration: InputDecoration(labelText: 'URL', labelStyle: TextStyle(color: c.textMuted)),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int?>(
+                    value: folderId,
+                    dropdownColor: c.surface,
+                    style: TextStyle(color: c.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'Folder',
+                      labelStyle: TextStyle(color: c.textMuted),
                     ),
+                    items: [
+                      const DropdownMenuItem<int?>(value: null, child: Text('No folder')),
+                      ..._folders.map((f) => DropdownMenuItem<int?>(
+                        value: f.id,
+                        child: Text(f.name),
+                      )),
+                    ],
+                    onChanged: (v) => setDlg(() => folderId = v),
                   ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: tagCtl,
-                        style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(hintText: 'Add tag', hintStyle: TextStyle(color: Colors.white38)),
-                        onSubmitted: (_) {
+                  const SizedBox(height: 12),
+                  if (tags.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: tags.map((t) => Chip(
+                          label: Text('#$t', style: TextStyle(color: c.textPrimary, fontSize: 12)),
+                          backgroundColor: c.surfaceHigh,
+                          deleteIconColor: const Color(0xFFF87171),
+                          onDeleted: () => setDlg(() => tags.remove(t)),
+                        )).toList(),
+                      ),
+                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: tagCtl,
+                          style: TextStyle(color: c.textPrimary),
+                          decoration: InputDecoration(hintText: 'Add tag', hintStyle: TextStyle(color: c.textSubtle)),
+                          onSubmitted: (_) {
+                            final t = tagCtl.text.trim().replaceAll('#', '');
+                            if (t.isNotEmpty && !tags.contains(t)) setDlg(() { tags.add(t); tagCtl.clear(); });
+                          },
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.add, color: Color(0xFFFBBF24)),
+                        onPressed: () {
                           final t = tagCtl.text.trim().replaceAll('#', '');
                           if (t.isNotEmpty && !tags.contains(t)) setDlg(() { tags.add(t); tagCtl.clear(); });
                         },
                       ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.add, color: Color(0xFFFBBF24)),
-                      onPressed: () {
-                        final t = tagCtl.text.trim().replaceAll('#', '');
-                        if (t.isNotEmpty && !tags.contains(t)) setDlg(() { tags.add(t); tagCtl.clear(); });
-                      },
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8))),
-            ),
-            TextButton(
-              onPressed: () async {
-                final title = titleCtl.text.trim();
-                final url = urlCtl.text.trim();
-                if (url.isNotEmpty) {
-                  await BookmarkService.upsert(Bookmark(
-                    title: title.isEmpty ? _host(url) : title,
-                    url: url,
-                    folderId: folderId,
-                    tags: List.from(tags),
-                    createdAt: DateTime.now(),
-                    updatedAt: DateTime.now(),
-                  ));
-                }
-                if (ctx.mounted) Navigator.of(ctx).pop();
-                await _load();
-              },
-              child: const Text('Save', style: TextStyle(color: Color(0xFFFBBF24))),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text('Cancel', style: TextStyle(color: c.textMuted)),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final title = titleCtl.text.trim();
+                  final url = urlCtl.text.trim();
+                  if (url.isNotEmpty) {
+                    await BookmarkService.upsert(Bookmark(
+                      title: title.isEmpty ? _host(url) : title,
+                      url: url,
+                      folderId: folderId,
+                      tags: List.from(tags),
+                      createdAt: DateTime.now(),
+                      updatedAt: DateTime.now(),
+                    ));
+                  }
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                  await _load();
+                },
+                child: const Text('Save', style: TextStyle(color: Color(0xFFFBBF24))),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -483,9 +495,10 @@ class _BookmarksPageState extends State<BookmarksPage> {
   void _showBookmarkSheet(Bookmark b) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1E293B),
+      backgroundColor: MakawColors.of(context).surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (ctx) {
+        final c = MakawColors.of(ctx);
         return SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -494,13 +507,13 @@ class _BookmarksPageState extends State<BookmarksPage> {
                 margin: const EdgeInsets.only(top: 8),
                 width: 40,
                 height: 4,
-                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                decoration: BoxDecoration(color: c.borderStrong, borderRadius: BorderRadius.circular(2)),
               ),
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
                   b.title,
-                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                  style: TextStyle(color: c.textPrimary, fontSize: 15, fontWeight: FontWeight.w600),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -525,15 +538,18 @@ class _BookmarksPageState extends State<BookmarksPage> {
                 Navigator.of(ctx).pop();
                 final confirm = await showDialog<bool>(
                   context: context,
-                  builder: (dCtx) => AlertDialog(
-                    backgroundColor: const Color(0xFF1E293B),
-                    title: const Text('Delete bookmark?', style: TextStyle(color: Colors.white, fontSize: 18)),
-                    content: Text('Delete "${b.title}"?', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14)),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.of(dCtx).pop(false), child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8)))),
-                      TextButton(onPressed: () => Navigator.of(dCtx).pop(true), child: const Text('Delete', style: TextStyle(color: Color(0xFFF87171)))),
-                    ],
-                  ),
+                  builder: (dCtx) {
+                    final dc = MakawColors.of(dCtx);
+                    return AlertDialog(
+                      backgroundColor: dc.surface,
+                      title: Text('Delete bookmark?', style: TextStyle(color: dc.textPrimary, fontSize: 18)),
+                      content: Text('Delete "${b.title}"?', style: TextStyle(color: dc.textMuted, fontSize: 14)),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.of(dCtx).pop(false), child: Text('Cancel', style: TextStyle(color: dc.textMuted))),
+                        TextButton(onPressed: () => Navigator.of(dCtx).pop(true), child: const Text('Delete', style: TextStyle(color: Color(0xFFF87171)))),
+                      ],
+                    );
+                  },
                 );
                 if (confirm == true) {
                   await BookmarkService.deleteBookmark(b.id!);
@@ -548,9 +564,10 @@ class _BookmarksPageState extends State<BookmarksPage> {
   }
 
   Widget _actionTile(IconData icon, String label, VoidCallback onTap, {Color? color}) {
+    final c = MakawColors.of(context);
     return ListTile(
-      leading: Icon(icon, color: color ?? Colors.white70, size: 22),
-      title: Text(label, style: TextStyle(color: color ?? Colors.white, fontSize: 14)),
+      leading: Icon(icon, color: color ?? c.textSecondary, size: 22),
+      title: Text(label, style: TextStyle(color: color ?? c.textPrimary, fontSize: 14)),
       onTap: onTap,
       dense: true,
     );
@@ -561,90 +578,96 @@ class _BookmarksPageState extends State<BookmarksPage> {
     final urlCtl = TextEditingController(text: b.url);
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('Edit bookmark', style: TextStyle(color: Colors.white, fontSize: 18)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtl,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(labelText: 'Title', labelStyle: TextStyle(color: Color(0xFF94A3B8))),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: urlCtl,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(labelText: 'URL', labelStyle: TextStyle(color: Color(0xFF94A3B8))),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.surface,
+          title: Text('Edit bookmark', style: TextStyle(color: c.textPrimary, fontSize: 18)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtl,
+                style: TextStyle(color: c.textPrimary),
+                decoration: InputDecoration(labelText: 'Title', labelStyle: TextStyle(color: c.textMuted)),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: urlCtl,
+                style: TextStyle(color: c.textPrimary),
+                decoration: InputDecoration(labelText: 'URL', labelStyle: TextStyle(color: c.textMuted)),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text('Cancel', style: TextStyle(color: c.textMuted))),
+            TextButton(
+              onPressed: () async {
+                final title = titleCtl.text.trim();
+                final url = urlCtl.text.trim();
+                if (url.isNotEmpty) {
+                  await BookmarkService.updateBookmark(Bookmark(
+                    id: b.id,
+                    title: title.isEmpty ? b.title : title,
+                    url: url,
+                    folderId: b.folderId,
+                    faviconUrl: b.faviconUrl,
+                    tags: b.tags,
+                    notes: b.notes,
+                    createdAt: b.createdAt,
+                    updatedAt: DateTime.now(),
+                  ));
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                await _load();
+              },
+              child: const Text('Save', style: TextStyle(color: Color(0xFFFBBF24))),
             ),
           ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8)))),
-          TextButton(
-            onPressed: () async {
-              final title = titleCtl.text.trim();
-              final url = urlCtl.text.trim();
-              if (url.isNotEmpty) {
-                await BookmarkService.updateBookmark(Bookmark(
-                  id: b.id,
-                  title: title.isEmpty ? b.title : title,
-                  url: url,
-                  folderId: b.folderId,
-                  faviconUrl: b.faviconUrl,
-                  tags: b.tags,
-                  notes: b.notes,
-                  createdAt: b.createdAt,
-                  updatedAt: DateTime.now(),
-                ));
-              }
-              if (ctx.mounted) Navigator.of(ctx).pop();
-              await _load();
-            },
-            child: const Text('Save', style: TextStyle(color: Color(0xFFFBBF24))),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
   Future<void> _showMoveFolderDialog(Bookmark b) async {
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('Move to folder', style: TextStyle(color: Colors.white, fontSize: 18)),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.inbox, color: Color(0xFF94A3B8)),
-                title: const Text('No folder', style: TextStyle(color: Colors.white, fontSize: 14)),
-                onTap: () async {
-                  await BookmarkService.moveToFolder(b.id!, null);
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                  await _load();
-                },
-              ),
-              ..._folders.map((f) => ListTile(
-                    leading: const Icon(Icons.folder_outlined, color: Color(0xFFFBBF24)),
-                    title: Text(f.name, style: const TextStyle(color: Colors.white, fontSize: 14)),
-                    onTap: () async {
-                      await BookmarkService.moveToFolder(b.id!, f.id);
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      await _load();
-                    },
-                  )),
-            ],
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.surface,
+          title: Text('Move to folder', style: TextStyle(color: c.textPrimary, fontSize: 18)),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  leading: Icon(Icons.inbox, color: c.textMuted),
+                  title: Text('No folder', style: TextStyle(color: c.textPrimary, fontSize: 14)),
+                  onTap: () async {
+                    await BookmarkService.moveToFolder(b.id!, null);
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    await _load();
+                  },
+                ),
+                ..._folders.map((f) => ListTile(
+                      leading: const Icon(Icons.folder_outlined, color: Color(0xFFFBBF24)),
+                      title: Text(f.name, style: TextStyle(color: c.textPrimary, fontSize: 14)),
+                      onTap: () async {
+                        await BookmarkService.moveToFolder(b.id!, f.id);
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        await _load();
+                      },
+                    )),
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close', style: TextStyle(color: Color(0xFF94A3B8)))),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text('Close', style: TextStyle(color: c.textMuted))),
+          ],
+        );
+      },
     );
   }
 
@@ -652,56 +675,59 @@ class _BookmarksPageState extends State<BookmarksPage> {
     final tagCtl = TextEditingController();
     await showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1E293B),
+      backgroundColor: MakawColors.of(context).surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: 16,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Tags', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: b.tags.map((t) => Chip(
-                    label: Text('#$t', style: const TextStyle(color: Colors.white, fontSize: 12)),
-                    backgroundColor: const Color(0xFF334155),
-                    deleteIconColor: const Color(0xFFF87171),
-                    onDeleted: () async {
-                      await BookmarkService.removeTag(b.id!, t);
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      await _load();
-                    },
-                  )).toList(),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: tagCtl,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: const InputDecoration(hintText: 'Add tag', hintStyle: TextStyle(color: Colors.white38)),
-                    onSubmitted: (_) => _addTagCommit(ctx, b, tagCtl),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 16,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Tags', style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: b.tags.map((t) => Chip(
+                      label: Text('#$t', style: TextStyle(color: c.textPrimary, fontSize: 12)),
+                      backgroundColor: c.surfaceHigh,
+                      deleteIconColor: const Color(0xFFF87171),
+                      onDeleted: () async {
+                        await BookmarkService.removeTag(b.id!, t);
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        await _load();
+                      },
+                    )).toList(),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: tagCtl,
+                      style: TextStyle(color: c.textPrimary),
+                      decoration: InputDecoration(hintText: 'Add tag', hintStyle: TextStyle(color: c.textSubtle)),
+                      onSubmitted: (_) => _addTagCommit(ctx, b, tagCtl),
+                    ),
                   ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.add, color: Color(0xFFFBBF24)),
-                  onPressed: () => _addTagCommit(ctx, b, tagCtl),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+                  IconButton(
+                    icon: const Icon(Icons.add, color: Color(0xFFFBBF24)),
+                    onPressed: () => _addTagCommit(ctx, b, tagCtl),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -717,58 +743,64 @@ class _BookmarksPageState extends State<BookmarksPage> {
   void _showFolderEditSheet(BookmarkFolder f) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1E293B),
+      backgroundColor: MakawColors.of(context).surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              margin: const EdgeInsets.only(top: 8),
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(f.name,
-                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis),
-            ),
-            _actionTile(Icons.edit_outlined, 'Rename folder', () {
-              Navigator.of(ctx).pop();
-              _showRenameFolderDialog(f);
-            }),
-            _actionTile(Icons.delete_outline, 'Delete folder', () async {
-              Navigator.of(ctx).pop();
-              final count = _allBookmarks?.where((b) => b.folderId == f.id).length ?? 0;
-              final confirm = await showDialog<bool>(
-                context: context,
-                builder: (dCtx) => AlertDialog(
-                  backgroundColor: const Color(0xFF1E293B),
-                  title: const Text('Delete folder?', style: TextStyle(color: Colors.white, fontSize: 18)),
-                  content: Text(
-                    count > 0
-                        ? 'Delete "${f.name}" and its $count bookmark${count == 1 ? '' : 's'}?'
-                        : 'Delete empty folder "${f.name}"?',
-                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
-                  ),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.of(dCtx).pop(false), child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8)))),
-                    TextButton(onPressed: () => Navigator.of(dCtx).pop(true), child: const Text('Delete', style: TextStyle(color: Color(0xFFF87171)))),
-                  ],
-                ),
-              );
-              if (confirm == true) {
-                await BookmarkService.deleteFolder(f.id!, cascade: true);
-                if (_selectedFolderId == f.id) _selectedFolderId = null;
-                await _load();
-              }
-            }, color: const Color(0xFFF87171)),
-          ],
-        ),
-      ),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                margin: const EdgeInsets.only(top: 8),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(color: c.borderStrong, borderRadius: BorderRadius.circular(2)),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(f.name,
+                    style: TextStyle(color: c.textPrimary, fontSize: 15, fontWeight: FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis),
+              ),
+              _actionTile(Icons.edit_outlined, 'Rename folder', () {
+                Navigator.of(ctx).pop();
+                _showRenameFolderDialog(f);
+              }),
+              _actionTile(Icons.delete_outline, 'Delete folder', () async {
+                Navigator.of(ctx).pop();
+                final count = _allBookmarks?.where((b) => b.folderId == f.id).length ?? 0;
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (dCtx) {
+                    final dc = MakawColors.of(dCtx);
+                    return AlertDialog(
+                      backgroundColor: dc.surface,
+                      title: Text('Delete folder?', style: TextStyle(color: dc.textPrimary, fontSize: 18)),
+                      content: Text(
+                        count > 0
+                            ? 'Delete "${f.name}" and its $count bookmark${count == 1 ? '' : 's'}?'
+                            : 'Delete empty folder "${f.name}"?',
+                        style: TextStyle(color: dc.textMuted, fontSize: 14),
+                      ),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.of(dCtx).pop(false), child: Text('Cancel', style: TextStyle(color: dc.textMuted))),
+                        TextButton(onPressed: () => Navigator.of(dCtx).pop(true), child: const Text('Delete', style: TextStyle(color: Color(0xFFF87171)))),
+                      ],
+                    );
+                  },
+                );
+                if (confirm == true) {
+                  await BookmarkService.deleteFolder(f.id!, cascade: true);
+                  if (_selectedFolderId == f.id) _selectedFolderId = null;
+                  await _load();
+                }
+              }, color: const Color(0xFFF87171)),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -776,28 +808,31 @@ class _BookmarksPageState extends State<BookmarksPage> {
     final ctl = TextEditingController(text: f.name);
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('Rename folder', style: TextStyle(color: Colors.white, fontSize: 18)),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(hintText: 'Folder name', hintStyle: TextStyle(color: Colors.white38)),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8)))),
-          TextButton(
-            onPressed: () async {
-              final name = ctl.text.trim();
-              if (name.isNotEmpty) await BookmarkService.renameFolder(f.id!, name);
-              if (ctx.mounted) Navigator.of(ctx).pop();
-              await _load();
-            },
-            child: const Text('Save', style: TextStyle(color: Color(0xFFFBBF24))),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.surface,
+          title: Text('Rename folder', style: TextStyle(color: c.textPrimary, fontSize: 18)),
+          content: TextField(
+            controller: ctl,
+            autofocus: true,
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(hintText: 'Folder name', hintStyle: TextStyle(color: c.textSubtle)),
           ),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text('Cancel', style: TextStyle(color: c.textMuted))),
+            TextButton(
+              onPressed: () async {
+                final name = ctl.text.trim();
+                if (name.isNotEmpty) await BookmarkService.renameFolder(f.id!, name);
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                await _load();
+              },
+              child: const Text('Save', style: TextStyle(color: Color(0xFFFBBF24))),
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../core/storage/subtitle_service.dart';
+import '../../../../core/theme/makaw_theme.dart';
 
 class SubtitlesPage extends StatefulWidget {
   const SubtitlesPage({super.key});
@@ -49,23 +50,24 @@ class _SubtitlesPageState extends State<SubtitlesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: c.surface,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: Icon(Icons.arrow_back, color: c.textPrimary),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: TextField(
           controller: _searchController,
-          style: const TextStyle(color: Colors.white, fontSize: 16),
-          decoration: const InputDecoration(
+          style: TextStyle(color: c.textPrimary, fontSize: 16),
+          decoration: InputDecoration(
             hintText: 'Search subtitles',
-            hintStyle: TextStyle(color: Colors.white38, fontSize: 16),
+            hintStyle: TextStyle(color: c.textSubtle, fontSize: 16),
             border: InputBorder.none,
-            prefixIcon: Icon(Icons.search, color: Colors.white38, size: 22),
-            prefixIconConstraints: BoxConstraints(minWidth: 40),
+            prefixIcon: Icon(Icons.search, color: c.textSubtle, size: 22),
+            prefixIconConstraints: const BoxConstraints(minWidth: 40),
           ),
           onChanged: (v) {
             _query = v.trim();
@@ -75,7 +77,7 @@ class _SubtitlesPageState extends State<SubtitlesPage> {
         actions: [
           if (_query.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.close, color: Colors.white70),
+              icon: Icon(Icons.close, color: c.textSecondary),
               onPressed: () {
                 _searchController.clear();
                 _query = '';
@@ -87,33 +89,35 @@ class _SubtitlesPageState extends State<SubtitlesPage> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator(color: Color(0xFFF87171)))
           : _selectedMedia != null
-              ? _buildDetail()
+              ? _buildDetail(context)
               : _groups.isEmpty
-                  ? _buildEmptyState()
-                  : _buildList(),
+                  ? _buildEmptyState(context)
+                  : _buildList(context),
     );
   }
 
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState(BuildContext context) {
+    final c = MakawColors.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.subtitles_outlined, size: 64, color: Colors.white24),
+          Icon(Icons.subtitles_outlined, size: 64, color: c.textSubtle),
           const SizedBox(height: 16),
           Text(
             _query.isNotEmpty ? 'No results' : 'No saved subtitles',
-            style: const TextStyle(color: Colors.white54, fontSize: 16),
+            style: TextStyle(color: c.textMuted, fontSize: 16),
           ),
           const SizedBox(height: 8),
-          const Text('Subtitles saved from the video player appear here',
-              style: TextStyle(color: Colors.white38, fontSize: 13)),
+          Text('Subtitles saved from the video player appear here',
+              style: TextStyle(color: c.textSubtle, fontSize: 13)),
         ],
       ),
     );
   }
 
-  Widget _buildList() {
+  Widget _buildList(BuildContext context) {
+    final c = MakawColors.of(context);
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 24),
       itemCount: _groups.length,
@@ -121,12 +125,12 @@ class _SubtitlesPageState extends State<SubtitlesPage> {
         final g = _groups[i];
         return ListTile(
           leading: CircleAvatar(
-            backgroundColor: const Color(0xFF1E293B),
+            backgroundColor: c.surface,
             child: const Icon(Icons.closed_caption, color: Color(0xFFF87171)),
           ),
-          title: Text(g.title, style: const TextStyle(color: Colors.white, fontSize: 14)),
-          subtitle: Text('${g.cues.length} cues', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
-          trailing: const Icon(Icons.chevron_right, color: Colors.white38),
+          title: Text(g.title, style: TextStyle(color: c.textPrimary, fontSize: 14)),
+          subtitle: Text('${g.cues.length} cues', style: TextStyle(color: c.textMuted, fontSize: 12)),
+          trailing: Icon(Icons.chevron_right, color: c.textSubtle),
           onTap: () async {
             final cues = await SubtitleService.cuesForMedia(g.mediaId);
             setState(() {
@@ -139,7 +143,8 @@ class _SubtitlesPageState extends State<SubtitlesPage> {
     );
   }
 
-  Widget _buildDetail() {
+  Widget _buildDetail(BuildContext context) {
+    final c = MakawColors.of(context);
     return Column(
       children: [
         Padding(
@@ -147,7 +152,7 @@ class _SubtitlesPageState extends State<SubtitlesPage> {
           child: Row(
             children: [
               IconButton(
-                icon: const Icon(Icons.arrow_back, color: Colors.white70),
+                icon: Icon(Icons.arrow_back, color: c.textSecondary),
                 onPressed: () => setState(() {
                   _selectedMedia = null;
                   _selectedCues = [];
@@ -157,7 +162,7 @@ class _SubtitlesPageState extends State<SubtitlesPage> {
               Expanded(
                 child: Text(
                   _groups.isEmpty ? '' : (_groups.firstWhere((g) => g.mediaId == _selectedMedia).title),
-                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                  style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -176,26 +181,26 @@ class _SubtitlesPageState extends State<SubtitlesPage> {
             ],
           ),
         ),
-        const Divider(color: Color(0xFF1E293B)),
+        Divider(color: c.divider),
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.all(16),
             itemCount: _selectedCues.length,
             itemBuilder: (_, i) {
-              final c = _selectedCues[i];
+              final cue = _selectedCues[i];
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${_fmtTime(c.startMs)} → ${_fmtTime(c.endMs)}',
-                      style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                      '${_fmtTime(cue.startMs)} → ${_fmtTime(cue.endMs)}',
+                      style: TextStyle(color: c.textSubtle, fontSize: 12),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Text(c.text,
-                          style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.5)),
+                      child: Text(cue.text,
+                          style: TextStyle(color: c.textPrimary, fontSize: 14, height: 1.5)),
                     ),
                   ],
                 ),

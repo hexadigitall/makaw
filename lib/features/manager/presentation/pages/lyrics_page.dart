@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../../core/storage/lrc_storage_service.dart';
 import '../../../../core/storage/lyric_service.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../documents/presentation/pages/folders_page.dart';
 import '../../../music/data/services/music_player_service.dart';
 import '../../../music/presentation/pages/lyrics_creator_page.dart';
@@ -79,10 +80,11 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
 
   void _toast(String msg) {
     if (!mounted) return;
+    final c = MakawColors.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(msg),
-        backgroundColor: const Color(0xFF1E293B),
+        content: Text(msg, style: TextStyle(color: c.textPrimary)),
+        backgroundColor: c.surface,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -97,53 +99,56 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
     if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('Save Pasted Lyrics / .LRC', style: TextStyle(color: Colors.white, fontSize: 16)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleCtrl,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  labelText: 'Song Title *',
-                  labelStyle: TextStyle(color: Colors.white60),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.surface,
+          title: Text('Save Pasted Lyrics / .LRC', style: TextStyle(color: c.textPrimary, fontSize: 16)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  style: TextStyle(color: c.textPrimary),
+                  decoration: InputDecoration(
+                    labelText: 'Song Title *',
+                    labelStyle: TextStyle(color: c.textSecondary),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: artistCtrl,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  labelText: 'Artist',
-                  labelStyle: TextStyle(color: Colors.white60),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: artistCtrl,
+                  style: TextStyle(color: c.textPrimary),
+                  decoration: InputDecoration(
+                    labelText: 'Artist',
+                    labelStyle: TextStyle(color: c.textSecondary),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: bodyCtrl,
-                maxLines: 8,
-                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontFamily: 'monospace'),
-                decoration: const InputDecoration(
-                  hintText: '[00:12.40] Line of lyrics...',
-                  hintStyle: TextStyle(color: Colors.white38),
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: bodyCtrl,
+                  maxLines: 8,
+                  style: TextStyle(color: c.textPrimary, fontSize: 12.5, fontFamily: 'monospace'),
+                  decoration: InputDecoration(
+                    hintText: '[00:12.40] Line of lyrics...',
+                    hintStyle: TextStyle(color: c.textSubtle),
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF472B6), foregroundColor: Colors.black),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save .lrc'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF472B6), foregroundColor: Colors.black),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save .lrc'),
+            ),
+          ],
+        );
+      },
     );
 
     if (ok != true) return;
@@ -199,19 +204,22 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
     if (target == null && music != null && music.allSongs.isNotEmpty) {
       target = await showModalBottomSheet<SongInfo>(
         context: context,
-        backgroundColor: const Color(0xFF1E293B),
-        builder: (ctx) => ListView.builder(
-          itemCount: music.allSongs.length,
-          itemBuilder: (_, i) {
-            final s = music.allSongs[i];
-            return ListTile(
-              leading: const Icon(Icons.music_note, color: Color(0xFFF472B6)),
-              title: Text(s.displayTitle, style: const TextStyle(color: Colors.white)),
-              subtitle: Text(s.displayArtist, style: const TextStyle(color: Colors.white54)),
-              onTap: () => Navigator.pop(ctx, s),
-            );
-          },
-        ),
+        backgroundColor: MakawColors.of(context).surface,
+        builder: (ctx) {
+          final c = MakawColors.of(ctx);
+          return ListView.builder(
+            itemCount: music.allSongs.length,
+            itemBuilder: (_, i) {
+              final s = music.allSongs[i];
+              return ListTile(
+                leading: const Icon(Icons.music_note, color: Color(0xFFF472B6)),
+                title: Text(s.displayTitle, style: TextStyle(color: c.textPrimary)),
+                subtitle: Text(s.displayArtist, style: TextStyle(color: c.textMuted)),
+                onTap: () => Navigator.pop(ctx, s),
+              );
+            },
+          );
+        },
       );
     }
     if (target == null || music == null) {
@@ -227,13 +235,14 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
+    final c = MakawColors.of(context);
     final inDetail = _selectedGroup != null || _selectedFile != null;
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: c.surface,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: Icon(Icons.arrow_back, color: c.textPrimary),
           onPressed: () {
             if (inDetail) {
               setState(() {
@@ -252,17 +261,17 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
                 _selectedFile != null
                     ? p.basenameWithoutExtension(_selectedFile!.path)
                     : _selectedGroup!.title,
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
               )
             : TextField(
                 controller: _searchController,
-                style: const TextStyle(color: Colors.white, fontSize: 16),
-                decoration: const InputDecoration(
+                style: TextStyle(color: c.textPrimary, fontSize: 16),
+                decoration: InputDecoration(
                   hintText: 'Search lyrics & .lrc files',
-                  hintStyle: TextStyle(color: Colors.white38, fontSize: 15),
+                  hintStyle: TextStyle(color: c.textSubtle, fontSize: 15),
                   border: InputBorder.none,
-                  prefixIcon: Icon(Icons.search, color: Colors.white38, size: 22),
-                  prefixIconConstraints: BoxConstraints(minWidth: 36),
+                  prefixIcon: Icon(Icons.search, color: c.textSubtle, size: 22),
+                  prefixIconConstraints: const BoxConstraints(minWidth: 36),
                 ),
                 onChanged: (v) {
                   _query = v.trim();
@@ -272,7 +281,7 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
         actions: [
           if (!inDetail && _query.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.close, color: Colors.white70),
+              icon: Icon(Icons.close, color: c.textSecondary),
               onPressed: () {
                 _searchController.clear();
                 _query = '';
@@ -282,12 +291,12 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
           if (!inDetail) ...[
             IconButton(
               tooltip: 'Paste .lrc / Lyrics',
-              icon: const Icon(Icons.content_paste_rounded, color: Colors.white70),
+              icon: Icon(Icons.content_paste_rounded, color: c.textSecondary),
               onPressed: _pasteNewLrc,
             ),
             IconButton(
               tooltip: 'Import .lrc File',
-              icon: const Icon(Icons.file_upload_outlined, color: Colors.white70),
+              icon: Icon(Icons.file_upload_outlined, color: c.textSecondary),
               onPressed: _importFile,
             ),
             IconButton(
@@ -312,8 +321,8 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
             : TabBar(
                 controller: _tabCtrl,
                 indicatorColor: const Color(0xFFF472B6),
-                labelColor: Colors.white,
-                unselectedLabelColor: Colors.white54,
+                labelColor: c.textPrimary,
+                unselectedLabelColor: c.textMuted,
                 tabs: [
                   Tab(text: 'MakawLyrics (${_lrcFiles.length})'),
                   Tab(text: 'Library (${_groups.length})'),
@@ -346,17 +355,18 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
   }
 
   Widget _buildEmptyFilesState() {
+    final c = MakawColors.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.folder_special_outlined, size: 60, color: Colors.white24),
+            Icon(Icons.folder_special_outlined, size: 60, color: c.textSubtle),
             const SizedBox(height: 14),
-            const Text('No .lrc files in MakawLyrics yet', style: TextStyle(color: Colors.white70, fontSize: 15, fontWeight: FontWeight.w600)),
+            Text('No .lrc files in MakawLyrics yet', style: TextStyle(color: c.textSecondary, fontSize: 15, fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
-            Text(_lyricsFolder, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white38, fontSize: 11.5)),
+            Text(_lyricsFolder, textAlign: TextAlign.center, style: TextStyle(color: c.textSubtle, fontSize: 11.5)),
             const SizedBox(height: 16),
             Wrap(
               spacing: 10,
@@ -383,20 +393,21 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
   }
 
   Widget _buildEmptyState() {
+    final c = MakawColors.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.lyrics_outlined, size: 60, color: Colors.white24),
+          Icon(Icons.lyrics_outlined, size: 60, color: c.textSubtle),
           const SizedBox(height: 14),
           Text(
             _query.isNotEmpty ? 'No results' : 'No saved library lyrics',
-            style: const TextStyle(color: Colors.white54, fontSize: 15),
+            style: TextStyle(color: c.textMuted, fontSize: 15),
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Synced lyrics fetched or created in Music appear here',
-            style: TextStyle(color: Colors.white38, fontSize: 12.5),
+            style: TextStyle(color: c.textSubtle, fontSize: 12.5),
           ),
         ],
       ),
@@ -404,6 +415,7 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
   }
 
   Widget _buildFilesList() {
+    final c = MakawColors.of(context);
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 84),
       itemCount: _lrcFiles.length,
@@ -411,13 +423,13 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
         final f = _lrcFiles[i];
         final name = p.basename(f.path);
         return ListTile(
-          leading: const CircleAvatar(
-            backgroundColor: Color(0xFF1E293B),
-            child: Icon(Icons.subtitles_outlined, color: Color(0xFFF472B6)),
+          leading: CircleAvatar(
+            backgroundColor: c.surface,
+            child: const Icon(Icons.subtitles_outlined, color: Color(0xFFF472B6)),
           ),
-          title: Text(p.basenameWithoutExtension(f.path), style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500)),
-          subtitle: Text(name, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)),
-          trailing: const Icon(Icons.chevron_right, color: Colors.white38),
+          title: Text(p.basenameWithoutExtension(f.path), style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
+          subtitle: Text(name, style: TextStyle(color: c.textMuted, fontSize: 11.5)),
+          trailing: Icon(Icons.chevron_right, color: c.textSubtle),
           onTap: () async {
             final content = await f.readAsString();
             if (!mounted) return;
@@ -432,19 +444,20 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
   }
 
   Widget _buildDbList() {
+    final c = MakawColors.of(context);
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 84),
       itemCount: _groups.length,
       itemBuilder: (_, i) {
         final g = _groups[i];
         return ListTile(
-          leading: const CircleAvatar(
-            backgroundColor: Color(0xFF1E293B),
-            child: Icon(Icons.music_note, color: Color(0xFFF472B6)),
+          leading: CircleAvatar(
+            backgroundColor: c.surface,
+            child: const Icon(Icons.music_note, color: Color(0xFFF472B6)),
           ),
-          title: Text(g.title, style: const TextStyle(color: Colors.white, fontSize: 14)),
-          subtitle: Text(g.artist ?? '', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
-          trailing: const Icon(Icons.chevron_right, color: Colors.white38),
+          title: Text(g.title, style: TextStyle(color: c.textPrimary, fontSize: 14)),
+          subtitle: Text(g.artist ?? '', style: TextStyle(color: c.textMuted, fontSize: 12)),
+          trailing: Icon(Icons.chevron_right, color: c.textSubtle),
           onTap: () async {
             final lines = g.items.any((l) => l.startMs != null)
                 ? await LyricService.linesForSong(g.songId)
@@ -461,6 +474,7 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
   }
 
   Widget _buildFileDetail() {
+    final c = MakawColors.of(context);
     final file = _selectedFile!;
     final parsed = LrcStorageService.parseLrc(_selectedFileContent);
     return Column(
@@ -475,18 +489,18 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
                   runSpacing: 6,
                   children: [
                     ActionChip(
-                      backgroundColor: const Color(0xFF1E293B),
+                      backgroundColor: c.surface,
                       avatar: const Icon(Icons.copy_all, size: 15, color: Color(0xFFF472B6)),
-                      label: const Text('Copy .lrc', style: TextStyle(color: Colors.white, fontSize: 12)),
+                      label: Text('Copy .lrc', style: TextStyle(color: c.textPrimary, fontSize: 12)),
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: _selectedFileContent));
                         _toast('Copied .lrc content');
                       },
                     ),
                     ActionChip(
-                      backgroundColor: const Color(0xFF1E293B),
-                      avatar: const Icon(Icons.notes, size: 15, color: Colors.white70),
-                      label: const Text('Copy Text', style: TextStyle(color: Colors.white, fontSize: 12)),
+                      backgroundColor: c.surface,
+                      avatar: Icon(Icons.notes, size: 15, color: c.textSecondary),
+                      label: Text('Copy Text', style: TextStyle(color: c.textPrimary, fontSize: 12)),
                       onPressed: () {
                         final plain = parsed.isNotEmpty
                             ? parsed.map((l) => l.text).join('\n')
@@ -496,9 +510,9 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
                       },
                     ),
                     ActionChip(
-                      backgroundColor: const Color(0xFF1E293B),
+                      backgroundColor: c.surface,
                       avatar: const Icon(Icons.edit_note, size: 15, color: Color(0xFF818CF8)),
-                      label: const Text('Edit', style: TextStyle(color: Colors.white, fontSize: 12)),
+                      label: Text('Edit', style: TextStyle(color: c.textPrimary, fontSize: 12)),
                       onPressed: () => _editRawFile(file),
                     ),
                   ],
@@ -520,14 +534,14 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
             ],
           ),
         ),
-        const Divider(color: Color(0xFF1E293B), height: 1),
+        Divider(color: c.divider, height: 1),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
             child: parsed.isEmpty
                 ? SelectableText(
                     _selectedFileContent,
-                    style: const TextStyle(color: Colors.white, fontSize: 14.5, height: 1.7),
+                    style: TextStyle(color: c.textPrimary, fontSize: 14.5, height: 1.7),
                   )
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -539,11 +553,11 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
                                 children: [
                                   Text(
                                     _fmtTime(l.time.inMilliseconds),
-                                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 12, fontFamily: 'monospace'),
+                                    style: TextStyle(color: c.textSubtle, fontSize: 12, fontFamily: 'monospace'),
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
-                                    child: Text(l.text, style: const TextStyle(color: Colors.white, fontSize: 14.5, height: 1.5)),
+                                    child: Text(l.text, style: TextStyle(color: c.textPrimary, fontSize: 14.5, height: 1.5)),
                                   ),
                                 ],
                               ),
@@ -560,25 +574,28 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
     final ctrl = TextEditingController(text: _selectedFileContent);
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: Text('Edit ${p.basename(file.path)}', style: const TextStyle(color: Colors.white, fontSize: 15)),
-        content: SizedBox(
-          width: double.maxFinite,
-          height: 360,
-          child: TextField(
-            controller: ctrl,
-            maxLines: null,
-            expands: true,
-            style: const TextStyle(color: Colors.white, fontSize: 12.5, fontFamily: 'monospace'),
-            decoration: const InputDecoration(border: OutlineInputBorder()),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.surface,
+          title: Text('Edit ${p.basename(file.path)}', style: TextStyle(color: c.textPrimary, fontSize: 15)),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 360,
+            child: TextField(
+              controller: ctrl,
+              maxLines: null,
+              expands: true,
+              style: TextStyle(color: c.textPrimary, fontSize: 12.5, fontFamily: 'monospace'),
+              decoration: const InputDecoration(border: OutlineInputBorder()),
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        );
+      },
     );
     if (saved == true) {
       await file.writeAsString(ctrl.text);
@@ -590,6 +607,7 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
   }
 
   Widget _buildDbDetail() {
+    final c = MakawColors.of(context);
     final g = _selectedGroup!;
     final s = g.items.first;
     final hasTimed = _selectedLines.any((l) => l.startMs != null);
@@ -616,18 +634,18 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
                   runSpacing: 6,
                   children: [
                     ActionChip(
-                      backgroundColor: const Color(0xFF1E293B),
+                      backgroundColor: c.surface,
                       avatar: const Icon(Icons.copy_all, size: 15, color: Color(0xFFF472B6)),
-                      label: Text(hasTimed ? 'Copy .lrc' : 'Copy Text', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                      label: Text(hasTimed ? 'Copy .lrc' : 'Copy Text', style: TextStyle(color: c.textPrimary, fontSize: 12)),
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: asLrc));
                         _toast('Copied lyrics');
                       },
                     ),
                     ActionChip(
-                      backgroundColor: const Color(0xFF1E293B),
+                      backgroundColor: c.surface,
                       avatar: const Icon(Icons.save_alt, size: 15, color: Color(0xFF10B981)),
-                      label: const Text('Export .lrc', style: TextStyle(color: Colors.white, fontSize: 12)),
+                      label: Text('Export .lrc', style: TextStyle(color: c.textPrimary, fontSize: 12)),
                       onPressed: () async {
                         final path = await LrcStorageService.saveLyricsForSong(
                           songPath: '',
@@ -662,12 +680,12 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
             ],
           ),
         ),
-        const Divider(color: Color(0xFF1E293B), height: 1),
+        Divider(color: c.divider, height: 1),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
             child: !hasTimed
-                ? SelectableText(s.text, style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.7))
+                ? SelectableText(s.text, style: TextStyle(color: c.textPrimary, fontSize: 15, height: 1.7))
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: _selectedLines
@@ -678,11 +696,11 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
                                 children: [
                                   Text(
                                     _fmtTime(l.startMs ?? 0),
-                                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 12, fontFamily: 'monospace'),
+                                    style: TextStyle(color: c.textSubtle, fontSize: 12, fontFamily: 'monospace'),
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
-                                    child: Text(l.text, style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.5)),
+                                    child: Text(l.text, style: TextStyle(color: c.textPrimary, fontSize: 14, height: 1.5)),
                                   ),
                                 ],
                               ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../widgets/browser_error_view.dart';
 import '../widgets/media_sniffer_pill.dart';
 
@@ -101,40 +102,38 @@ class _BrowserActivePageState extends State<BrowserActivePage>
   }
 
   Widget _buildStopOrReload() {
+    final c = MakawColors.of(context);
     final loading =
         widget.isLoading && widget.progress > 0 && widget.progress < 1;
     final showStop = loading && !widget.hasError;
     return _ActionButton(
       icon: showStop ? Icons.close_rounded : Icons.refresh_rounded,
-      color: const Color(0xFF94A3B8),
+      color: c.textMuted,
       onPressed: showStop ? widget.onStop : widget.onReload,
     );
   }
 
   Widget _buildBottomDock() {
+    final c = MakawColors.of(context);
     return Container(
-      color: const Color(0xFF0F172A),
+      color: c.bg,
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
       child: Row(
         children: [
           _ActionButton(
             icon: Icons.arrow_back_ios_new_rounded,
-            color: widget.canGoBack
-                ? Colors.white70
-                : Colors.white24,
+            color: widget.canGoBack ? c.textSecondary : c.textSubtle.withValues(alpha: 0.4),
             onPressed: widget.canGoBack ? widget.onBack : null,
           ),
           _ActionButton(
             icon: Icons.arrow_forward_ios_rounded,
-            color: widget.canGoForward
-                ? Colors.white70
-                : Colors.white24,
+            color: widget.canGoForward ? c.textSecondary : c.textSubtle.withValues(alpha: 0.4),
             onPressed: widget.canGoForward ? widget.onForward : null,
           ),
           const SizedBox(width: 8),
           _ActionButton(
             icon: Icons.home_outlined,
-            color: Colors.white70,
+            color: c.textSecondary,
             onPressed: widget.onHome,
           ),
           Expanded(
@@ -145,20 +144,19 @@ class _BrowserActivePageState extends State<BrowserActivePage>
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1E293B),
+                    color: c.surface,
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: const Color(0xFF334155)),
+                    border: Border.all(color: c.borderStrong),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.apps_rounded,
-                          size: 18, color: Colors.white70),
+                      Icon(Icons.apps_rounded, size: 18, color: c.textSecondary),
                       const SizedBox(width: 6),
                       Text(
                         '${widget.tabCount}',
-                        style: const TextStyle(
-                            color: Colors.white,
+                        style: TextStyle(
+                            color: c.textPrimary,
                             fontSize: 13,
                             fontWeight: FontWeight.w600),
                       ),
@@ -171,12 +169,12 @@ class _BrowserActivePageState extends State<BrowserActivePage>
           _buildStopOrReload(),
           _ActionButton(
             icon: Icons.auto_awesome,
-            color: const Color(0xFF14B8A6),
+            color: c.accentTeal,
             onPressed: widget.onAi,
           ),
           _ActionButton(
             icon: Icons.more_horiz,
-            color: Colors.white70,
+            color: c.textSecondary,
             onPressed: widget.onMenu,
           ),
           const SizedBox(width: 8),
@@ -221,29 +219,30 @@ class _BrowserActivePageState extends State<BrowserActivePage>
                   top: 10,
                   left: 12,
                   right: 12,
-                  child: Material(
-                    color: const Color(0xFF1E293B),
-                    borderRadius: BorderRadius.circular(12),
-                    elevation: 3,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      child: Row(
-                        children: [
-                          Icon(Icons.shield_outlined,
-                              size: 16, color: Color(0xFF94A3B8)),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Google is checking you\'re not a bot. '
-                              'This challenge comes from Google, not Makaw.',
-                              style: TextStyle(
-                                  color: Color(0xFF94A3B8), fontSize: 12),
+                  child: Builder(builder: (noteCtx) {
+                    final c = MakawColors.of(noteCtx);
+                    return Material(
+                      color: c.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      elevation: 3,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        child: Row(
+                          children: [
+                            Icon(Icons.shield_outlined, size: 16, color: c.textMuted),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Google is checking you\'re not a bot. '
+                                'This challenge comes from Google, not Makaw.',
+                                style: TextStyle(color: c.textMuted, fontSize: 12),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  }),
                 ),
               // Media sniffer FAB commented out for now; will be addressed on a new sprint.
               // if (widget.mediaCount > 0)

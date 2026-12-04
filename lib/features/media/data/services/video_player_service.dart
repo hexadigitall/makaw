@@ -206,7 +206,7 @@ class VideoPlayerService extends ChangeNotifier {
     }
   }
 
-  void stopActiveVideo() {
+  void stopActiveVideo({bool deferNotify = false}) {
     if (onStopPlayback != null) {
       try {
         onStopPlayback!();
@@ -219,7 +219,11 @@ class VideoPlayerService extends ChangeNotifier {
     _activeDurationMs = 0;
     onTogglePlayback = null;
     onStopPlayback = null;
-    notifyListeners();
+    if (deferNotify) {
+      Future<void>.microtask(notifyListeners);
+    } else {
+      notifyListeners();
+    }
   }
 
   int resumePosition(String filePath) => _resumeData[filePath]?['pos'] ?? 0;
@@ -239,19 +243,42 @@ class VideoPlayerService extends ChangeNotifier {
   }
 
   /// Path of the in-progress video with the furthest watch position, if any.
-  /// Used by Home to offer a real "Continue watching" entry. Excludes private items.
+  /// Used by Home to offer a real "Continue watching" entry. Excludes private
+  /// items, completed items, and files no longer present on disk.
   String? get lastInProgress {
     String? best;
     var bestPos = 0;
     _resumeData.forEach((path, data) {
       if (isPrivatePath(path)) return;
+      if (isCompleted(path)) return;
       final pos = data['pos'] ?? 0;
-      if (pos > bestPos) {
-        bestPos = pos;
-        best = path;
+      if (pos <= bestPos) return;
+      try {
+        if (!File(path).existsSync()) return;
+      } catch (_) {
+        return;
       }
+      bestPos = pos;
+      best = path;
     });
     return best;
+  }
+
+  /// Removes stale resume entries whose files no longer exist on disk.
+  void pruneMissingResumeEntries() {
+    final toRemove = <String>[];
+    for (final path in _resumeData.keys) {
+      try {
+        if (!File(path).existsSync()) toRemove.add(path);
+      } catch (_) {
+        toRemove.add(path);
+      }
+    }
+    if (toRemove.isEmpty) return;
+    for (final path in toRemove) {
+      _resumeData.remove(path);
+    }
+    _saveResumePositions();
   }
 
   bool isCompleted(String filePath, {int thresholdSec = 45}) {
@@ -671,6 +698,7 @@ class VideoPlayerService extends ChangeNotifier {
         }
       }
     }
+    pruneMissingResumeEntries();
   }
 
   Future<void> loadFavorites() async {
