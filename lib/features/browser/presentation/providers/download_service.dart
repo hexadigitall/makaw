@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/platform/file_exclusion_filter.dart';
+import '../../../../core/utils/media_filename_heuristics.dart';
 import '../../data/services/download_transfer.dart';
 
 enum DownloadState { queued, downloading, paused, completed, failed }
@@ -15,7 +16,7 @@ enum DownloadState { queued, downloading, paused, completed, failed }
 class DownloadItem {
   final String id;
   final String url;
-  final String filename;
+  String filename;
   final bool isPrivate;
   DownloadState state;
   double progress;
@@ -113,6 +114,18 @@ class DownloadService extends ChangeNotifier {
   Future<void>? _privateHistoryWrite;
   final _transfers = <DownloadItem, DownloadTransfer>{};
   final _workers = <DownloadItem, Completer<void>>{};
+  final _pendingContext =
+      <
+        DownloadItem,
+        ({
+          String? suggestedFilename,
+          String? linkText,
+          String? pageTitle,
+          String? pageUrl,
+          String? originPageTitle,
+          String? originPageUrl,
+        })
+      >{};
 
   static const _publicHistoryFilename = 'makaw_downloads.json';
   static const _privateHistoryFilename = '.private_downloads.json';
@@ -272,27 +285,59 @@ class DownloadService extends ChangeNotifier {
     return '$filename.bin';
   }
 
-  /// Resolves the final safe filename with proper extension.
-  String resolveFilename(String url, {String? filename}) {
-    final name =
-        filename ?? url.split('/').last.split('?').first.split('#').first;
-    var decoded = name;
-    try {
-      decoded = Uri.decodeComponent(name);
-    } on FormatException {
-      /* Literal percent in filename. */
-    } on ArgumentError {
-      /* Malformed escape. */
-    }
-    final leaf = decoded.split(RegExp(r'[\\/]')).last;
-    final clean = ensureExtension(url, leaf.isEmpty ? 'download' : leaf);
-    return DownloadTransfer.validFilename(clean) ? clean : 'download.bin';
+  /// Resolves the final safe filename with proper extension using URL,
+  /// server headers, link text, and origin page context.
+  String resolveFilename(
+    String url, {
+    String? filename,
+    String? contentDisposition,
+    String? linkText,
+    String? pageTitle,
+    String? pageUrl,
+    String? originPageTitle,
+    String? originPageUrl,
+    String? contentType,
+  }) {
+    final resolved = MediaFilenameHeuristics.resolveSmartDownloadFilename(
+      url: url,
+      suggestedFilename: filename,
+      contentDisposition: contentDisposition,
+      linkText: linkText,
+      pageTitle: pageTitle,
+      pageUrl: pageUrl,
+      originPageTitle: originPageTitle,
+      originPageUrl: originPageUrl,
+      contentType: contentType,
+    );
+    final withExt = ensureExtension(url, resolved);
+    return DownloadTransfer.validFilename(withExt) ? withExt : 'download.bin';
   }
 
   /// Checks whether a download for the given URL or resolved filename already exists
   /// within the same profile ([isPrivate] vs public).
-  bool isDuplicate(String url, {String? filename, bool isPrivate = false}) {
-    final resolvedName = resolveFilename(url, filename: filename);
+  bool isDuplicate(
+    String url, {
+    String? filename,
+    bool isPrivate = false,
+    String? contentDisposition,
+    String? linkText,
+    String? pageTitle,
+    String? pageUrl,
+    String? originPageTitle,
+    String? originPageUrl,
+    String? contentType,
+  }) {
+    final resolvedName = resolveFilename(
+      url,
+      filename: filename,
+      contentDisposition: contentDisposition,
+      linkText: linkText,
+      pageTitle: pageTitle,
+      pageUrl: pageUrl,
+      originPageTitle: originPageTitle,
+      originPageUrl: originPageUrl,
+      contentType: contentType,
+    );
     final dirPath = isPrivate ? _resolvedPrivateDir?.path : _getDownloadDir();
     if (dirPath != null && dirPath.isNotEmpty) {
       final filePath = p.join(dirPath, resolvedName);
@@ -342,11 +387,28 @@ class DownloadService extends ChangeNotifier {
     String? filename,
     bool forceNew = false,
     bool isPrivate = false,
+    String? contentDisposition,
+    String? linkText,
+    String? pageTitle,
+    String? pageUrl,
+    String? originPageTitle,
+    String? originPageUrl,
+    String? contentType,
   }) async {
     await ready;
     if (_isDisposed) throw StateError('Download manager is closed');
     final id = DateTime.now().microsecondsSinceEpoch.toString();
-    var safeName = resolveFilename(url, filename: filename);
+    var safeName = resolveFilename(
+      url,
+      filename: filename,
+      contentDisposition: contentDisposition,
+      linkText: linkText,
+      pageTitle: pageTitle,
+      pageUrl: pageUrl,
+      originPageTitle: originPageTitle,
+      originPageUrl: originPageUrl,
+      contentType: contentType,
+    );
     if (isPrivate) {
       final privDir = await ensurePrivateDownloadDir();
       if (forceNew) {
@@ -364,6 +426,14 @@ class DownloadService extends ChangeNotifier {
       url: url,
       filename: safeName,
       isPrivate: isPrivate,
+    );
+    _pendingContext[item] = (
+      suggestedFilename: filename,
+      linkText: linkText,
+      pageTitle: pageTitle,
+      pageUrl: pageUrl,
+      originPageTitle: originPageTitle,
+      originPageUrl: originPageUrl,
     );
     _listFor(isPrivate).insert(0, item);
     notifyListeners();
@@ -403,16 +473,46 @@ class DownloadService extends ChangeNotifier {
         item,
         () => DownloadTransfer(targetDir, item.filename),
       );
-      final result = await transfer.run(_dio, item.url, token, (
-        received,
-        total,
-      ) {
-        if (token.isCancelled) return;
-        item.receivedBytes = received;
-        item.totalBytes = total > 0 ? total : 0;
-        item.progress = total > 0 ? received / total : 0;
-        notifyListeners();
-      });
+      final ctx = _pendingContext[item];
+      final result = await transfer.run(
+        _dio,
+        item.url,
+        token,
+        (received, total) {
+          if (token.isCancelled) return;
+          item.receivedBytes = received;
+          item.totalBytes = total > 0 ? total : 0;
+          item.progress = total > 0 ? received / total : 0;
+          notifyListeners();
+        },
+        resolveResponseFilename: (cd, ctype) {
+          final currentStem = MediaFilenameHeuristics.stripExtension(item.filename);
+          final currentIsOpaqueOrBin =
+              MediaFilenameHeuristics.isOpaqueOrGenericFilename(currentStem) ||
+              item.filename.toLowerCase().endsWith('.bin');
+          if (!currentIsOpaqueOrBin && (cd == null || cd.isEmpty)) {
+            return null;
+          }
+          final candidate = resolveFilename(
+            item.url,
+            filename: ctx?.suggestedFilename,
+            contentDisposition: cd,
+            linkText: ctx?.linkText,
+            pageTitle: ctx?.pageTitle,
+            pageUrl: ctx?.pageUrl,
+            originPageTitle: ctx?.originPageTitle,
+            originPageUrl: ctx?.originPageUrl,
+            contentType: ctype,
+          );
+          if (currentIsOpaqueOrBin || !MediaFilenameHeuristics.isOpaqueOrGenericFilename(candidate)) {
+            return candidate;
+          }
+          return null;
+        },
+        onFilenameUpdated: (newName) {
+          item.filename = newName;
+        },
+      );
       item.savePath = result.path;
       item.totalBytes = item.receivedBytes;
       item.progress = 1;
@@ -433,6 +533,7 @@ class DownloadService extends ChangeNotifier {
           item.state == DownloadState.completed ||
           item.state == DownloadState.failed;
       if (terminal || _isDisposed || !ownerList.contains(item)) {
+        _pendingContext.remove(item);
         await _discardTransfer(item);
       }
       item.cancelToken = null;

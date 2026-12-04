@@ -25,8 +25,11 @@ class DownloadTransfer {
     Dio dio,
     String url,
     CancelToken token,
-    ProgressCallback progress,
-  ) async {
+    ProgressCallback progress, {
+    String? Function(String? contentDisposition, String? contentType)?
+        resolveResponseFilename,
+    void Function(String resolvedFilename)? onFilenameUpdated,
+  }) async {
     if (!validFilename(filename) || !p.isAbsolute(directory.path)) {
       throw const FileSystemException('Invalid download destination');
     }
@@ -112,17 +115,47 @@ class DownloadTransfer {
       await out.close();
     }
     if (token.isCancelled) throw token.cancelError!;
+    var effectiveTarget = target;
+    if (!resumed && resolveResponseFilename != null) {
+      final improved = resolveResponseFilename(
+        headers.value('content-disposition'),
+        headers.value('content-type'),
+      );
+      if (improved != null &&
+          improved.isNotEmpty &&
+          improved != filename &&
+          validFilename(improved)) {
+        effectiveTarget = _uniqueFileInDir(directory, improved);
+        onFilenameUpdated?.call(p.basename(effectiveTarget.path));
+      }
+    }
     // Same-volume commit. An exclusive reservation, not an exists/rename
     // pair, rejects another job or file that arrived during the transfer.
     try {
-      target.createSync(exclusive: true);
+      effectiveTarget.createSync(exclusive: true);
     } on PathExistsException {
       throw const FileSystemException(
         'File already exists. Choose Download again to keep both.',
       );
     }
-    part.renameSync(target.path);
-    return target;
+    part.renameSync(effectiveTarget.path);
+    return effectiveTarget;
+  }
+
+  static File _uniqueFileInDir(Directory dir, String preferredName) {
+    final ext = p.extension(preferredName);
+    final base = p.basenameWithoutExtension(preferredName);
+    var candidate = preferredName;
+    var counter = 1;
+    while (FileSystemEntity.typeSync(
+          p.join(dir.path, candidate),
+          followLinks: false,
+        ) !=
+        FileSystemEntityType.notFound) {
+      candidate = '$base ($counter)$ext';
+      counter++;
+    }
+    return File(p.join(dir.path, candidate));
   }
 
   Future<void> discard() async {

@@ -30,6 +30,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core/platform/file_exclusion_filter.dart';
 import 'core/platform/platform_paths.dart';
 import 'core/platform/system_launcher.dart';
+import 'core/utils/media_filename_heuristics.dart';
 import 'dart:convert';
 import 'dart:collection';
 import 'dart:typed_data';
@@ -1093,6 +1094,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       !kIsWeb && (Platform.isAndroid || Platform.isIOS);
   final Map<int, int> _tabProgress = {};
   final Map<int, String> _tabErrorUrls = {};
+  final Map<int, ({String title, String url})> _tabDownloadContexts = {};
   final Map<int, String> _tabErrorMessages = {};
   final Map<int, Uint8List?> _tabSnapshots = {};
   List<(String, String)> _shortcuts = [];
@@ -2067,6 +2069,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _tabMedia.remove(tab.id);
       _tabErrorMessages.remove(tab.id);
       _tabErrorUrls.remove(tab.id);
+      _tabDownloadContexts.remove(tab.id);
     }
     setState(() {
       if (activeClosed || _browserTabs.isEmpty) {
@@ -2230,21 +2233,65 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     return mounted && _browserTabs.any((tab) => identical(tab, source));
   }
 
+  void _recordTabDownloadContext(int tabId, {String? title, String? url}) {
+    final cleaned = MediaFilenameHeuristics.cleanPageTitleForFilename(
+      title,
+      pageUrl: url,
+    );
+    if (cleaned != null && cleaned.isNotEmpty) {
+      _tabDownloadContexts[tabId] = (title: cleaned, url: url ?? '');
+    }
+  }
+
   /// Intercepts file download requests, checks if the file has already been downloaded,
   /// and prompts the user with "Download again?" so they can cancel if triggered by error.
   Future<void> _handleDownloadRequest(
     String url, {
     required BrowserTab source,
     String? filename,
+    String? contentDisposition,
+    String? linkText,
+    String? pageTitle,
+    String? pageUrl,
+    String? originPageTitle,
+    String? originPageUrl,
+    String? contentType,
   }) async {
     if (!_isLiveBrowserTab(source)) return;
     final mgr = _downloadManager;
     if (mgr == null) return;
 
+    final ctx = _tabDownloadContexts[source.id];
+    final effectiveOriginTitle = originPageTitle ?? ctx?.title;
+    final effectiveOriginUrl = originPageUrl ?? ctx?.url;
+    final effectivePageTitle = pageTitle ?? source.title;
+    final effectivePageUrl = pageUrl ?? source.url;
+
     // Capture initiating tab privacy before any async dialog or tab switch.
     final isPrivate = source.incognito;
-    final resolvedFilename = mgr.resolveFilename(url, filename: filename);
-    final isDup = mgr.isDuplicate(url, filename: filename, isPrivate: isPrivate);
+    final resolvedFilename = mgr.resolveFilename(
+      url,
+      filename: filename,
+      contentDisposition: contentDisposition,
+      linkText: linkText,
+      pageTitle: effectivePageTitle,
+      pageUrl: effectivePageUrl,
+      originPageTitle: effectiveOriginTitle,
+      originPageUrl: effectiveOriginUrl,
+      contentType: contentType,
+    );
+    final isDup = mgr.isDuplicate(
+      url,
+      filename: filename,
+      isPrivate: isPrivate,
+      contentDisposition: contentDisposition,
+      linkText: linkText,
+      pageTitle: effectivePageTitle,
+      pageUrl: effectivePageUrl,
+      originPageTitle: effectiveOriginTitle,
+      originPageUrl: effectiveOriginUrl,
+      contentType: contentType,
+    );
 
     if (isDup && mounted) {
       final shouldDownload = await showDialog<bool>(
@@ -2274,11 +2321,34 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         return;
       }
 
-      await mgr.enqueue(url, filename: filename, forceNew: true, isPrivate: isPrivate);
+      await mgr.enqueue(
+        url,
+        filename: filename,
+        forceNew: true,
+        isPrivate: isPrivate,
+        contentDisposition: contentDisposition,
+        linkText: linkText,
+        pageTitle: effectivePageTitle,
+        pageUrl: effectivePageUrl,
+        originPageTitle: effectiveOriginTitle,
+        originPageUrl: effectiveOriginUrl,
+        contentType: contentType,
+      );
       return;
     }
 
-    await mgr.enqueue(url, filename: filename, isPrivate: isPrivate);
+    await mgr.enqueue(
+      url,
+      filename: filename,
+      isPrivate: isPrivate,
+      contentDisposition: contentDisposition,
+      linkText: linkText,
+      pageTitle: effectivePageTitle,
+      pageUrl: effectivePageUrl,
+      originPageTitle: effectiveOriginTitle,
+      originPageUrl: effectiveOriginUrl,
+      contentType: contentType,
+    );
   }
 
   void _showDownloadBanner(DownloadItem item, {required bool completed, bool failed = false}) {
@@ -2510,13 +2580,21 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         items: items,
         showToast: _showToast,
         onDownload: (item) {
-          _handleDownloadRequest(item.url, source: source, filename: item.url.split('/').last.split('?').first);
+          _handleDownloadRequest(
+            item.url,
+            source: source,
+            filename: item.title.isNotEmpty ? item.title : null,
+          );
           setState(() {});
         },
         onDownloadAll: (items) async {
           for (final item in items) {
             if (!_isLiveBrowserTab(source)) return;
-            await _handleDownloadRequest(item.url, source: source, filename: item.url.split('/').last.split('?').first);
+            await _handleDownloadRequest(
+              item.url,
+              source: source,
+              filename: item.title.isNotEmpty ? item.title : null,
+            );
             sourceMedia.removeWhere((m) => m.url == item.url);
           }
           if (mounted) setState(() {});
@@ -5662,7 +5740,10 @@ TappableIcon(
       items.add(item);
     }
     final inProgressVideo = _videoService.lastInProgress;
-    if (inProgressVideo != null && !showVideoWidget && !_dismissedHomeItems.contains('video_$inProgressVideo')) {
+    if (inProgressVideo != null &&
+        !_videoService.isPrivatePath(inProgressVideo) &&
+        !showVideoWidget &&
+        !_dismissedHomeItems.contains('video_$inProgressVideo')) {
       final item = HomeActivityItem(
         id: 'video_$inProgressVideo',
         title: p.basename(inProgressVideo),
@@ -5765,6 +5846,7 @@ TappableIcon(
       final existsAsFile = File(file.path).existsSync();
       final existsAsDir = !existsAsFile && Directory(file.path).existsSync();
       if (!existsAsFile && !existsAsDir) continue;
+      if (_videoService.isPrivatePath(file.path)) continue;
       final norm = file.path.replaceAll('\\', '/').toLowerCase();
       if (!seenFilePaths.add(norm)) continue;
       final id = 'recent_file_${file.path}';
@@ -7198,18 +7280,23 @@ TappableIcon(
         } else {
           setState(() {});
         }
-        if (!tab.incognito) {
-          try {
-            final title = await ctrl.getTitle();
-            if (!current()) return;
-            final pageTitle = (title == null || title.isEmpty || title == 'about:blank')
-                ? urlStr
-                : title;
+        try {
+          final title = await ctrl.getTitle();
+          if (!current()) return;
+          final pageTitle = (title == null || title.isEmpty || title == 'about:blank')
+              ? urlStr
+              : title;
+          // In-memory origin title cache helps resolve movie/series names across
+          // redirects onto file hosts (and is cleared when tabs close, even in Incognito).
+          _recordTabDownloadContext(tabId, title: pageTitle, url: urlStr);
+          if (!tab.incognito) {
             // History is written on load STOP (not start) so redirect hops and
             // tracking variants don't pollute it with duplicate rows.
             _addHistoryEntry(tab, urlStr, pageTitle);
-          } catch (_) {
-            if (!current()) return;
+          }
+        } catch (_) {
+          if (!current()) return;
+          if (!tab.incognito) {
             _addHistoryEntry(tab, urlStr, urlStr);
           }
         }
@@ -7246,11 +7333,34 @@ TappableIcon(
         if (!inFront()) return;
         final fileUrl = downloadStartRequest.url.toString();
         String filename = downloadStartRequest.suggestedFilename ?? '';
-        if (filename.isEmpty) {
-          final uriPath = downloadStartRequest.url.uriValue.path;
-          filename = uriPath.split('/').lastWhere((s) => s.isNotEmpty, orElse: () => 'download');
-        }
-        await _handleDownloadRequest(fileUrl, source: tab, filename: filename);
+        String? linkText;
+        String? jsTitleHint;
+        try {
+          final rawHint = await ctrl
+              .evaluateJavascript(
+                source: 'JSON.stringify(window._makawLastDownloadHint || null)',
+              )
+              .timeout(const Duration(milliseconds: 200));
+          if (rawHint is String && rawHint.isNotEmpty && rawHint != 'null') {
+            final decoded = jsonDecode(rawHint);
+            if (decoded is Map) {
+              linkText = decoded['linkText']?.toString();
+              final og = decoded['ogTitle']?.toString() ?? '';
+              final h1 = decoded['h1']?.toString() ?? '';
+              jsTitleHint = og.isNotEmpty ? og : (h1.isNotEmpty ? h1 : null);
+            }
+          }
+        } catch (_) {}
+        await _handleDownloadRequest(
+          fileUrl,
+          source: tab,
+          filename: filename.isEmpty ? null : filename,
+          contentDisposition: downloadStartRequest.contentDisposition,
+          linkText: linkText,
+          pageTitle: jsTitleHint ?? tab.title,
+          pageUrl: tab.url,
+          contentType: downloadStartRequest.mimeType,
+        );
       },
       onProgressChanged: (ctrl, progress) {
         if (!view.isCurrent) return;
@@ -7608,6 +7718,20 @@ TappableIcon(
     if (!url || url.startsWith('javascript:') || url.startsWith('about:')) return;
     flutter_inappwebview.callHandler('MakawDownloadChannel', JSON.stringify({url: url, filename: filename || ''}));
   }
+
+  document.addEventListener('click', function(ev) {
+    try {
+      var target = ev.target;
+      while (target && target.tagName !== 'A') target = target.parentElement;
+      var og = document.querySelector('meta[property="og:title"]');
+      var h1 = document.querySelector('h1');
+      window._makawLastDownloadHint = {
+        linkText: target ? (target.getAttribute('download') || target.innerText || target.getAttribute('title') || '').trim().slice(0, 140) : '',
+        ogTitle: og && og.content ? String(og.content).trim().slice(0, 140) : '',
+        h1: h1 && h1.innerText ? String(h1.innerText).trim().slice(0, 140) : ''
+      };
+    } catch (e) {}
+  }, true);
 
   // Intercept blob URL downloads (the WebView handles <a download>/binary
   // links natively via onDownloadStartRequest — do NOT preventDefault them).
@@ -8143,7 +8267,11 @@ TappableIcon(
                                     IconButton(
                                       icon: Icon(Icons.download, size: 18, color: Colors.cyan),
                                       onPressed: () {
-                                        _handleDownloadRequest(item.url, source: source, filename: item.url.split('/').last.split('?').first);
+                                        _handleDownloadRequest(
+                                          item.url,
+                                          source: source,
+                                          filename: item.title.isNotEmpty ? item.title : null,
+                                        );
                                       },
                                       tooltip: 'Download original',
                                     ),
@@ -8164,7 +8292,11 @@ TappableIcon(
                                 children: item.formats.map((f) {
                                   return InkWell(
                                     onTap: () {
-                                      _handleDownloadRequest(f.url, source: source, filename: f.url.split('/').last.split('?').first);
+                                      _handleDownloadRequest(
+                                        f.url,
+                                        source: source,
+                                        filename: item.title.isNotEmpty ? item.title : null,
+                                      );
                                     },
                                     child: Container(
                                       padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
