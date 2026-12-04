@@ -3828,7 +3828,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   /// full VS Code-style [MakawDesktopIdeScreen]; elsewhere it falls back to
   /// the adaptive [MakawIdeWorkspace]. Both return to the Code Studio hub.
   void _openStudioWorkspace(Directory root) {
-    final destination = (Responsive.isDesktop(context))
+    final destination = (PlatformPaths.isDesktop && Responsive.isDesktop(context))
         ? MakawDesktopIdeScreen(
             project: StudioProject(root),
             onBackToStudioHub: () {

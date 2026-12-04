@@ -20,6 +20,7 @@ import '../../data/github_service.dart';
 import '../../data/ide_settings.dart';
 import '../../data/integration_helpers.dart';
 import '../../data/studio_project.dart';
+import '../../data/studio_text_document.dart';
 import '../../data/terminal_engine.dart';
 import '../../data/git_service.dart';
 import '../../../terminal/data/ssh_vault_service.dart';
@@ -41,6 +42,54 @@ class _PaneDivider {
   const _PaneDivider();
 }
 
+enum _UnsavedEditChoice { save, discard }
+
+/// An open tab owns its draft, selection, undo history and saved revision.
+class _StudioBuffer {
+  _StudioBuffer({
+    required this.file,
+    required this.document,
+    required String text,
+    required Mode? language,
+    required this.onDirtyChanged,
+  }) : controller = CodeController(
+         text: text,
+         language: language,
+         readOnly: document == null,
+         // The default TabModifier also expands tabs in loaded source files.
+         // Preserve the file's actual indentation until the user edits it.
+         modifiers: [
+           for (final modifier in CodeController.defaultCodeModifiers)
+             if (modifier is! TabModifier) modifier,
+         ],
+       ) {
+    controller.addListener(_updateDirty);
+  }
+
+  final File file;
+  final StudioTextDocument? document;
+  final CodeController controller;
+  final VoidCallback onDirtyChanged;
+  bool _dirty = false;
+
+  bool get isDirty => _dirty;
+  bool get editable => document != null;
+
+  void _updateDirty() {
+    final dirty = editable && controller.fullText != document!.savedText;
+    if (dirty == _dirty) return;
+    _dirty = dirty;
+    onDirtyChanged();
+  }
+
+  Future<void> save() async {
+    await document!.save(controller.fullText);
+    _updateDirty();
+  }
+
+  void dispose() => controller.dispose();
+}
+
 /// Adaptive Makaw Code Studio IDE.
 ///
 /// The same state (active file, open tabs, terminal session) seamlessly
@@ -52,7 +101,14 @@ class _PaneDivider {
 class MakawIdeWorkspace extends StatefulWidget {
   final StudioProject project;
 
-  const MakawIdeWorkspace({Key? key, required this.project}) : super(key: key);
+  /// The workspace owns the engine returned by this factory.
+  final MakawTerminalEngine Function()? createTerminalEngine;
+
+  const MakawIdeWorkspace({
+    super.key,
+    required this.project,
+    this.createTerminalEngine,
+  });
 
   @override
   State<MakawIdeWorkspace> createState() => _MakawIdeWorkspaceState();
@@ -60,17 +116,17 @@ class MakawIdeWorkspace extends StatefulWidget {
 
 class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
   // State Controllers
-  late CodeController _codeController;
-  final MakawTerminalEngine _terminalEngine = MakawTerminalEngine();
+  late final MakawTerminalEngine _terminalEngine;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   // Workspace Data
   late StudioProject _project;
   List<File> _projectFiles = [];
-  List<File> _openTabs = [];
-  File? _activeFile;
-  final Set<String> _dirtyPaths = {};
-  bool _saving = false;
+  final Map<String, _StudioBuffer> _buffers = {};
+  _StudioBuffer? _activeBuffer;
+  bool _handlingEdits = false;
+
+  File? get _activeFile => _activeBuffer?.file;
 
   // Layout Toggles
   bool _showDesktopTerminal = true;
@@ -115,8 +171,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
   void initState() {
     super.initState();
     _project = widget.project;
-    _codeController = CodeController(text: '');
-    _codeController.addListener(_onCodeChanged);
+    _terminalEngine = widget.createTerminalEngine?.call() ?? MakawTerminalEngine();
     _initializeWorkspace();
     _loadGitInfo();
     _loadSettings();
@@ -170,17 +225,6 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     } catch (_) {}
   }
 
-  void _onCodeChanged() {
-    final file = _activeFile;
-    if (file == null) return;
-    final text = _codeController.text;
-    if (!_dirtyPaths.contains(file.path)) {
-      if (!_isBinaryFile(file.path)) setState(() => _dirtyPaths.add(file.path));
-    } else if (text == _readFileSafe(file)) {
-      if (mounted) setState(() => _dirtyPaths.remove(file.path));
-    }
-  }
-
   bool _isBinaryFile(String path) {
     final lower = path.toLowerCase();
     final idx = lower.lastIndexOf('.');
@@ -196,76 +240,189 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     return binaryExts.contains(lower.substring(idx + 1));
   }
 
-  /// Writes the current editor buffer back to [_activeFile] on disk.
-  Future<void> _saveActiveFile() async {
-    final file = _activeFile;
-    if (file == null) return;
-    if (_saving) return;
-    _saving = true;
+  // Serialize explicit saves and any command that could drop a buffer. A
+  // second Back while a write is pending must not bypass the decision.
+  Future<void> _withEditorAction(Future<void> Function() action) async {
+    if (!mounted || _handlingEdits) return;
+    setState(() => _handlingEdits = true);
     try {
-      await file.writeAsString(_codeController.text, flush: true);
-      setState(() => _dirtyPaths.remove(file.path));
+      await action();
     } finally {
-      _saving = false;
+      if (mounted) setState(() => _handlingEdits = false);
     }
   }
 
-  /// Saves any dirty open tabs then pops the workspace.
-  Future<void> _saveAllAndPop() async {
-    for (final f in List<File>.from(_openTabs)) {
-      if (!_dirtyPaths.contains(f.path)) continue;
+  Future<bool> _saveBuffers(Iterable<_StudioBuffer> buffers) async {
+    final candidates = buffers.toList();
+    for (final buffer in candidates) {
+      if (!mounted) return false;
+      if (!buffer.isDirty) continue;
+      final name = CodeStudioService.baseName(buffer.file.path);
       try {
-        await f.writeAsString(_codeController.text, flush: true);
-      } catch (_) {}
+        await buffer.save();
+      } on StudioRevisionConflict {
+        if (mounted) {
+          _showIdeToast(
+            '$name changed on disk. Your unsaved edits are still open.',
+            duration: const Duration(seconds: 6),
+          );
+        }
+        return false;
+      } on FileSystemException {
+        if (mounted) {
+          _showIdeToast(
+            'Could not save $name. Check that the file exists and is writable. '
+            'Your unsaved edits are still open.',
+            duration: const Duration(seconds: 6),
+          );
+        }
+        return false;
+      }
     }
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return false;
+    // Do not drop edits received while an asynchronous write was completing.
+    if (candidates.any((buffer) => buffer.isDirty)) {
+      _showIdeToast('New edits are still open. Save again before closing.');
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _saveActiveFile() => _withEditorAction(() async {
+    final buffer = _activeBuffer;
+    if (buffer != null) await _saveBuffers([buffer]);
+  });
+
+  Future<bool> _resolveUnsavedEdits(
+    Iterable<_StudioBuffer> buffers, {
+    required String action,
+  }) async {
+    final dirty = buffers.where((buffer) => buffer.isDirty).toList();
+    if (dirty.isEmpty) return true;
+    final isSingle = dirty.length == 1;
+    final name = isSingle
+        ? CodeStudioService.baseName(dirty.single.file.path)
+        : '';
+    final choice = await showDialog<_UnsavedEditChoice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Unsaved changes'),
+        content: Text(
+          isSingle
+              ? 'Save changes to $name before you $action?'
+              : 'Save changes to ${dirty.length} files before you $action?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(_UnsavedEditChoice.discard),
+            child: const Text('Discard'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(_UnsavedEditChoice.save),
+            child: Text(isSingle ? 'Save' : 'Save all'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return false;
+    switch (choice) {
+      case _UnsavedEditChoice.save:
+        return _saveBuffers(buffers);
+      case _UnsavedEditChoice.discard:
+        return true;
+      case null:
+        return false;
+    }
+  }
+
+  bool get _hasUnsavedEdits => _buffers.values.any((buffer) => buffer.isDirty);
+
+  Future<void> _handleBlockedBack(bool isDesktop) async {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return;
+    // A dirty editor's PopScope also intercepts the drawer's local history.
+    final scaffold = _scaffoldKey.currentState;
+    if (scaffold?.isDrawerOpen == true) {
+      scaffold!.closeDrawer();
+    } else if (_handlingEdits) {
+      return;
+    } else if (!isDesktop && _currentMobileView != MobileIdeView.editor) {
+      setState(() => _currentMobileView = MobileIdeView.editor);
+    } else if (_activeDiff != null) {
+      _closeSideBySideDiff();
+    } else if (!route.isFirst) {
+      await _withEditorAction(() async {
+        final mayLeave = await _resolveUnsavedEdits(
+          _buffers.values,
+          action: 'close Studio',
+        );
+        // Only complete this route's approved exit, never a newly pushed page.
+        if (mayLeave && mounted && route.isCurrent) route.navigator?.pop();
+      });
+    }
   }
 
   @override
   void dispose() {
-    _codeController.removeListener(_onCodeChanged);
+    for (final buffer in _buffers.values) {
+      buffer.dispose();
+    }
     _terminalEngine.dispose();
-    _codeController.dispose();
     _webController = null;
     super.dispose();
   }
 
-  Future<void> _initializeWorkspace() async {
-    _loadProjectFiles();
+  void _initializeWorkspace() {
+    _loadProjectFiles(openFirst: true);
     _terminalEngine.startSession(workingDirectory: _project.directory.path);
   }
 
   /// Switches the in-memory project to [dir] (Open Folder / Open Recent /
   /// freshly-cloned repo) and re-initializes all workspace state.
-  Future<void> _switchProject(Directory dir) async {
+  Future<void> _switchProject(Directory dir) => _withEditorAction(() async {
+    if (dir.absolute.path == _project.directory.absolute.path) return;
     if (!dir.existsSync()) {
       _showIdeToast('Folder not found: ${dir.path}');
       return;
     }
+    final maySwitch = await _resolveUnsavedEdits(
+      _buffers.values,
+      action: 'switch folders',
+    );
+    if (!maySwitch || !mounted || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final oldBuffers = _buffers.values.toList();
     setState(() {
       _project = StudioProject(dir);
       _projectFiles = [];
-      _openTabs = [];
-      _activeFile = null;
+      _buffers.clear();
+      _activeBuffer = null;
       _activeDiff = null;
       _diffPath = null;
-      _dirtyPaths.clear();
-      _codeController.text = '';
       _filePreviewHtml = '';
       _isPreviewRunning = false;
+      _currentMobileView = MobileIdeView.editor;
       _branch = '';
       _aheadBehind = '';
     });
+    _disposeAfterEditorFrame(oldBuffers);
     _settings.rememberFolder(dir.path);
     await _persistSettings();
+    if (!mounted) return;
     _terminalEngine.startSession(workingDirectory: dir.path);
     _loadGitInfo();
-    _loadProjectFiles();
-    _refreshAfterFsChanged();
+    await _loadProjectFiles(openFirst: true);
+    if (!mounted) return;
     await IntegrationHelpers.applyGitIdentity(
-        dir, _settings.gitName, _settings.gitEmail);
-    _showIdeToast('Opened ${dir.path.split(Platform.pathSeparator).last}');
-  }
+      dir, _settings.gitName, _settings.gitEmail,
+    );
+    if (mounted) _showIdeToast('Opened ${CodeStudioService.baseName(dir.path)}');
+  });
 
   /// "Open Folder…" — native directory picker, then switches the workspace.
   Future<void> _openFolderFromPicker() async {
@@ -290,85 +447,85 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     _loadProjectFiles();
   }
 
-  Future<void> _loadProjectFiles() async {
-    // Walk the tree on a background isolate so opening large folders does not
-    // freeze the window.
-    final files = await CodeStudioService.listFilesAsync(_project.directory);
-    if (!mounted) return;
+  Future<void> _loadProjectFiles({bool openFirst = false}) async {
+    // Capture the project before walking its tree on a background isolate.
+    final project = _project;
+    final files = await CodeStudioService.listFilesAsync(project.directory);
+    if (!mounted || !identical(project, _project)) return;
+    setState(() => _projectFiles = files);
+    if (openFirst && _buffers.isEmpty && files.isNotEmpty) {
+      _activateFile(files.firstWhere(
+        (file) => file.path.endsWith('App.jsx'),
+        orElse: () => files.first,
+      ));
+    }
+  }
+
+  void _openFileInTab(File file) {
+    if (_handlingEdits) return;
+    _activateFile(file);
+  }
+
+  void _activateFile(File file) {
+    final buffer = _buffers.putIfAbsent(file.path, () => _readBuffer(file));
     setState(() {
-      _projectFiles = files;
-      if (_openTabs.isEmpty && files.isNotEmpty) {
-        _openFileInTab(files.firstWhere(
-          (f) => f.path.endsWith('App.jsx'),
-          orElse: () => files.first,
-        ));
-      }
+      _activeBuffer = buffer;
+      _activeDiff = null;
+      _diffPath = null;
+      _currentMobileView = MobileIdeView.editor;
     });
   }
 
-  Future<void> _openFileInTab(File file) async {
-    if (_activeDiff != null) {
-      _activeDiff = null;
-      _diffPath = null;
-    }
-    if (!_openTabs.any((f) => f.path == file.path)) {
-      _openTabs.add(file);
-    }
-    await _selectFile(file);
-  }
-
-  Future<void> _selectFile(File file) async {
-    if (_activeFile?.path == file.path) return;
-    // Persist any pending edits to the current tab before switching.
-    final current = _activeFile;
-    if (current != null && _dirtyPaths.contains(current.path)) {
-      try {
-        await current.writeAsString(_codeController.text, flush: true);
-      } catch (_) {}
-    }
-    _activeFile = file;
-    final content = _readFileSafe(file);
-    _codeController.text = content;
-    _codeController.language = _resolveLanguage(file.path);
-    if (mounted) setState(() => _dirtyPaths.remove(file.path));
-  }
-
-  /// Reads [file] as UTF-8 text. Binary files (images, archives, etc.) fail
-  /// to decode; in that case a short notice is returned so the editor does
-  /// not crash and the file can still be opened in its native app.
-  String _readFileSafe(File file) {
-    if (!file.existsSync()) return '';
+  _StudioBuffer _readBuffer(File file) {
+    final name = CodeStudioService.baseName(file.path);
+    StudioTextDocument? document;
+    final String text;
     if (_isBinaryFile(file.path)) {
-      return '// ${file.path.split(Platform.pathSeparator).last} is a binary '
-          'file and cannot be edited as text.\n\n'
-          'Use Reveal in Explorer or open it in Makaw (reader / viewer / editor) '
-          'instead.\n';
+      text = '$name is a binary file and cannot be edited as text.';
+    } else {
+      try {
+        document = StudioTextDocument.open(file);
+      } on FormatException {
+        // Do not turn undecodable source bytes into an editable error notice.
+      } on FileSystemException {
+        // The file may have moved or lost read access since discovery.
+      }
+      text = document?.savedText ?? 'Could not read $name as UTF-8 text.';
     }
-    try {
-      return file.readAsStringSync();
-    } catch (_) {
-      return '// ${file.path.split(Platform.pathSeparator).last} could not be '
-          'read as text (binary or locked file).\n';
-    }
+    return _StudioBuffer(
+      file: file,
+      document: document,
+      text: text,
+      language: document == null ? null : _resolveLanguage(file.path),
+      onDirtyChanged: () {
+        if (mounted) setState(() {});
+      },
+    );
   }
 
-  Future<void> _closeTab(File file) async {
-    // Persist unsaved edits before closing the tab.
-    if (_dirtyPaths.contains(file.path)) {
-      try {
-        await file.writeAsString(_codeController.text, flush: true);
-      } catch (_) {}
-    }
+  Future<void> _closeTab(File file) => _withEditorAction(() async {
+    final buffer = _buffers[file.path];
+    if (buffer == null) return;
+    final mayClose = await _resolveUnsavedEdits([buffer], action: 'close this tab');
+    if (mounted && mayClose) _removeTab(file.path);
+  });
+
+  void _removeTab(String path) {
+    final buffer = _buffers.remove(path);
+    if (buffer == null) return;
     setState(() {
-      _dirtyPaths.remove(file.path);
-      _openTabs.removeWhere((f) => f.path == file.path);
-      if (_activeFile?.path == file.path) {
-        if (_openTabs.isNotEmpty) {
-          _selectFile(_openTabs.last);
-        } else {
-          _activeFile = null;
-          _codeController.text = '';
-        }
+      if (identical(_activeBuffer, buffer)) {
+        _activeBuffer = _buffers.isEmpty ? null : _buffers.values.last;
+      }
+    });
+    _disposeAfterEditorFrame([buffer]);
+  }
+
+  void _disposeAfterEditorFrame(List<_StudioBuffer> buffers) {
+    // Let CodeField detach its listeners before disposing a removed controller.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final buffer in buffers) {
+        buffer.dispose();
       }
     });
   }
@@ -437,6 +594,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
   }
 
   Future<void> _handleCrudAction(String action, FileSystemEntity? entity) async {
+    if (_handlingEdits) return;
     if (action == 'new_file') {
       final name = await _promptInput('New File Name', 'e.g., Component.jsx');
       if (name != null && name.trim().isNotEmpty) {
@@ -444,7 +602,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
         final boilerplate = _boilerplateFor(clean);
         final newFile = await CodeStudioService.createFile(_project.directory, clean, content: boilerplate);
         _refreshAfterFsChanged();
-        await _openFileInTab(newFile);
+        if (mounted) _openFileInTab(newFile);
       }
     } else if (action == 'new_folder') {
       final name = await _promptInput('New Folder Name', 'e.g., components');
@@ -471,11 +629,22 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
           ],
         ),
       );
-      if (confirmed == true) {
-        await CodeStudioService.deleteEntity(entity);
-        _openTabs.removeWhere((f) => f.path == entity.path);
+      if (confirmed != true || !mounted) return;
+      await _withEditorAction(() async {
+        if (_buffers[entity.path]?.isDirty == true) {
+          _showIdeToast('Save or close the unsaved tab before deleting its file.');
+          return;
+        }
+        try {
+          await CodeStudioService.deleteEntity(entity);
+        } on FileSystemException {
+          if (mounted) _showIdeToast('Could not delete the file.');
+          return;
+        }
+        if (!mounted) return;
+        _removeTab(entity.path);
         _refreshAfterFsChanged();
-      }
+      });
     }
   }
 
@@ -516,7 +685,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     final file = _activeFile;
     if (file == null) return;
     final lower = file.path.toLowerCase();
-    final content = _readFileSafe(file);
+    final content = _activeBuffer!.controller.fullText;
     String html;
     if (lower.endsWith('.html') || lower.endsWith('.htm')) {
       html = content;
@@ -559,11 +728,13 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
   Widget build(BuildContext context) {
     final isDesktop = MediaQuery.of(context).size.width >= 900;
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        await _saveAllAndPop();
+    return PopScope<Object?>(
+      canPop: !_hasUnsavedEdits &&
+          !_handlingEdits &&
+          _activeDiff == null &&
+          (isDesktop || _currentMobileView == MobileIdeView.editor),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBlockedBack(isDesktop);
       },
       child: Scaffold(
         key: _scaffoldKey,
@@ -611,28 +782,33 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
       ),
       child: Row(
         children: [
-          if (isDesktop)
-            IconButton(
-              icon: const Icon(Icons.arrow_back, color: Colors.white),
-              tooltip: 'Back',
-              onPressed: _saveAllAndPop,
-            )
-          else
+          IconButton(
+            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            tooltip: 'Back',
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+          if (!isDesktop)
             IconButton(
               icon: const Icon(Icons.menu, color: Colors.white),
+              tooltip: 'Project files',
               onPressed: () => _scaffoldKey.currentState?.openDrawer(),
             ),
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(color: const Color(0xFF3B82F6), borderRadius: BorderRadius.circular(8)),
-            child: const Center(child: Text('M', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20))),
+          const Expanded(
+            child: Text(
+              'Code Studio',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
+            ),
           ),
-          const SizedBox(width: 12),
-          const Text('Makaw', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 8),
-          const Text('Code Studio Hub', style: TextStyle(color: Color(0xFF60A5FA), fontSize: 14)),
-          const Spacer(),
+          if (!isDesktop)
+            IconButton(
+              icon: const Icon(Icons.save_outlined),
+              tooltip: 'Save file',
+              onPressed: _activeBuffer?.isDirty == true && !_handlingEdits
+                  ? _saveActiveFile
+                  : null,
+            ),
           if (isDesktop)
             Row(
               mainAxisSize: MainAxisSize.min,
@@ -670,7 +846,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
             ('Open Folder…', Icons.folder_open, _openFolderFromPicker),
             ('Open Recent', Icons.history, _openRecentMenu),
             ('Save', Icons.save_outlined, _saveActiveFile),
-            ('Save All & Close', Icons.save_alt, _saveAllAndPop),
+            ('Close Workspace…', Icons.close, () => Navigator.of(context).maybePop()),
           ]),
           _menuButton('View', [
             ('Toggle Explorer', Icons.folder_outlined, () => setState(() {
@@ -807,7 +983,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
       });
     } else {
       if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
-        Navigator.of(context).pop();
+        _scaffoldKey.currentState?.closeDrawer();
       } else {
         _scaffoldKey.currentState?.openDrawer();
       }
@@ -1642,12 +1818,16 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     );
   }
 
-  void _showIdeToast(String msg) {
+  void _showIdeToast(
+    String msg, {
+    Duration duration = const Duration(seconds: 1),
+  }) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg, style: const TextStyle(color: Colors.white)),
         backgroundColor: const Color(0xFF1E293B),
-        duration: const Duration(seconds: 1),
+        duration: duration,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -1657,18 +1837,15 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     if (_activeFile != null) _closeTab(_activeFile!);
   }
 
-  void _nextEditorTab() {
-    if (_openTabs.isEmpty) return;
-    final idx = _openTabs.indexWhere((f) => f.path == _activeFile?.path);
-    if (idx < 0) return;
-    _selectFile(_openTabs[(idx + 1) % _openTabs.length]);
-  }
+  void _nextEditorTab() => _stepEditorTab(1);
 
-  void _prevEditorTab() {
-    if (_openTabs.isEmpty) return;
-    final idx = _openTabs.indexWhere((f) => f.path == _activeFile?.path);
-    if (idx < 0) return;
-    _selectFile(_openTabs[(idx - 1 + _openTabs.length) % _openTabs.length]);
+  void _prevEditorTab() => _stepEditorTab(-1);
+
+  void _stepEditorTab(int direction) {
+    final paths = _buffers.keys.toList();
+    final index = paths.indexOf(_activeFile?.path ?? '');
+    if (index < 0) return;
+    _openFileInTab(_buffers[paths[(index + direction) % paths.length]]!.file);
   }
 
   /// VS Code-style Command Palette. In [goToFile] mode the tree is searched by
@@ -1791,10 +1968,16 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: [
-                    Icon(Icons.terminal, color: const Color(0xFF60A5FA), size: 18),
+                    const Icon(Icons.terminal, color: Color(0xFF60A5FA), size: 18),
                     const SizedBox(width: 12),
-                    Text('Terminal • ${_terminalEngine.shellName} — collapsed', style: const TextStyle(color: Colors.white70, fontSize: 13)),
-                    const Spacer(),
+                    Expanded(
+                      child: Text(
+                        'Terminal · ${_terminalEngine.shellName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                      ),
+                    ),
                     const Icon(Icons.keyboard_arrow_up, color: Colors.white54),
                   ],
                 ),
@@ -1936,13 +2119,31 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('EXPLORER', style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold)),
-                Row(
-                  children: [
-                    InkWell(onTap: () => _handleCrudAction('new_file', null), child: const Icon(Icons.note_add_outlined, size: 16, color: Colors.white70)),
-                    const SizedBox(width: 12),
-                    InkWell(onTap: () => _handleCrudAction('new_folder', null), child: const Icon(Icons.create_new_folder_outlined, size: 16, color: Colors.white70)),
-                  ],
+                const Expanded(
+                  child: Text(
+                    'EXPLORER',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Open project folder',
+                  icon: const Icon(Icons.folder_open_outlined, color: Colors.white70),
+                  onPressed: () {
+                    _scaffoldKey.currentState?.closeDrawer();
+                    _openFolderFromPicker();
+                  },
+                ),
+                IconButton(
+                  tooltip: 'New file',
+                  icon: const Icon(Icons.note_add_outlined, color: Colors.white70),
+                  onPressed: () => _handleCrudAction('new_file', null),
+                ),
+                IconButton(
+                  tooltip: 'New folder',
+                  icon: const Icon(Icons.create_new_folder_outlined, color: Colors.white70),
+                  onPressed: () => _handleCrudAction('new_folder', null),
                 ),
               ],
             ),
@@ -1960,7 +2161,10 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                       final isSelected = _activeFile?.path == file.path;
 
                       return InkWell(
-                        onTap: () => _openFileInTab(file),
+                        onTap: () {
+                          _openFileInTab(file);
+                          _scaffoldKey.currentState?.closeDrawer();
+                        },
                         onLongPress: () => _handleCrudAction('delete', file),
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -2000,6 +2204,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
 
   // --- 5. EDITOR CANVAS & TABS ---
   Widget _buildEditorTabs() {
+    final tabs = _buffers.values.toList();
     return Container(
       height: 36,
       color: const Color(0xFF0B1121),
@@ -2008,15 +2213,16 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
           Expanded(
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
-              itemCount: _openTabs.length,
+              itemCount: tabs.length,
               itemBuilder: (context, index) {
-                final file = _openTabs[index];
-                final name = file.path.split(Platform.pathSeparator).last;
-                final isSelected = _activeFile?.path == file.path;
-                final isDirty = _dirtyPaths.contains(file.path);
+                final buffer = tabs[index];
+                final file = buffer.file;
+                final name = CodeStudioService.baseName(file.path);
+                final isSelected = identical(_activeBuffer, buffer);
+                final isDirty = buffer.isDirty;
 
                 return GestureDetector(
-                  onTap: () => _selectFile(file),
+                  onTap: () => _openFileInTab(file),
                   child: Container(
                     margin: const EdgeInsets.only(right: 4),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -2032,7 +2238,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                           iconSize: isDirty ? 8 : 13,
                           color: isDirty ? const Color(0xFFFBBF24) : Colors.white38,
                           onTap: () => _closeTab(file),
-                          tooltip: 'Close',
+                          tooltip: 'Close $name',
                           target: 26,
                         ),
                       ],
@@ -2102,6 +2308,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
   }
 
   Widget _buildEditorCanvas() {
+    final buffer = _activeBuffer;
     return Container(
       color: const Color(0xFF0F172A),
       child: Column(
@@ -2114,18 +2321,28 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                     diff: _activeDiff!,
                     language: _resolveLanguage(_diffPath ?? ''),
                   )
-                : CodeTheme(
-                    data: CodeThemeData(styles: monokaiSublimeTheme),
-                    child: SingleChildScrollView(
-                      child: CodeField(
-                        controller: _codeController,
-                        gutterStyle: const GutterStyle(showLineNumbers: true, textStyle: TextStyle(color: Colors.white38, fontSize: 13), margin: 16),
-                        textStyle: const TextStyle(fontFamily: 'monospace', fontSize: 14, height: 1.5),
+                : buffer == null
+                    ? const Center(child: Text('Open a file from Project files'))
+                    : CodeTheme(
+                        data: CodeThemeData(styles: monokaiSublimeTheme),
+                        child: SingleChildScrollView(
+                          child: CodeField(
+                            key: ObjectKey(buffer),
+                            controller: buffer.controller,
+                            readOnly: !buffer.editable || _handlingEdits,
+                            gutterStyle: const GutterStyle(
+                              showLineNumbers: true,
+                              textStyle: TextStyle(color: Colors.white38, fontSize: 13),
+                              margin: 16,
+                            ),
+                            textStyle: const TextStyle(fontFamily: 'monospace', fontSize: 14, height: 1.5),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
           ),
-          // Bottom Status Bar (VS Code style)
+          if (MediaQuery.sizeOf(context).width < 900)
+            _buildMobileEditorStatus(buffer)
+          else
           Container(
             height: 24,
             color: const Color(0xFF3B82F6),
@@ -2169,6 +2386,36 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     );
   }
 
+  Widget _buildMobileEditorStatus(_StudioBuffer? buffer) {
+    return ColoredBox(
+      color: const Color(0xFF1E293B),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                buffer == null ? 'No file open' : _langLabel(buffer.file.path),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 11),
+              ),
+            ),
+            if (buffer != null)
+              Text(
+                !buffer.editable
+                    ? 'Read-only'
+                    : buffer.isDirty
+                        ? 'Unsaved'
+                        : 'Saved',
+                style: const TextStyle(color: Colors.white70, fontSize: 11),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // --- 6. TERMINAL PANE ---
   Widget _buildTerminalPane() {
     return Container(
@@ -2187,15 +2434,13 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('TERMINAL', style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold)),
-                    const SizedBox(width: 6),
-                    Text(_terminalEngine.shellName, style: const TextStyle(color: Color(0xFF60A5FA), fontSize: 11, fontWeight: FontWeight.bold)),
-                    const SizedBox(width: 12),
-                    Text(_project.name, style: const TextStyle(color: Colors.white38, fontSize: 11)),
-                  ],
+                Expanded(
+                  child: Text(
+                    '${_terminalEngine.shellName} · ${_project.name}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Color(0xFF60A5FA), fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
                 ),
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -2353,10 +2598,11 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
 
   /// Current cursor line/column from the code controller selection.
   (int, int) get _lineCol {
-    final sel = _codeController.selection;
-    if (sel.isValid) {
+    final controller = _activeBuffer?.controller;
+    final sel = controller?.selection;
+    if (controller != null && sel != null && sel.isValid) {
       try {
-        final pos = _codeController.fullText
+        final pos = controller.text
             .substring(0, sel.baseOffset < sel.extentOffset ? sel.baseOffset : sel.extentOffset);
         final lines = pos.split('\n');
         return (lines.length, lines.last.length + 1);

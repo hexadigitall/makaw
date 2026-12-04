@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import '../../../core/platform/file_exclusion_filter.dart';
+
 /// File / folder CRUD helpers for the Code Studio IDE.
 ///
 /// All paths are resolved relative to a project root [root]. This keeps the
@@ -85,14 +87,18 @@ class CodeStudioService {
         final dir = pending.removeLast();
         List<FileSystemEntity> children;
         try {
-          children = dir.listSync();
+          children = dir.listSync(followLinks: false);
         } catch (_) {
           continue;
         }
         for (final e in children) {
+          if (FileExclusionFilter.shouldExclude(e.path)) continue;
           if (e is Directory) {
-            final name = e.path.split(Platform.pathSeparator).last;
-            if (!skippedDirs.contains(name)) pending.add(e);
+            final name = baseName(e.path).toLowerCase();
+            if (!skippedDirs.contains(name) &&
+                !FileExclusionFilter.isSystemDirectory(name)) {
+              pending.add(e);
+            }
           } else if (e is File) {
             results.add(e.path);
           }
