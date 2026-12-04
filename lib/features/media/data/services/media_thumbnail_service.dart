@@ -9,17 +9,35 @@ class MediaThumbnailService {
 
   static const _channel = MethodChannel('com.hexadigitall.makaw/metadata');
   final Map<String, Uint8List?> _cache = {};
-  final Set<String> _inFlight = {};
+  final Map<String, Future<Uint8List?>> _inFlight = {};
 
-  /// Retrieves album artwork bytes (for audio) or frame thumbnail bytes (for video).
-  Future<Uint8List?> getThumbnail(String filePath, {bool isVideo = false}) async {
-    if (filePath.isEmpty) return null;
+  /// Synchronous cache probes so widgets can render cached artwork on frame 0
+  /// without flashing placeholder icons on re-entry.
+  bool hasCached(String filePath) =>
+      filePath.isNotEmpty && _cache.containsKey(filePath);
+
+  Uint8List? peekThumbnail(String filePath) => _cache[filePath];
+
+  @visibleForTesting
+  void seedThumbnailForTest(String filePath, Uint8List? bytes) {
+    _cache[filePath] = bytes;
+  }
+
+  /// Retrieves album artwork bytes (for audio) or frame thumbnail bytes (for video),
+  /// deduplicating concurrent requests for the same path.
+  Future<Uint8List?> getThumbnail(String filePath, {bool isVideo = false}) {
+    if (filePath.isEmpty) return Future.value(null);
     if (_cache.containsKey(filePath)) {
-      return _cache[filePath];
+      return Future.value(_cache[filePath]);
     }
-    if (_inFlight.contains(filePath)) return null;
-    _inFlight.add(filePath);
+    final existing = _inFlight[filePath];
+    if (existing != null) return existing;
+    final future = _loadThumbnail(filePath, isVideo: isVideo);
+    _inFlight[filePath] = future;
+    return future;
+  }
 
+  Future<Uint8List?> _loadThumbnail(String filePath, {required bool isVideo}) async {
     try {
       if (Platform.isAndroid) {
         final method = isVideo ? 'extractVideoThumbnail' : 'extractArtwork';
@@ -79,14 +97,23 @@ class _MediaArtworkWidgetState extends State<MediaArtworkWidget> {
   @override
   void initState() {
     super.initState();
-    _fetch();
+    if (MediaThumbnailService.instance.hasCached(widget.filePath)) {
+      _bytes = MediaThumbnailService.instance.peekThumbnail(widget.filePath);
+    } else {
+      _fetch();
+    }
   }
 
   @override
   void didUpdateWidget(covariant MediaArtworkWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.filePath != widget.filePath || oldWidget.isVideo != widget.isVideo) {
-      _fetch();
+      if (MediaThumbnailService.instance.hasCached(widget.filePath)) {
+        _bytes = MediaThumbnailService.instance.peekThumbnail(widget.filePath);
+      } else {
+        _bytes = null;
+        _fetch();
+      }
     }
   }
 
@@ -117,6 +144,7 @@ class _MediaArtworkWidgetState extends State<MediaArtworkWidget> {
         width: widget.width,
         height: widget.height,
         fit: widget.fit,
+        gaplessPlayback: true,
         errorBuilder: (_, __, ___) => fallbackWidget,
       );
     } else {

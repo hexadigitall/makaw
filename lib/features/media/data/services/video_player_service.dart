@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../application/media_freshness_tracker.dart';
 import '../../domain/entities/video_file_info.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
@@ -31,20 +32,37 @@ class VideoPlayerService extends ChangeNotifier {
   bool _isScanning = false;
   bool get isScanning => _isScanning;
 
+  static const Duration defaultScanTtl = Duration(minutes: 15);
+  static const String _cachedVideosPrefKey = 'cached_videos_v1';
+
   final List<String> _videoExts = [
     '.mp4', '.mkv', '.webm', '.avi', '.mov', '.flv', '.wmv', '.3gp', '.m4v', '.ts'
   ];
-  final Set<String> _recentlyAddedPaths = {};
+  final Map<String, DateTime?> _knownModifiedByPath = {};
   DateTime? _lastScanTime;
+  bool _hasCompletedScan = false;
+  bool get hasCompletedScan => _hasCompletedScan;
+  Future<void>? _activeScan;
 
   void registerNewDownload(String path) {
     if (FileExclusionFilter.isPrivateManagedPath(path)) return;
-    _recentlyAddedPaths.add(path);
+    MediaFreshnessTracker.instance.markDownloaded(path);
     scanAllVideos(force: true);
+  }
+
+  void markVideoOpened(String filePath) {
+    if (MediaFreshnessTracker.instance.markOpened(filePath)) {
+      notifyListeners();
+    }
+  }
+
+  void markVideoSighted(String filePath) {
+    MediaFreshnessTracker.instance.markSighted(filePath);
   }
 
   bool _isValidVideoFile(String path, int size) {
     if (FileExclusionFilter.isPrivateManagedPath(path)) return false;
+    if (FileExclusionFilter.shouldExclude(path)) return false;
     if (size <= 1024) return false; // Exclude 0-byte or corrupted dud files
     final lower = path.toLowerCase();
     final fileName = lower.split(Platform.pathSeparator).last;
@@ -84,6 +102,7 @@ class VideoPlayerService extends ChangeNotifier {
     VoidCallback? onStop,
   }) {
     if (FileExclusionFilter.isPrivateManagedPath(path)) return;
+    MediaFreshnessTracker.instance.markOpened(path);
     _activeVideoPath = path;
     _activeVideoTitle = title;
     _isVideoPlaying = isPlaying;
@@ -175,20 +194,36 @@ class VideoPlayerService extends ChangeNotifier {
     return dur > 0 && (dur - pos) <= (thresholdSec * 1000);
   }
 
-  bool isNewFile(String filePath, {int hours = 48}) {
-    if (_recentlyAddedPaths.contains(filePath)) return true;
-    final f = File(filePath);
-    if (!f.existsSync()) return false;
-    try {
-      final modified = f.statSync().modified;
-      return DateTime.now().difference(modified).inHours < hours;
-    } catch (_) {
-      return false;
+  DateTime? _lookupModifiedMemoized(String filePath) {
+    if (_knownModifiedByPath.containsKey(filePath)) {
+      return _knownModifiedByPath[filePath];
     }
+    try {
+      final f = File(filePath);
+      if (!f.existsSync()) {
+        _knownModifiedByPath[filePath] = null;
+        return null;
+      }
+      final modified = f.statSync().modified;
+      _knownModifiedByPath[filePath] = modified;
+      return modified;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool isNewFile(String filePath, {int hours = 48}) {
+    return MediaFreshnessTracker.instance.isNew(
+      filePath,
+      fileModifiedAt: _lookupModifiedMemoized(filePath),
+      hasResumeOrProgress: hasResume(filePath),
+      isCurrentlyActive: _activeVideoPath == filePath,
+    );
   }
 
   void saveResume(String filePath, int positionMs, int durationMs) {
     if (FileExclusionFilter.isPrivateManagedPath(filePath)) return;
+    MediaFreshnessTracker.instance.markOpened(filePath);
     if (positionMs <= 0) return;
     _resumeData[filePath] = {'pos': positionMs, 'dur': durationMs};
     _saveResumePositions();
@@ -201,84 +236,137 @@ class VideoPlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> scanAllVideos({bool force = false}) async {
-    if (_isScanning) return;
-    if (!force && _lastScanTime != null && DateTime.now().difference(_lastScanTime!).inSeconds < 5) {
-      return;
+  Future<void> scanAllVideos({
+    bool force = false,
+    List<String>? scanRootsOverride,
+  }) {
+    if (_activeScan != null) return _activeScan!;
+    if (!force &&
+        _hasCompletedScan &&
+        _lastScanTime != null &&
+        DateTime.now().difference(_lastScanTime!) < defaultScanTtl) {
+      return Future.value();
     }
+    final future = _performScanAllVideos(
+      force: force,
+      scanRootsOverride: scanRootsOverride,
+    );
+    _activeScan = future;
+    return future.whenComplete(() {
+      if (identical(_activeScan, future)) {
+        _activeScan = null;
+      }
+    });
+  }
+
+  Future<void> _performScanAllVideos({
+    required bool force,
+    List<String>? scanRootsOverride,
+  }) async {
+    final bool streamIncrementally = _allVideos.isEmpty;
     _isScanning = true;
-    notifyListeners();
+    if (streamIncrementally || force) {
+      notifyListeners();
+    }
     final found = <VideoFileInfo>{};
     final seenPaths = <String>{};
     final dirsToScan = <String>{};
 
-    // Discover all top-level directories under root (fast — not recursive)
-    try {
-      final roots = PlatformPaths.videoScanRoots();
-      for (final root in roots) {
-        final r = Directory(root);
-        if (await r.exists()) dirsToScan.add(root);
-      }
-    } catch (_) {}
+    if (scanRootsOverride != null) {
+      dirsToScan.addAll(scanRootsOverride);
+    } else {
+      // Discover all top-level directories under root (fast — not recursive)
+      try {
+        final roots = PlatformPaths.videoScanRoots();
+        for (final root in roots) {
+          final r = Directory(root);
+          if (await r.exists()) dirsToScan.add(root);
+        }
+      } catch (_) {}
 
-    // Ensure common media dirs are always included (may be nested deeper)
-    for (final d in ['DCIM', 'Movies', 'Download', 'WhatsApp', 'Pictures',
-                     'Camera', 'Music', 'Videos', 'Video', 'Filmora',
-                     'WhatsApp Business', 'Podcasts', 'Recordings', 'ScreenRecorder',
-                     'Screenshots', 'Edited', 'Insave', 'ShareChat', 'MX Player',
-                     'VMate', 'Likee', 'Clip', 'TikTok', 'CapCut', 'KineMaster',
-                     'Alight Motion', 'PowerDirector', 'FilmoraGo', 'VLLO',
-                     'Snapchat', 'Instagram', 'Facebook', 'Telegram']) {
-      final base = Platform.isAndroid ? '/storage/emulated/0' : (PlatformPaths.home().isEmpty ? '' : PlatformPaths.home());
-      if (base.isNotEmpty) dirsToScan.add('$base/$d');
+      // Ensure common media dirs are always included (may be nested deeper)
+      for (final d in ['DCIM', 'Movies', 'Download', 'WhatsApp', 'Pictures',
+                       'Camera', 'Music', 'Videos', 'Video', 'Filmora',
+                       'WhatsApp Business', 'Podcasts', 'Recordings', 'ScreenRecorder',
+                       'Screenshots', 'Edited', 'Insave', 'ShareChat', 'MX Player',
+                       'VMate', 'Likee', 'Clip', 'TikTok', 'CapCut', 'KineMaster',
+                       'Alight Motion', 'PowerDirector', 'FilmoraGo', 'VLLO',
+                       'Snapchat', 'Instagram', 'Facebook', 'Telegram']) {
+        final base = Platform.isAndroid ? '/storage/emulated/0' : (PlatformPaths.home().isEmpty ? '' : PlatformPaths.home());
+        if (base.isNotEmpty) dirsToScan.add('$base/$d');
+      }
     }
 
-    // Scan each directory async with streaming
+    // Scan each directory async; only stream partial chunks when library starts empty
     for (final dirPath in dirsToScan) {
       final dir = Directory(dirPath);
       if (!await dir.exists()) continue;
-      await _scanDirStream(dir, found, seenPaths);
+      await _scanDirStream(
+        dir,
+        found,
+        seenPaths,
+        streamIncrementally: streamIncrementally,
+      );
     }
 
-    // SD card if accessible (Android only)
-    for (final sd in ['/storage/0000-0000', '/storage/extSdCard', '/sdcard1', '/external_sd']) {
-      if (!Platform.isAndroid) break;
-      final dir = Directory(sd);
-      if (await dir.exists()) {
-        try {
-          await for (final entity in dir.list(recursive: true, followLinks: false)) {
-            if (entity is File && seenPaths.add(entity.path)) {
-              try {
-                final stat = await entity.stat();
-                if (!_isValidVideoFile(entity.path, stat.size)) continue;
-                final f = entity.parent.uri.pathSegments.last;
-                found.add(VideoFileInfo(
-                  id: entity.path.hashCode, filePath: entity.path,
-                  fileName: entity.uri.pathSegments.last,
-                  folder: f == 'emulated' ? entity.parent.parent.uri.pathSegments.last : f,
-                  dateTime: stat.modified, fileSize: stat.size,
-                ));
-              } catch (_) {}
-              if (found.length % 3 == 0) { _allVideos = found.toList(); _organize(); notifyListeners(); }
+    // SD card if accessible (Android only, skipped in hermetic test overrides)
+    if (scanRootsOverride == null && Platform.isAndroid) {
+      for (final sd in ['/storage/0000-0000', '/storage/extSdCard', '/sdcard1', '/external_sd']) {
+        final dir = Directory(sd);
+        if (await dir.exists()) {
+          try {
+            await for (final entity in dir.list(recursive: true, followLinks: false)) {
+              if (entity is File && seenPaths.add(entity.path)) {
+                try {
+                  final stat = await entity.stat();
+                  if (!_isValidVideoFile(entity.path, stat.size)) continue;
+                  final f = entity.parent.uri.pathSegments.last;
+                  found.add(VideoFileInfo(
+                    id: entity.path.hashCode, filePath: entity.path,
+                    fileName: entity.uri.pathSegments.last,
+                    folder: f == 'emulated' ? entity.parent.parent.uri.pathSegments.last : f,
+                    dateTime: stat.modified, fileSize: stat.size,
+                  ));
+                } catch (_) {}
+                if (streamIncrementally && found.length % 3 == 0) {
+                  _allVideos = found.toList();
+                  _organize();
+                  notifyListeners();
+                }
+              }
             }
-          }
-        } catch (_) {}
+          } catch (_) {}
+        }
       }
     }
 
     _allVideos = found.toList();
     _organize();
+    _hasCompletedScan = true;
     _lastScanTime = DateTime.now();
     _isScanning = false;
+    await _saveVideosToCache();
     notifyListeners();
   }
 
-  Future<void> _scanDirStream(Directory dir, Set<VideoFileInfo> found, Set<String> seenPaths, {int depth = 0}) async {
+  Future<void> _scanDirStream(
+    Directory dir,
+    Set<VideoFileInfo> found,
+    Set<String> seenPaths, {
+    int depth = 0,
+    bool streamIncrementally = false,
+  }) async {
     if (depth > 6) return;
     try {
       await for (final entity in dir.list(recursive: false, followLinks: false)) {
         if (entity is Directory) {
-          await _scanDirStream(entity, found, seenPaths, depth: depth + 1);
+          await _scanDirStream(
+            entity,
+            found,
+            seenPaths,
+            depth: depth + 1,
+            streamIncrementally: streamIncrementally,
+          );
         } else if (entity is File && seenPaths.add(entity.path)) {
           try {
             final stat = await entity.stat();
@@ -291,7 +379,11 @@ class VideoPlayerService extends ChangeNotifier {
               dateTime: stat.modified, fileSize: stat.size,
             ));
           } catch (_) {}
-          if (found.length % 5 == 0) { _allVideos = found.toList(); _organize(); notifyListeners(); }
+          if (streamIncrementally && found.length % 5 == 0) {
+            _allVideos = found.toList();
+            _organize();
+            notifyListeners();
+          }
         }
       }
     } catch (_) {}
@@ -299,13 +391,16 @@ class VideoPlayerService extends ChangeNotifier {
 
   void _organize() {
     _folders = {};
+    _knownModifiedByPath.clear();
     for (final v in _allVideos) {
       _folders.putIfAbsent(v.folder, () => []).add(v);
+      _knownModifiedByPath[v.filePath] = v.dateTime;
     }
     for (final f in _folders.values) {
       f.sort((a, b) => naturalCompare(a.fileName, b.fileName));
     }
     _allVideos.sort((a, b) => naturalCompare(a.fileName, b.fileName));
+    MediaFreshnessTracker.instance.recordCatalog(_knownModifiedByPath);
   }
 
   void toggleFavorite(int id) {
@@ -400,6 +495,35 @@ class VideoPlayerService extends ChangeNotifier {
     return (pl['videoIds'] as List).map<int>((e) => e as int)
         .map((id) => _allVideos.where((v) => v.id == id).firstOrNull)
         .whereType<VideoFileInfo>().toList();
+  }
+
+  Future<void> loadCachedVideos() async {
+    await MediaFreshnessTracker.instance.load();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cachedVideosPrefKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final loaded = decoded
+          .map((e) => VideoFileInfo.fromJson(Map<String, dynamic>.from(e as Map)))
+          .where((v) =>
+              !FileExclusionFilter.isPrivateManagedPath(v.filePath) &&
+              !FileExclusionFilter.shouldExclude(v.filePath))
+          .toList();
+      if (loaded.isNotEmpty || _allVideos.isEmpty) {
+        _allVideos = loaded;
+        _organize();
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveVideosToCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = jsonEncode(_allVideos.map((v) => v.toJson()).toList());
+      await prefs.setString(_cachedVideosPrefKey, encoded);
+    } catch (_) {}
   }
 
   Future<void> _saveResumePositions() async {

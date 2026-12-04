@@ -34,7 +34,8 @@ class MusicPlayerWidget extends ConsumerStatefulWidget {
 }
 
 class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
-  MusicPlayerService get _service => ref.read(musicPlayerServiceProvider) ?? MusicPlayerService();
+  MusicPlayerService? _boundService;
+  MusicPlayerService get _service => _boundService ?? ref.read(musicPlayerServiceProvider) ?? MusicPlayerService();
   final TextEditingController _searchCtrl = TextEditingController();
   final Set<int> _selectedIds = {};
   bool _selectMode = false;
@@ -56,6 +57,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   @override
   void initState() {
     super.initState();
+    _boundService = ref.read(musicPlayerServiceProvider) ?? MusicPlayerService();
     _service.addListener(_onChange);
     // Defer the scan past the first build pass — scanAllSongs() fires
     // notifyListeners synchronously, which would setState on the parent
@@ -653,7 +655,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
             s.displayTitle.toLowerCase().contains(search) ||
             s.displayArtist.toLowerCase().contains(search)).toList();
 
-    if (_service.isScanning) {
+    if (_service.isScanning && _service.allSongs.isEmpty) {
       return const Center(child: CircularProgressIndicator(color: Color(0xFF818CF8)));
     }
     if (songs.isEmpty) {
@@ -704,6 +706,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         children: [
           Column(
             children: [
+              if (_service.isScanning && songs.isNotEmpty)
+                const LinearProgressIndicator(
+                  minHeight: 2,
+                  color: Color(0xFF818CF8),
+                  backgroundColor: Colors.transparent,
+                ),
               if (_selectMode) _selectBar(songs),
               listView,
             ],
@@ -736,6 +744,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
 
     return Column(
       children: [
+        if (_service.isScanning && songs.isNotEmpty)
+          const LinearProgressIndicator(
+            minHeight: 2,
+            color: Color(0xFF818CF8),
+            backgroundColor: Colors.transparent,
+          ),
         if (_selectMode) _selectBar(songs),
         _toolBar(songs),
         listView,
@@ -944,7 +958,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               for (final s in songs.where((s) => _selectedIds.contains(s.id))) {
                 try { File(s.filePath).deleteSync(); } catch (_) {}
               }
-              _service.scanAllSongs();
+              _service.scanAllSongs(force: true);
               setState(() { _selectedIds.clear(); _selectMode = false; });
               Navigator.pop(ctx);
             },
@@ -955,26 +969,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     );
   }
 
-  bool _isNewSong(SongInfo song) {
-    try {
-      final f = File(song.filePath);
-      if (!f.existsSync()) return false;
-      final modified = f.statSync().modified;
-      if (DateTime.now().difference(modified).inHours < 72) return true;
-      final p = song.filePath.toLowerCase();
-      if (p.contains('download') || p.contains('downloads')) {
-        return DateTime.now().difference(modified).inDays < 7;
-      }
-    } catch (_) {}
-    return false;
-  }
-
   Widget _songItem(SongInfo song, int index, List<SongInfo>? list) {
     final isCurrent = _service.currentSong?.id == song.id;
     final isPlaying = isCurrent && _service.isPlaying;
     final isFav = _service.isFavorite(song.id);
     final isSel = _selectedIds.contains(song.id);
-    final isNew = _isNewSong(song);
+    final isNew = _service.isNewSong(song);
+    _service.markSongSighted(song.filePath);
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2.5),

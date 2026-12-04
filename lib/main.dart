@@ -46,6 +46,7 @@ import 'core/services/update_service.dart';
 import 'core/services/media_notification_service.dart';
 import 'core/ui/makaw_folder_picker.dart';
 import 'core/ui/makaw_toast.dart';
+import 'features/media/application/media_freshness_tracker.dart';
 import 'features/media/presentation/pages/video_player_page.dart';
 import 'features/media/presentation/pages/media_library_page.dart';
 import 'features/pdf/presentation/pages/pdf_viewer_page.dart';
@@ -403,9 +404,12 @@ Future<void> _initMediaNotification() async {
 }
 
 Future<void> _requestNotificationPermission() async {
-  if (await Permission.notification.status.isDenied) {
-    await Permission.notification.request();
-  }
+  if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
+  try {
+    if (await Permission.notification.status.isDenied) {
+      await Permission.notification.request();
+    }
+  } catch (_) {}
 }
 
 class MakawApp extends ConsumerStatefulWidget {
@@ -1447,8 +1451,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       } catch (_) {}
       try {
         _initDownloadDir();
+        unawaited(MediaFreshnessTracker.instance.load());
         _musicService.loadPlaylists();
         _musicService.loadFavorites();
+        unawaited(_musicService.init().then((_) => _musicService.scanAllSongs(force: false)));
         ref.read(musicPlayerServiceProvider.notifier).state = _musicService;
         _requestNotificationPermission();
         _imageService.loadFavorites();
@@ -1458,7 +1464,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         _videoService.loadFavorites();
         _videoService.loadPlaylists();
         _videoService.loadResumePositions();
-        _videoService.scanAllVideos();
+        unawaited(_videoService.loadCachedVideos().then((_) => _videoService.scanAllVideos(force: false)));
         VideoPlayerService.shared = _videoService;
         ref.read(videoPlayerServiceProvider.notifier).state = _videoService;
         _documentService.loadFavorites();
@@ -1547,6 +1553,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   }
 
   Future<void> _requestPermissions() async {
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
     await Future.delayed(const Duration(milliseconds: 1000));
     if (!mounted) return;
 
@@ -1562,21 +1569,23 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
 
     // Batch request remaining permissions (shows a single system dialog on Android 13+)
     if (!mounted) return;
-    final batch = <Permission>[
-      Permission.camera,
-      Permission.audio,
-      Permission.videos,
-      Permission.photos,
-    ];
-    final toRequest = <Permission>[];
-    for (final p in batch) {
-      if (await p.status.isDenied || await p.status.isRestricted) {
-        toRequest.add(p);
+    try {
+      final batch = <Permission>[
+        Permission.camera,
+        Permission.audio,
+        Permission.videos,
+        Permission.photos,
+      ];
+      final toRequest = <Permission>[];
+      for (final p in batch) {
+        if (await p.status.isDenied || await p.status.isRestricted) {
+          toRequest.add(p);
+        }
       }
-    }
-    if (toRequest.isNotEmpty) {
-      await toRequest.request();
-    }
+      if (toRequest.isNotEmpty) {
+        await toRequest.request();
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadShortcuts() async {
@@ -5523,22 +5532,6 @@ TappableIcon(
         ],
       ),
     );
-  }
-
-  /// Central state-machine transition for the Browser home layer.
-  void _enterBrowserSubView(BrowserSubView view) {
-    _searchSuggestions = [];
-    _suggestions = [];
-    setState(() {
-      _browserSubView = view;
-      switch (view) {
-        case BrowserSubView.newTab:
-          _viewMode = ViewMode.newTab;
-        case BrowserSubView.browsing:
-          _viewMode = ViewMode.browsing;
-      }
-      _urlController.clear();
-    });
   }
 
   void _goHome() {

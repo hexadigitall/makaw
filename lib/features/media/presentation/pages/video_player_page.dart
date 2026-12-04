@@ -367,6 +367,9 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     final opts = VideoPlayerOptions(mixWithOthers: false, allowBackgroundPlayback: widget.attachmentUri == null && _bgPlay);
     final path = _currentFile();
     final attachment = widget.attachmentUri;
+    if (attachment == null && path != null && path.isNotEmpty) {
+      _resumeService.markVideoOpened(path);
+    }
     if (attachment != null) {
       _controller = attachment.scheme == 'content'
           ? VideoPlayerController.contentUri(attachment, videoPlayerOptions: opts)
@@ -3124,7 +3127,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     if (_page == 'settings') return const Center(child: Text('Settings', style: TextStyle(color: Colors.white)));
     if (_page == 'history') return const Center(child: Text('History', style: TextStyle(color: Colors.white)));
     return RefreshIndicator(
-      onRefresh: () => _service.scanAllVideos(),
+      onRefresh: () => _service.scanAllVideos(force: true),
       color: const Color(0xFF818CF8),
       child: _buildHomePage(),
     );
@@ -3179,7 +3182,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert, color: Colors.white),
             onSelected: (v) {
-              if (v == 'refresh') _service.scanAllVideos();
+              if (v == 'refresh') _service.scanAllVideos(force: true);
               else if (v == 'select') setState(() => _selectMode = true);
             },
             itemBuilder: (_) => const [
@@ -3327,6 +3330,12 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   Widget _buildHomePage() {
     return Column(
       children: [
+        if (_service.isScanning && _service.allVideos.isNotEmpty)
+          const LinearProgressIndicator(
+            minHeight: 2,
+            color: Color(0xFF818CF8),
+            backgroundColor: Colors.transparent,
+          ),
         // Toolbar
         if (_homeTab == 'videos') _buildVideoToolbar(),
         // Tabs
@@ -3425,6 +3434,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     final isCurrent = _service.activeVideoPath == v.filePath;
     final isPlaying = isCurrent && _service.isVideoPlaying;
     final isNew = _service.isNewFile(v.filePath);
+    _service.markVideoSighted(v.filePath);
     final progress = _service.resumeProgress(v.filePath);
     final selected = _selectedVideoPaths.contains(v.filePath);
 
@@ -3564,6 +3574,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         final isCurrent = _service.activeVideoPath == v.filePath;
         final isPlaying = isCurrent && _service.isVideoPlaying;
         final isNew = _service.isNewFile(v.filePath);
+    _service.markVideoSighted(v.filePath);
         final progress = _service.resumeProgress(v.filePath);
         final selected = _selectedVideoPaths.contains(v.filePath);
 
@@ -3692,6 +3703,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         final isCurrent = _service.activeVideoPath == v.filePath;
         final isPlaying = isCurrent && _service.isVideoPlaying;
         final isNew = _service.isNewFile(v.filePath);
+    _service.markVideoSighted(v.filePath);
         final progress = _service.resumeProgress(v.filePath);
         final selected = _selectedVideoPaths.contains(v.filePath);
 

@@ -10,6 +10,7 @@ import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/services/media_notification_service.dart';
 import '../../../../core/utils/natural_sort.dart';
+import '../../../media/application/media_freshness_tracker.dart';
 import '../../domain/entities/entities.dart';
 export '../../domain/entities/entities.dart';
 
@@ -71,16 +72,42 @@ class MusicPlayerService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> loadCachedSongs() => _loadCachedSongs();
+
   Future<void> _loadCachedSongs() async {
+    await MediaFreshnessTracker.instance.load();
     try {
       final prefs = await SharedPreferences.getInstance();
       final cached = prefs.getString('songList');
       if (cached != null) {
         final decoded = jsonDecode(cached) as List<dynamic>;
-        _allSongs = decoded.map((e) => SongInfo.fromJson(e as Map<String, dynamic>)).toList();
+        _allSongs = decoded
+            .map((e) => SongInfo.fromJson(Map<String, dynamic>.from(e as Map)))
+            .where((s) =>
+                !FileExclusionFilter.isPrivateManagedPath(s.filePath) &&
+                !FileExclusionFilter.shouldExclude(s.filePath))
+            .toList();
+        _rebuildMultiFormatKeys(_allSongs);
         _applySort();
+        notifyListeners();
       }
     } catch (_) {}
+  }
+
+  void _rebuildMultiFormatKeys(Iterable<SongInfo> songs) {
+    _multiFormatKeys.clear();
+    final songCounts = <String, int>{};
+    for (final song in songs) {
+      final normTitle = song.displayTitle.trim().toLowerCase();
+      final normArtist = song.displayArtist.trim().toLowerCase();
+      final baseKey = '$normTitle|$normArtist';
+      songCounts[baseKey] = (songCounts[baseKey] ?? 0) + 1;
+    }
+    for (final e in songCounts.entries) {
+      if (e.value > 1) {
+        _multiFormatKeys.add(e.key);
+      }
+    }
   }
 
   Future<void> _saveSongsToCache() async {
@@ -315,9 +342,14 @@ class MusicPlayerService extends ChangeNotifier {
 
   String notificationStatus = 'unknown';
 
+  static const Duration defaultScanTtl = Duration(minutes: 15);
   final List<String> _audioExts = ['.mp3', '.flac', '.wav', '.ogg', '.aac', '.m4a', '.wma', '.opus'];
   final Set<String> _multiFormatKeys = {};
+  final Map<String, DateTime?> _knownModifiedByPath = {};
   DateTime? _lastScanTime;
+  bool _hasCompletedScan = false;
+  bool get hasCompletedScan => _hasCompletedScan;
+  Future<void>? _activeScan;
 
   bool hasMultipleFormats(SongInfo song) {
     final normTitle = song.displayTitle.trim().toLowerCase();
@@ -325,13 +357,46 @@ class MusicPlayerService extends ChangeNotifier {
     return _multiFormatKeys.contains('$normTitle|$normArtist');
   }
 
+  DateTime? _lookupSongModifiedMemoized(String filePath) {
+    if (_knownModifiedByPath.containsKey(filePath)) {
+      return _knownModifiedByPath[filePath];
+    }
+    try {
+      final f = File(filePath);
+      if (!f.existsSync()) {
+        _knownModifiedByPath[filePath] = null;
+        return null;
+      }
+      final modified = f.statSync().modified;
+      _knownModifiedByPath[filePath] = modified;
+      return modified;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool isNewSong(SongInfo song) {
+    return MediaFreshnessTracker.instance.isNew(
+      song.filePath,
+      fileModifiedAt: _lookupSongModifiedMemoized(song.filePath),
+      isCurrentlyActive: currentSong?.filePath == song.filePath,
+    );
+  }
+
+  void markSongSighted(String filePath) {
+    MediaFreshnessTracker.instance.markSighted(filePath);
+  }
+
   void registerNewDownload(String path) {
     if (FileExclusionFilter.isPrivateManagedPath(path)) return;
+    _knownModifiedByPath.remove(path);
+    MediaFreshnessTracker.instance.markDownloaded(path);
     scanAllSongs(force: true);
   }
 
   bool _isValidAudioFile(String path, int size) {
     if (FileExclusionFilter.isPrivateManagedPath(path)) return false;
+    if (FileExclusionFilter.shouldExclude(path)) return false;
     if (size <= 1024) return false; // Exclude 0-byte or corrupted dud files
     final lower = path.toLowerCase();
     final fileName = lower.split(Platform.pathSeparator).last;
@@ -407,19 +472,45 @@ class MusicPlayerService extends ChangeNotifier {
     return name.replaceAll(RegExp(r'^[\d\s\-\_\.]+'), '').trim();
   }
 
-  Future<void> scanAllSongs({bool force = false}) async {
-    if (_isScanning) return;
-    if (!force && _lastScanTime != null && DateTime.now().difference(_lastScanTime!).inSeconds < 5) {
-      return;
+  Future<void> scanAllSongs({
+    bool force = false,
+    List<String>? scanRootsOverride,
+  }) {
+    if (_activeScan != null) return _activeScan!;
+    if (!force &&
+        _hasCompletedScan &&
+        _lastScanTime != null &&
+        DateTime.now().difference(_lastScanTime!) < defaultScanTtl) {
+      return Future.value();
     }
+    final future = _performScanAllSongs(
+      force: force,
+      scanRootsOverride: scanRootsOverride,
+    );
+    _activeScan = future;
+    return future.whenComplete(() {
+      if (identical(_activeScan, future)) {
+        _activeScan = null;
+      }
+    });
+  }
+
+  Future<void> _performScanAllSongs({
+    required bool force,
+    List<String>? scanRootsOverride,
+  }) async {
+    final hadCachedSongs = _allSongs.isNotEmpty;
     _isScanning = true;
     _scanError = '';
-    notifyListeners();
+    if (!hadCachedSongs || force) {
+      notifyListeners();
+    }
 
     try {
-      final dirs = PlatformPaths.musicScanRoots();
+      final dirs = scanRootsOverride ?? PlatformPaths.musicScanRoots();
       final foundRaw = <MapEntry<int, String>>[];
       final seen = <String>{};
+      final scannedModified = <String, DateTime?>{};
       int idCounter = 1;
 
       for (final dirPath in dirs) {
@@ -432,13 +523,14 @@ class MusicPlayerService extends ChangeNotifier {
               final stat = await entity.stat();
               if (_isValidAudioFile(p, stat.size) && seen.add(p)) {
                 foundRaw.add(MapEntry(idCounter++, p));
+                scannedModified[p] = stat.modified;
               }
             } catch (_) {}
           }
         }
       }
 
-      if (Platform.isAndroid) {
+      if (scanRootsOverride == null && Platform.isAndroid) {
         final root = Directory('/storage/emulated/0/');
         if (await root.exists()) {
           await for (final entity in root.list(recursive: false, followLinks: false)) {
@@ -447,6 +539,7 @@ class MusicPlayerService extends ChangeNotifier {
                 final stat = await entity.stat();
                 if (_isValidAudioFile(entity.path, stat.size) && seen.add(entity.path)) {
                   foundRaw.add(MapEntry(idCounter++, entity.path));
+                  scannedModified[entity.path] = stat.modified;
                 }
               } catch (_) {}
             }
@@ -535,23 +628,16 @@ class MusicPlayerService extends ChangeNotifier {
       }
 
       // Identify multi-format tracks (e.g., MP3 vs FLAC vs WAV for same song)
-      _multiFormatKeys.clear();
-      final songCounts = <String, int>{};
-      for (final song in deduped.values) {
-        final normTitle = song.displayTitle.trim().toLowerCase();
-        final normArtist = song.displayArtist.trim().toLowerCase();
-        final baseKey = '$normTitle|$normArtist';
-        songCounts[baseKey] = (songCounts[baseKey] ?? 0) + 1;
-      }
-      for (final e in songCounts.entries) {
-        if (e.value > 1) {
-          _multiFormatKeys.add(e.key);
-        }
-      }
+      _rebuildMultiFormatKeys(deduped.values);
 
       _allSongs = deduped.values
           .where((s) => !_skipShortAudio || s.duration == 0 || s.duration >= 30000)
           .toList();
+      _knownModifiedByPath
+        ..clear()
+        ..addAll(scannedModified);
+      MediaFreshnessTracker.instance.recordCatalog(_knownModifiedByPath);
+      _hasCompletedScan = true;
       _lastScanTime = DateTime.now();
       if (_allSongs.isEmpty) _scanError = 'No music files found. Tap Scan to try again.';
 
@@ -611,6 +697,7 @@ class MusicPlayerService extends ChangeNotifier {
   }
 
   void _playSource(SongInfo song) {
+    MediaFreshnessTracker.instance.markOpened(song.filePath);
     _duration = Duration(milliseconds: song.duration);
     _position = Duration.zero;
     player.setVolume(1.0);

@@ -166,6 +166,15 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white70),
+            tooltip: 'Refresh Media Library',
+            onPressed: () {
+              widget.musicService.scanAllSongs(force: true);
+              widget.videoService.scanAllVideos(force: true);
+              widget.imageService.scanAllImages();
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.smart_display_rounded, color: Color(0xFF38BDF8)),
             tooltip: 'Open Video Tool',
             onPressed: widget.onOpenVideoPlayer,
@@ -784,24 +793,11 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     );
   }
 
-  bool _isNewMedia(String filePath) {
-    try {
-      final f = File(filePath);
-      if (!f.existsSync()) return false;
-      final modified = f.statSync().modified;
-      if (DateTime.now().difference(modified).inHours < 72) return true;
-      final p = filePath.toLowerCase();
-      if (p.contains('download') || p.contains('downloads')) {
-        return DateTime.now().difference(modified).inDays < 7;
-      }
-    } catch (_) {}
-    return false;
-  }
-
   Widget _buildSongTile(SongInfo song, List<SongInfo> queue) {
     final isCurrent = widget.musicService.currentSong?.id == song.id;
     final isPlaying = isCurrent && widget.musicService.isPlaying;
-    final isNew = _isNewMedia(song.filePath);
+    final isNew = widget.musicService.isNewSong(song);
+    widget.musicService.markSongSighted(song.filePath);
     final selected = _selectedPaths.contains(song.filePath);
 
     return Container(
@@ -1019,7 +1015,8 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     final progress = widget.videoService.resumeProgress(video.filePath);
     final isCurrent = widget.videoService.activeVideoPath == video.filePath;
     final isPlaying = isCurrent && widget.videoService.isVideoPlaying;
-    final isNew = widget.videoService.isNewFile(video.filePath) || _isNewMedia(video.filePath);
+    final isNew = widget.videoService.isNewFile(video.filePath);
+    widget.videoService.markVideoSighted(video.filePath);
     final selected = _selectedPaths.contains(video.filePath);
 
     return InkWell(
