@@ -6849,6 +6849,8 @@ TappableIcon(
       mediaPlaybackRequiresUserGesture: false,
       allowsInlineMediaPlayback: true,
       allowsPictureInPictureMediaPlayback: true,
+      // Android geolocation uses a separate permission callback.
+      geolocationEnabled: false,
       supportZoom: true,
       cacheEnabled: !tab.incognito,
       clearCache: tab.incognito,
@@ -7313,20 +7315,11 @@ TappableIcon(
           setState(() {});
         }
       },
-      onReceivedServerTrustAuthRequest: (ctrl, challenge) async {
-        return ServerTrustAuthResponse(action: ServerTrustAuthResponseAction.PROCEED);
-      },
-      onPermissionRequest: (ctrl, request) async {
-        if (!inFront()) return PermissionResponse(action: PermissionResponseAction.DENY);
-        for (final resource in request.resources) {
-          if (resource == PermissionResourceType.MICROPHONE) {
-            await Permission.microphone.request();
-          } else if (resource == PermissionResourceType.CAMERA) {
-            await Permission.camera.request();
-          }
-        }
-        return PermissionResponse(action: inFront() ? PermissionResponseAction.GRANT : PermissionResponseAction.DENY);
-      },
+      // Leave certificate validation and error handling to the WebView.
+      // Until there is origin-scoped approval, deny website requests without
+      // opening an OS permission prompt on a site's behalf.
+      onPermissionRequest: (_, _) async =>
+          PermissionResponse(action: PermissionResponseAction.DENY),
       onEnterFullscreen: (ctrl) {
         if (inFront()) setState(() => _isFullscreen = true);
       },
