@@ -14,6 +14,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/platform/session_paths.dart';
+import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../data/services/ai_pdf_exporter.dart';
 import '../widgets/ai_markdown_view.dart';
 
@@ -647,7 +648,10 @@ class _AiChatPageState extends State<AiChatPage> {
 
   Future<void> _pickDirectory() async {
     try {
-      final dirPath = await FilePicker.platform.getDirectoryPath();
+      final dirPath = await MakawFolderPicker.pickDirectory(
+        context,
+        title: 'Attach Folder to AI Chat',
+      );
       if (dirPath != null && dirPath.isNotEmpty) {
         final dir = Directory(dirPath);
         if (await dir.exists()) {

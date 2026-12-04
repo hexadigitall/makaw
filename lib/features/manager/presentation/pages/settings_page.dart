@@ -1,12 +1,12 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/services/root_service.dart';
 import '../../../../core/storage/settings_service.dart';
+import '../../../../core/ui/makaw_folder_picker.dart';
 
 /// App-wide Settings hub.
 ///
@@ -293,7 +293,11 @@ class _SettingsPageState extends State<SettingsPage> {
         actions: [
           TextButton(
             onPressed: () async {
-              final dir = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose download folder');
+              final dir = await MakawFolderPicker.pickDirectory(
+                ctx,
+                title: 'Choose download folder',
+                initialPath: ctl.text.trim(),
+              );
               if (dir != null && dir.isNotEmpty && ctx.mounted) {
                 ctl.text = dir;
               }

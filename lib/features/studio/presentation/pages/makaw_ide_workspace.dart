@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
@@ -13,6 +12,8 @@ import 'package:highlight/languages/typescript.dart';
 import 'package:highlight/languages/xml.dart';
 import 'package:highlight/highlight_core.dart';
 import 'package:xterm/xterm.dart';
+
+import '../../../../core/ui/makaw_folder_picker.dart';
 
 import '../../data/code_studio_service.dart';
 import '../../data/git_diff_service.dart';
@@ -424,11 +425,15 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     if (mounted) _showIdeToast('Opened ${CodeStudioService.baseName(dir.path)}');
   });
 
-  /// "Open Folder…" — native directory picker, then switches the workspace.
+  /// "Open Folder…" — universal direct folder picker on Android (no SAF block)
+  /// or native OS picker on desktop, then switches the workspace.
   Future<void> _openFolderFromPicker() async {
     try {
-      final path = await FilePicker.platform.getDirectoryPath(
-          dialogTitle: 'Open Folder in Code Studio');
+      final path = await MakawFolderPicker.pickDirectory(
+        context,
+        title: 'Open Folder in Code Studio',
+        initialPath: _project.directory.path,
+      );
       if (path == null || path.isEmpty) return;
       await _switchProject(Directory(path));
     } catch (e) {
@@ -1500,8 +1505,11 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
           }
 
           Future<void> doClone(GitHubRepo repo) async {
-            final dest = await FilePicker.platform.getDirectoryPath(
-                dialogTitle: 'Choose where to clone ${repo.owner}/${repo.name}');
+            final dest = await MakawFolderPicker.pickDirectory(
+              ctx,
+              title: 'Choose where to clone ${repo.owner}/${repo.name}',
+              initialPath: _project.directory.path,
+            );
             if (dest == null || dest.isEmpty) return;
             setDialogState(() => cloning = true);
             final target = '${dest}${Platform.pathSeparator}${repo.name}';

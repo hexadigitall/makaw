@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
@@ -11,6 +10,8 @@ import 'package:highlight/languages/typescript.dart';
 import 'package:highlight/languages/xml.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:xterm/xterm.dart';
+
+import '../../../../core/ui/makaw_folder_picker.dart';
 
 import '../../data/code_studio_service.dart';
 import '../../data/git_diff_service.dart';
@@ -496,7 +497,11 @@ class _MakawDesktopIdeScreenState extends State<MakawDesktopIdeScreen> {
   }
 
   Future<void> _openFolderPicker() async {
-    final dir = await FilePicker.platform.getDirectoryPath();
+    final dir = await MakawFolderPicker.pickDirectory(
+      context,
+      title: 'Open Folder in Code Studio',
+      initialPath: _project.directory.path,
+    );
     if (dir == null || !mounted) return;
     setState(() => _previewUrl = 'file://$dir');
   }

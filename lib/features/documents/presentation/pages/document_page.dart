@@ -1,11 +1,11 @@
 import 'dart:io';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/utils/natural_sort.dart';
+import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../pdf/presentation/pages/pdf_merger_page.dart';
@@ -1540,7 +1540,10 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                 subtitle: Text('${_service.customScanDirs.length} custom folder(s) added', style: const TextStyle(color: _kMuted, fontSize: 12)),
                 onTap: () async {
                   Navigator.of(ctx).pop();
-                  final picked = await FilePicker.platform.getDirectoryPath();
+                  final picked = await MakawFolderPicker.pickDirectory(
+                    context,
+                    title: 'Add Scan Folder',
+                  );
                   if (picked != null && picked.isNotEmpty) {
                     await _service.addCustomScanDir(picked);
                   }

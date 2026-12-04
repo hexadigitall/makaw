@@ -43,6 +43,7 @@ import 'features/browser/data/services/content_blocker_service.dart';
 import 'features/browser/presentation/providers/download_service.dart';
 import 'core/services/update_service.dart';
 import 'core/services/media_notification_service.dart';
+import 'core/ui/makaw_folder_picker.dart';
 import 'core/ui/makaw_toast.dart';
 import 'features/media/presentation/pages/video_player_page.dart';
 import 'features/media/presentation/pages/media_library_page.dart';
@@ -6199,7 +6200,11 @@ TappableIcon(
                     trailing: Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), size: 20),
                     onTap: () async {
                       Navigator.of(ctx2).pop();
-                      final dir = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose download folder');
+                      final dir = await MakawFolderPicker.pickDirectory(
+                        context,
+                        title: 'Choose download folder',
+                        initialPath: _downloadLocation.isNotEmpty ? _downloadLocation : _defaultDownloadDir(),
+                      );
                       if (dir != null && dir.isNotEmpty) {
                         final prefs = await SharedPreferences.getInstance();
                         await prefs.setString('download_location', dir);
