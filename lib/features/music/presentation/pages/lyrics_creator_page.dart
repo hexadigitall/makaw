@@ -372,7 +372,7 @@ class _LyricsCreatorPageState extends State<LyricsCreatorPage> with SingleTicker
               trackHeight: 3,
               thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
               activeTrackColor: _accent,
-              inactiveTrackColor: Colors.white12,
+              inactiveTrackColor: Colors.white24,
               thumbColor: Colors.white,
             ),
             child: Slider(
@@ -506,7 +506,7 @@ class _LyricsCreatorPageState extends State<LyricsCreatorPage> with SingleTicker
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.lyrics_outlined, color: Colors.white24, size: 48),
+                        const Icon(Icons.lyrics_outlined, color: Colors.white54, size: 48),
                         const SizedBox(height: 12),
                         const Text(
                           'Type lines live below while the song plays, or paste full lyrics in Tab 1.',
@@ -565,7 +565,7 @@ class _LyricsCreatorPageState extends State<LyricsCreatorPage> with SingleTicker
                                   stamp != null ? _fmtMs(stamp.time) : '--:--.--',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
-                                    color: stamp != null ? _accent : Colors.white38,
+                                    color: stamp != null ? _accent : Colors.white60,
                                     fontSize: 11,
                                     fontWeight: FontWeight.bold,
                                     fontFamily: 'monospace',

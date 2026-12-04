@@ -157,8 +157,8 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
             }
           }),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_horiz_rounded, color: Colors.white70, size: 18),
-            color: const Color(0xFF1E293B),
+            icon: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 18),
+            color: const Color(0xFF1A2238),
             tooltip: 'Lyrics actions',
             onSelected: (v) {
               if (v == 'create') widget.onOpenCreator();
@@ -262,10 +262,10 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.lyrics_outlined, color: Colors.white24, size: 42),
+            const Icon(Icons.lyrics_outlined, color: Colors.white54, size: 42),
             const SizedBox(height: 10),
             const Text('No lyrics found for this track yet',
-                style: TextStyle(color: Colors.white60, fontSize: 13, fontWeight: FontWeight.w600), textAlign: TextAlign.center),
+                style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600), textAlign: TextAlign.center),
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,
@@ -285,8 +285,8 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white70,
-                    side: const BorderSide(color: Colors.white24),
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white54),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     visualDensity: VisualDensity.compact,
                   ),

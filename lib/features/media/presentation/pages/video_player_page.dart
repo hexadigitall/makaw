@@ -23,6 +23,7 @@ import '../../data/services/media_thumbnail_service.dart';
 import '../../../music/data/services/music_player_service.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/storage/subtitle_service.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/utils/natural_sort.dart';
 
 // ─── Subtitle data & Multi-Format Parser ──────────────────────────────────────
@@ -2979,7 +2980,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   final _kDark = const Color(0xFF0F0F1A);
   final _kAccent = const Color(0xFF818CF8);
   final _kCard = const Color(0xFF1A1A2E);
-  final _kMuted = const Color(0xFF666680);
+  final _kMuted = const Color(0xFF94A3B8);
 
   List<VideoFileInfo> get _sortedVideos => _sortVideoList(_service.publicVideos);
 
@@ -3205,22 +3206,27 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
 
   @override
   Widget build(BuildContext context) {
-    if (_page == 'player') return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          SystemChrome.restoreSystemUIOverlays();
-          SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-          SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-            systemNavigationBarColor: Color(0xFF0F0F1A),
-            systemNavigationBarIconBrightness: Brightness.light,
-          ));
-          setState(() => _page = 'home');
-        }
-      },
-      child: _buildFullPlayer(),
+    if (_page == 'player') return Theme(
+      data: MakawTheme.materialDarkTheme,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) {
+            SystemChrome.restoreSystemUIOverlays();
+            SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+            SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+              systemNavigationBarColor: Color(0xFF0F0F1A),
+              systemNavigationBarIconBrightness: Brightness.light,
+            ));
+            setState(() => _page = 'home');
+          }
+        },
+        child: _buildFullPlayer(),
+      ),
     );
-    return PopScope(
+    return Theme(
+      data: MakawTheme.materialDarkTheme,
+      child: PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
@@ -3264,6 +3270,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               )
             : null,
       ),
+    ),
     );
   }
 

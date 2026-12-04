@@ -15,6 +15,8 @@ import 'music_playlist_page.dart';
 import 'lyrics_creator_page.dart';
 import '../../../../core/storage/lrc_storage_service.dart';
 import '../../../../core/services/global_player_state.dart';
+import '../../../../core/theme/makaw_color_utils.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../documents/presentation/pages/folders_page.dart';
 import '../widgets/music_visualizer_bars.dart';
 import '../widgets/synced_lyrics_view.dart';
@@ -49,8 +51,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   bool get _hasLrc => _lrcLines.isNotEmpty;
 
   // Dynamic color palette from album art
-  Color _dominantColor = const Color(0xFF0F0F1A);
-  Color _accentColor = const Color(0xFF818CF8);
+  Color _dominantColor = MakawColorUtils.defaultNowPlayingBg;
+  Color _accentColor = MakawColorUtils.defaultNowPlayingAccent;
+  Color _onAccentColor = Colors.white;
   bool _paletteLoading = false;
   int _prevSongId = -1;
 
@@ -106,6 +109,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     if (song == null || song.id == _prevSongId || _paletteLoading) return;
     _prevSongId = song.id;
     _paletteLoading = true;
+    Color nextBg = MakawColorUtils.defaultNowPlayingBg;
+    Color nextAccent = MakawColorUtils.defaultNowPlayingAccent;
+    Color nextOnAccent = Colors.white;
     try {
       final bytes = await MediaThumbnailService.instance.getThumbnail(song.filePath, isVideo: false);
       if (bytes != null && bytes.isNotEmpty) {
@@ -115,14 +121,22 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           maximumColorCount: 16,
         ).timeout(const Duration(seconds: 3));
         if (palette.dominantColor != null) {
-          final c = palette.dominantColor!.color;
-          final hsl = HSLColor.fromColor(c);
-          final dark = hsl.withLightness((hsl.lightness * 0.35).clamp(0.0, 1.0)).toColor();
-          final accent = hsl.withSaturation((hsl.saturation * 1.2).clamp(0.0, 1.0)).toColor();
-          if (mounted) setState(() { _dominantColor = dark; _accentColor = accent; });
+          final normalized = MakawColorUtils.normalizeNowPlayingPalette(
+            palette.dominantColor!.color,
+          );
+          nextBg = normalized.dominantBg;
+          nextAccent = normalized.accent;
+          nextOnAccent = normalized.onAccent;
         }
       }
     } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _dominantColor = nextBg;
+        _accentColor = nextAccent;
+        _onAccentColor = nextOnAccent;
+      });
+    }
     _paletteLoading = false;
   }
 
@@ -387,20 +401,23 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         }
         Navigator.of(context).pop();
       },
-      child: Scaffold(
-        backgroundColor: const Color(0xFF0F0F1A),
-        body: _service.showNowPlaying && _service.currentSong != null
-            ? _buildNowPlaying()
-            : _isSearchPage
-                ? _buildSearchPage()
-                : Column(
-                    children: [
-                      _buildHeader(),
-                      Expanded(child: _buildTabs()),
-                      if (_service.hasQueue || _service.currentSong != null) _buildMiniPlayer(),
-                      _buildFooter(),
-                    ],
-                  ),
+      child: Theme(
+        data: MakawTheme.materialDarkTheme,
+        child: Scaffold(
+          backgroundColor: const Color(0xFF0F0F1A),
+          body: _service.showNowPlaying && _service.currentSong != null
+              ? _buildNowPlaying()
+              : _isSearchPage
+                  ? _buildSearchPage()
+                  : Column(
+                      children: [
+                        _buildHeader(),
+                        Expanded(child: _buildTabs()),
+                        if (_service.hasQueue || _service.currentSong != null) _buildMiniPlayer(),
+                        _buildFooter(),
+                      ],
+                    ),
+        ),
       ),
     );
   }
@@ -672,10 +689,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.music_note, color: Color(0xFF666680), size: 48),
+                    const Icon(Icons.music_note, color: Color(0xFF94A3B8), size: 48),
                     const SizedBox(height: 12),
                     Text(_service.scanError.isNotEmpty ? _service.scanError : 'No songs found',
-                        style: const TextStyle(color: Color(0xFF666680))),
+                        style: const TextStyle(color: Color(0xFF94A3B8))),
                   ],
                 ),
               ),
@@ -1167,7 +1184,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
 
   Widget _songMenu(SongInfo song, List<SongInfo>? list) {
     return PopupMenuButton<String>(
-      icon: const Icon(Icons.more_vert, color: Color(0xFF666680), size: 18),
+      icon: const Icon(Icons.more_vert, color: Color(0xFF94A3B8), size: 18),
       onSelected: (v) {
         if (v == 'play') _service.playSongInfo(song);
         else if (v == 'play_next') _service.playNext(song);
@@ -1387,7 +1404,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           style: const TextStyle(color: Colors.white),
           decoration: const InputDecoration(
             hintText: 'Playlist name',
-            hintStyle: TextStyle(color: Color(0xFF666680)),
+            hintStyle: TextStyle(color: Color(0xFF94A3B8)),
             enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2A2A4E))),
             focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF818CF8))),
           ),
@@ -1427,7 +1444,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           style: const TextStyle(color: Colors.white),
           decoration: const InputDecoration(
             hintText: 'New name',
-            hintStyle: TextStyle(color: Color(0xFF666680)),
+            hintStyle: TextStyle(color: Color(0xFF94A3B8)),
             enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2A2A4E))),
             focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF818CF8))),
           ),
@@ -2004,7 +2021,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 const SizedBox(height: 2),
                 Text(
                   song.displayAlbum,
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 12),
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12),
                   overflow: TextOverflow.ellipsis,
                   maxLines: 1,
                   textAlign: TextAlign.center,
@@ -2031,7 +2048,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   trackHeight: 3.5,
                   thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                   activeTrackColor: _accentColor,
-                  inactiveTrackColor: Colors.white.withValues(alpha: 0.15),
+                  inactiveTrackColor: Colors.white.withValues(alpha: 0.24),
                   thumbColor: Colors.white,
                   overlayColor: _accentColor.withValues(alpha: 0.2),
                 ),
@@ -2045,8 +2062,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(fmtDur(_service.position), style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 12)),
-                    Text(fmtDur(_service.duration), style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 12)),
+                    Text(fmtDur(_service.position), style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 12)),
+                    Text(fmtDur(_service.duration), style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 12)),
                   ],
                 ),
               ),
@@ -2063,7 +2080,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               IconButton(
                 icon: Icon(
                   Icons.shuffle_rounded,
-                  color: _service.isShuffled ? _accentColor : Colors.white.withValues(alpha: 0.4),
+                  color: _service.isShuffled ? _accentColor : Colors.white.withValues(alpha: 0.78),
                   size: 22,
                 ),
                 onPressed: () => _service.toggleShuffle(),
@@ -2093,7 +2110,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   ),
                   child: Icon(
                     _service.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    color: Colors.white,
+                    color: _onAccentColor,
                     size: 40,
                   ),
                 ),
@@ -2106,7 +2123,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 icon: Icon(
                   _service.loopMode == LoopMode.off ? Icons.repeat_rounded :
                   _service.loopMode == LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded,
-                  color: _service.loopMode != LoopMode.off ? _accentColor : Colors.white.withValues(alpha: 0.4),
+                  color: _service.loopMode != LoopMode.off ? _accentColor : Colors.white.withValues(alpha: 0.78),
                   size: 22,
                 ),
                 onPressed: () => _service.cycleLoopMode(),
@@ -2188,7 +2205,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       SliderTheme(
                         data: SliderThemeData(
                           trackHeight: 3, thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                          activeTrackColor: _accentColor, inactiveTrackColor: Colors.white.withValues(alpha: 0.15),
+                          activeTrackColor: _accentColor, inactiveTrackColor: Colors.white.withValues(alpha: 0.24),
                           thumbColor: Colors.white,
                         ),
                         child: Slider(
@@ -2197,8 +2214,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                         ),
                       ),
                       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        Text(fmtDur(_service.position), style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11)),
-                        Text(fmtDur(_service.duration), style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11)),
+                        Text(fmtDur(_service.position), style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 11)),
+                        Text(fmtDur(_service.duration), style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 11)),
                       ]),
                     ],
                   ),
@@ -2211,7 +2228,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   IconButton(
-                    icon: Icon(Icons.shuffle, color: _service.isShuffled ? _accentColor : Colors.white.withValues(alpha: 0.4), size: 22),
+                    icon: Icon(Icons.shuffle, color: _service.isShuffled ? _accentColor : Colors.white.withValues(alpha: 0.78), size: 22),
                     onPressed: () => _service.toggleShuffle(),
                   ),
                   IconButton(
@@ -2224,7 +2241,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       width: 56, height: 56,
                       decoration: BoxDecoration(shape: BoxShape.circle, color: _accentColor),
                       child: Icon(_service.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                          color: Colors.white, size: 34),
+                          color: _onAccentColor, size: 34),
                     ),
                   ),
                   IconButton(
@@ -2235,7 +2252,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                     icon: Icon(
                       _service.loopMode == LoopMode.off ? Icons.repeat_rounded :
                       _service.loopMode == LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded,
-                      color: _service.loopMode != LoopMode.off ? _accentColor : Colors.white.withValues(alpha: 0.4), size: 22,
+                      color: _service.loopMode != LoopMode.off ? _accentColor : Colors.white.withValues(alpha: 0.78), size: 22,
                     ),
                     onPressed: () => _service.cycleLoopMode(),
                   ),
@@ -2269,17 +2286,48 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         _actionChip(Icons.speed, '${_service.player.speed}x', _service.player.speed != 1.0, () => _speedSheet()),
         const SizedBox(width: 12),
         PopupMenuButton<String>(
-          icon: Icon(Icons.more_vert, color: Colors.white.withValues(alpha: 0.6), size: 22),
+          color: MakawTheme.darkPopupBg,
+          tooltip: 'More track options',
           onSelected: (v) => _npMenu(v, song),
-          itemBuilder: (_) => [
-            const PopupMenuItem(value: 'add_playlist', child: ListTile(title: Text('Add to Playlist'), leading: Icon(Icons.playlist_add))),
-            const PopupMenuItem(value: 'tag_editor', child: ListTile(title: Text('Edit Tags'), leading: Icon(Icons.edit))),
-            const PopupMenuItem(value: 'edit_lyrics', child: ListTile(title: Text('Lyrics Creator / Studio'), leading: Icon(Icons.edit_note))),
-            const PopupMenuItem(value: 'lyrics_folder', child: ListTile(title: Text('Open MakawLyrics Folder'), leading: Icon(Icons.folder_open))),
-            const PopupMenuItem(value: 'rename', child: ListTile(title: Text('Rename File'), leading: Icon(Icons.drive_file_rename_outline))),
-            const PopupMenuItem(value: 'share', child: ListTile(title: Text('Share'), leading: Icon(Icons.share))),
-            const PopupMenuItem(value: 'delete', child: ListTile(title: Text('Delete', style: TextStyle(color: Colors.redAccent)), leading: Icon(Icons.delete, color: Colors.redAccent))),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'add_playlist', child: ListTile(title: Text('Add to Playlist', style: TextStyle(color: Colors.white)), leading: Icon(Icons.playlist_add, color: Colors.white70))),
+            PopupMenuItem(value: 'tag_editor', child: ListTile(title: Text('Edit Tags', style: TextStyle(color: Colors.white)), leading: Icon(Icons.edit, color: Colors.white70))),
+            PopupMenuItem(value: 'edit_lyrics', child: ListTile(title: Text('Lyrics Creator / Studio', style: TextStyle(color: Colors.white)), leading: Icon(Icons.edit_note, color: Colors.white70))),
+            PopupMenuItem(value: 'lyrics_folder', child: ListTile(title: Text('Open MakawLyrics Folder', style: TextStyle(color: Colors.white)), leading: Icon(Icons.folder_open, color: Colors.white70))),
+            PopupMenuItem(value: 'rename', child: ListTile(title: Text('Rename File', style: TextStyle(color: Colors.white)), leading: Icon(Icons.drive_file_rename_outline, color: Colors.white70))),
+            PopupMenuItem(value: 'share', child: ListTile(title: Text('Share', style: TextStyle(color: Colors.white)), leading: Icon(Icons.share, color: Colors.white70))),
+            PopupMenuItem(value: 'delete', child: ListTile(title: Text('Delete', style: TextStyle(color: Colors.redAccent)), leading: Icon(Icons.delete, color: Colors.redAccent))),
           ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.13),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.22),
+                    width: 1,
+                  ),
+                ),
+                child: const Icon(
+                  Icons.more_horiz_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                'More',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.78),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -2294,10 +2342,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: active ? _accentColor.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.08),
+              color: active ? _accentColor.withValues(alpha: 0.24) : Colors.white.withValues(alpha: 0.13),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: active ? _accentColor.withValues(alpha: 0.6) : Colors.white.withValues(alpha: 0.12),
+                color: active ? _accentColor.withValues(alpha: 0.72) : Colors.white.withValues(alpha: 0.22),
                 width: 1,
               ),
               boxShadow: active
@@ -2312,7 +2360,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
             ),
             child: Icon(
               icon,
-              color: active ? (icon == Icons.favorite || icon == Icons.favorite_rounded ? const Color(0xFFEF4444) : _accentColor) : Colors.white70,
+              color: active ? (icon == Icons.favorite || icon == Icons.favorite_rounded ? const Color(0xFFEF4444) : _accentColor) : Colors.white.withValues(alpha: 0.90),
               size: 20,
             ),
           ),
@@ -2320,7 +2368,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           Text(
             label,
             style: TextStyle(
-              color: active ? _accentColor : Colors.white54,
+              color: active ? _accentColor : Colors.white.withValues(alpha: 0.78),
               fontSize: 10.5,
               fontWeight: active ? FontWeight.bold : FontWeight.w500,
             ),
@@ -2356,7 +2404,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         content: TextField(
           controller: ctrl, autofocus: true, style: const TextStyle(color: Colors.white),
           decoration: const InputDecoration(
-            hintText: 'New name', hintStyle: TextStyle(color: Color(0xFF666680)),
+            hintText: 'New name', hintStyle: TextStyle(color: Color(0xFF94A3B8)),
             enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2A2A4E))),
             focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF818CF8))),
           ),
@@ -2503,7 +2551,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         style: const TextStyle(color: Colors.white, fontSize: 14),
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(color: Color(0xFF666680)),
+          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
           enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2A2A4E))),
           focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF818CF8))),
         ),
@@ -3028,7 +3076,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     return ListTile(
       leading: Icon(icon, color: const Color(0xFF818CF8), size: 22),
       title: Text(label, style: const TextStyle(color: Colors.white, fontSize: 14)),
-      trailing: const Icon(Icons.chevron_right, color: Color(0xFF666680), size: 20),
+      trailing: const Icon(Icons.chevron_right, color: Color(0xFF94A3B8), size: 20),
       onTap: onTap,
     );
   }
@@ -3430,7 +3478,7 @@ class _MusicQueueSheetState extends State<MusicQueueSheet> {
           style: const TextStyle(color: Colors.white),
           decoration: const InputDecoration(
             hintText: 'Playlist name',
-            hintStyle: TextStyle(color: Color(0xFF666680)),
+            hintStyle: TextStyle(color: Color(0xFF94A3B8)),
             enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2A2A4E))),
             focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF818CF8))),
           ),
