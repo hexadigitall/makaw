@@ -2129,9 +2129,30 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
 
   // ─── Media Sniffer & Downloads ───────────────────────────────────────────────
 
+  static const _incognitoSaveNotice = 'Saving files is unavailable in Incognito.';
+
+  /// The existing file writers are public. Do not route private data to them
+  /// until there is a private store. The initiating tab is never inferred from
+  /// the current selection after a callback or dialog.
+  bool _canSaveBrowserFiles(BrowserTab source) {
+    if (!mounted || !_browserTabs.any((tab) => identical(tab, source))) {
+      return false;
+    }
+    if (source.incognito) {
+      if (_activeBrowserTabId == source.id) _showToast(_incognitoSaveNotice);
+      return false;
+    }
+    return true;
+  }
+
   /// Intercepts file download requests, checks if the file has already been downloaded,
   /// and prompts the user with "Download again?" so they can cancel if triggered by error.
-  Future<void> _handleDownloadRequest(String url, {String? filename}) async {
+  Future<void> _handleDownloadRequest(
+    String url, {
+    required BrowserTab source,
+    String? filename,
+  }) async {
+    if (!_canSaveBrowserFiles(source)) return;
     final mgr = _downloadManager;
     if (mgr == null) return;
 
@@ -2162,7 +2183,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         ),
       );
 
-      if (shouldDownload != true) {
+      if (shouldDownload != true || !_canSaveBrowserFiles(source)) {
         return;
       }
 
@@ -2356,9 +2377,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     );
   }
 
-  void _showMediaSnifferPage() {
-    if (_pendingMedia.isEmpty) return;
-    final items = List<MediaItem>.from(_pendingMedia);
+  void _showMediaSnifferPage(BrowserTab source) {
+    if (!_canSaveBrowserFiles(source)) return;
+    final sourceMedia = _tabMedia[source.id];
+    if (sourceMedia == null || sourceMedia.isEmpty) return;
+    final items = List<MediaItem>.from(sourceMedia);
 
     showModalBottomSheet(
       context: context,
@@ -2371,26 +2394,28 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         items: items,
         showToast: _showToast,
         onDownload: (item) {
-          _handleDownloadRequest(item.url, filename: item.url.split('/').last.split('?').first);
+          _handleDownloadRequest(item.url, source: source, filename: item.url.split('/').last.split('?').first);
           setState(() {});
         },
         onDownloadAll: (items) async {
           for (final item in items) {
-            await _handleDownloadRequest(item.url, filename: item.url.split('/').last.split('?').first);
-            _pendingMedia.removeWhere((m) => m.url == item.url);
+            if (!_canSaveBrowserFiles(source)) return;
+            await _handleDownloadRequest(item.url, source: source, filename: item.url.split('/').last.split('?').first);
+            sourceMedia.removeWhere((m) => m.url == item.url);
           }
-          setState(() {});
+          if (mounted) setState(() {});
         },
         onClear: () {
-          _pendingMedia.clear();
+          sourceMedia.clear();
           setState(() {});
         },
         onDelete: (item) {
-          _pendingMedia.removeWhere((m) => m.url == item.url);
+          sourceMedia.removeWhere((m) => m.url == item.url);
           _tabSuppressedMedia.add(item.url);
           setState(() {});
         },
         onStitch: (item) async {
+          if (!_canSaveBrowserFiles(source)) return;
           final segs = item.segments ?? const [];
           if (segs.isEmpty) {
             _showToast('No stream segments to stitch');
@@ -2408,10 +2433,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           }
         },
         onRename: (oldItem, newName) {
-          final idx = _pendingMedia.indexWhere((m) => m.url == oldItem.url);
+          final idx = sourceMedia.indexWhere((m) => m.url == oldItem.url);
           if (idx >= 0) {
-            final old = _pendingMedia[idx];
-            _pendingMedia[idx] = MediaItem(url: old.url, type: old.type, title: newName, formats: old.formats);
+            final old = sourceMedia[idx];
+            sourceMedia[idx] = MediaItem(url: old.url, type: old.type, title: newName, formats: old.formats);
             setState(() {});
           }
         },
@@ -5324,7 +5349,7 @@ TappableIcon(
             onMenu: _showEllipsisMenu,
             onStop: () => _activeWebview?.stopLoading(),
             onReload: _retryActiveTab,
-            onMediaTap: _showMediaSnifferPage,
+            onMediaTap: () => _showMediaSnifferPage(tab),
             onAi: _showBrowserAiMode,
             showCaptchaNote: _isGoogleCaptchaUrl(tab.url),
             child: Stack(
@@ -5885,7 +5910,7 @@ TappableIcon(
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          'Now you can browse privately. Other people who use this device won\'t see your activity. Downloads and bookmarks will still be saved on your device.',
+                          '$_incognitoSaveNotice Bookmarks you add are still saved on this device.',
                           style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 14, height: 1.5),
                         ),
                         const SizedBox(height: 24),
@@ -6998,36 +7023,38 @@ TappableIcon(
           } catch (_) {}
         });
 
-        ctrl.addJavaScriptHandler(handlerName: 'MakawMediaSnifferChannel', callback: (args) {
-          if (!view.isCurrent) return;
-          try {
-            final data = args.isNotEmpty && args[0] is List ? List<Map<String, dynamic>>.from(args[0]) : [];
-            final list = _tabMedia.putIfAbsent(tab.id, () => []);
-            for (final item in data) {
-              final url = item['url'] as String? ?? '';
-              final type = item['type'] as String? ?? '';
-              final title = item['title'] as String? ?? '';
-              final rawFormats = item['formats'] as List? ?? [];
-              final formats = rawFormats.map((f) {
-                final fm = f as Map<String, dynamic>;
-                return MediaFormat(
-                  label: fm['label'] as String? ?? '',
-                  url: fm['url'] as String? ?? '',
-                  mimeType: fm['mimeType'] as String? ?? '',
-                  height: fm['height'] as int?,
-                  bitrate: fm['bitrate'] as int?,
-                );
-              }).toList();
-              if (url.isNotEmpty && type.isNotEmpty) {
-                final exists = list.any((m) => m.url == url);
-                if (!exists) {
-                  list.add(MediaItem(url: url, type: type, title: title, formats: formats));
+        if (!tab.incognito) {
+          ctrl.addJavaScriptHandler(handlerName: 'MakawMediaSnifferChannel', callback: (args) {
+            if (!view.isCurrent) return;
+            try {
+              final data = args.isNotEmpty && args[0] is List ? List<Map<String, dynamic>>.from(args[0]) : [];
+              final list = _tabMedia.putIfAbsent(tab.id, () => []);
+              for (final item in data) {
+                final url = item['url'] as String? ?? '';
+                final type = item['type'] as String? ?? '';
+                final title = item['title'] as String? ?? '';
+                final rawFormats = item['formats'] as List? ?? [];
+                final formats = rawFormats.map((f) {
+                  final fm = f as Map<String, dynamic>;
+                  return MediaFormat(
+                    label: fm['label'] as String? ?? '',
+                    url: fm['url'] as String? ?? '',
+                    mimeType: fm['mimeType'] as String? ?? '',
+                    height: fm['height'] as int?,
+                    bitrate: fm['bitrate'] as int?,
+                  );
+                }).toList();
+                if (url.isNotEmpty && type.isNotEmpty) {
+                  final exists = list.any((m) => m.url == url);
+                  if (!exists) {
+                    list.add(MediaItem(url: url, type: type, title: title, formats: formats));
+                  }
                 }
               }
-            }
-            if (data.isNotEmpty) setState(() {});
-          } catch (_) {}
-        });
+              if (data.isNotEmpty) setState(() {});
+            } catch (_) {}
+          });
+        }
         ctrl.addJavaScriptHandler(handlerName: 'MakawFilePickerChannel', callback: (args) async {
           if (!inFront()) return [];
           final current = view.checkpoint();
@@ -7056,35 +7083,37 @@ TappableIcon(
           }
           return [];
         });
-        ctrl.addJavaScriptHandler(handlerName: 'MakawDownloadChannel', callback: (args) {
-          if (!view.isCurrent) return;
-          try {
-            final data = args.isNotEmpty && args[0] is String ? jsonDecode(args[0] as String) as Map<String, dynamic> : {};
-            final url = data['url'] as String? ?? '';
-            final filename = data['filename'] as String? ?? '';
-            if (url.isNotEmpty) {
-              final ext = url.split('?')[0].split('#')[0].split('.').last.toLowerCase();
-              String type;
-              if (['mp4','webm','mkv','avi','mov','flv','wmv','m3u8','mpd','ts'].contains(ext)) {
-                type = 'video';
-              } else if (['mp3','wav','flac','ogg','aac','m4a','opus'].contains(ext)) {
-                type = 'audio';
-              } else if (['jpg','jpeg','png','gif','webp','bmp','svg','ico','avif'].contains(ext)) {
-                type = 'image';
-              } else if (['pdf','epub','doc','docx','odt','rtf','pages','xls','xlsx','ppt','pptx','txt','csv'].contains(ext)) {
-                type = 'document';
-              } else {
-                type = 'other';
+        if (!tab.incognito) {
+          ctrl.addJavaScriptHandler(handlerName: 'MakawDownloadChannel', callback: (args) {
+            if (!view.isCurrent) return;
+            try {
+              final data = args.isNotEmpty && args[0] is String ? jsonDecode(args[0] as String) as Map<String, dynamic> : {};
+              final url = data['url'] as String? ?? '';
+              final filename = data['filename'] as String? ?? '';
+              if (url.isNotEmpty) {
+                final ext = url.split('?')[0].split('#')[0].split('.').last.toLowerCase();
+                String type;
+                if (['mp4','webm','mkv','avi','mov','flv','wmv','m3u8','mpd','ts'].contains(ext)) {
+                  type = 'video';
+                } else if (['mp3','wav','flac','ogg','aac','m4a','opus'].contains(ext)) {
+                  type = 'audio';
+                } else if (['jpg','jpeg','png','gif','webp','bmp','svg','ico','avif'].contains(ext)) {
+                  type = 'image';
+                } else if (['pdf','epub','doc','docx','odt','rtf','pages','xls','xlsx','ppt','pptx','txt','csv'].contains(ext)) {
+                  type = 'document';
+                } else {
+                  type = 'other';
+                }
+                final list = _tabMedia.putIfAbsent(tab.id, () => []);
+                final exists = list.any((m) => m.url == url);
+                if (!exists) {
+                  list.add(MediaItem(url: url, type: type, title: filename));
+                  setState(() {});
+                }
               }
-              final list = _tabMedia.putIfAbsent(tab.id, () => []);
-              final exists = list.any((m) => m.url == url);
-              if (!exists) {
-                list.add(MediaItem(url: url, type: type, title: filename));
-                setState(() {});
-              }
-            }
-          } catch (_) {}
-        });
+            } catch (_) {}
+          });
+        }
         ctrl.addJavaScriptHandler(handlerName: 'popupBlocked', callback: (args) {
           if (!inFront()) return;
           final now = DateTime.now();
@@ -7114,7 +7143,12 @@ TappableIcon(
         });
       },
       onLongPressHitTestResult: (ctrl, hitTestResult) {
-        if (inFront()) handleWebLongPress(context, hitTestResult);
+        if (!inFront()) return;
+        if (hitTestResult.type == InAppWebViewHitTestResultType.IMAGE_TYPE &&
+            (hitTestResult.extra?.isNotEmpty ?? false) &&
+            _canSaveBrowserFiles(tab)) {
+          handleWebLongPress(context, hitTestResult);
+        }
       },
       shouldOverrideUrlLoading: (ctrl, navAction) async {
         if (!view.isCurrent) return NavigationActionPolicy.CANCEL;
@@ -7277,7 +7311,7 @@ TappableIcon(
         }
         _injectPasswordScripts(ctrl, url.toString());
         _injectFilePickerScript(ctrl);
-        if (!skipBlocker) {
+        if (!skipBlocker && !tab.incognito) {
           _injectMediaSnifferScript(ctrl);
           _injectDownloadInterceptorScript(ctrl);
         }
@@ -7291,7 +7325,7 @@ TappableIcon(
           final uriPath = downloadStartRequest.url.uriValue.path;
           filename = uriPath.split('/').lastWhere((s) => s.isNotEmpty, orElse: () => 'download');
         }
-        await _handleDownloadRequest(fileUrl, filename: filename);
+        await _handleDownloadRequest(fileUrl, source: tab, filename: filename);
       },
       onProgressChanged: (ctrl, progress) {
         if (!view.isCurrent) return;
@@ -8292,6 +8326,11 @@ try {
   // ─── Sniffer Tab ────────────────────────────────────────────────────────────
 
   Widget _buildSnifferTab() {
+    final source = _activeBrowserTab;
+    if (source.incognito) {
+      return const Center(child: Text(_incognitoSaveNotice));
+    }
+    final items = _tabMedia[source.id] ?? <MediaItem>[];
     return Column(
       children: [
         Container(
@@ -8303,14 +8342,14 @@ try {
               SizedBox(width: 8),
               Text('Media Detector', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               Spacer(),
-              if (_pendingMedia.isNotEmpty) ...[
+              if (items.isNotEmpty) ...[
                 TextButton(
-                  onPressed: _showMediaSnifferPage,
-                  child: Text('Download All (${_pendingMedia.length})', style: TextStyle(fontSize: 12)),
+                  onPressed: () => _showMediaSnifferPage(source),
+                  child: Text('Download All (${items.length})', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(padding: EdgeInsets.symmetric(horizontal: 8), minimumSize: Size(0, 28)),
                 ),
                 TextButton(
-                  onPressed: () => setState(() => _pendingMedia.clear()),
+                  onPressed: () => setState(() => items.clear()),
                   child: Text('Clear', style: TextStyle(fontSize: 12, color: Colors.red)),
                   style: TextButton.styleFrom(padding: EdgeInsets.symmetric(horizontal: 8), minimumSize: Size(0, 28)),
                 ),
@@ -8319,7 +8358,7 @@ try {
           ),
         ),
         Expanded(
-          child: _pendingMedia.isEmpty
+          child: items.isEmpty
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -8333,9 +8372,9 @@ try {
                   ),
                 )
               : ListView.builder(
-                  itemCount: _pendingMedia.length,
+                  itemCount: items.length,
                   itemBuilder: (ctx, i) {
-                    final item = _pendingMedia[i];
+                    final item = items[i];
                     return Card(
                       color: kSurfaceElevated,
                       margin: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -8371,7 +8410,7 @@ try {
                                     IconButton(
                                       icon: Icon(Icons.download, size: 18, color: Colors.cyan),
                                       onPressed: () {
-                                        _handleDownloadRequest(item.url, filename: item.url.split('/').last.split('?').first);
+                                        _handleDownloadRequest(item.url, source: source, filename: item.url.split('/').last.split('?').first);
                                       },
                                       tooltip: 'Download original',
                                     ),
@@ -8392,7 +8431,7 @@ try {
                                 children: item.formats.map((f) {
                                   return InkWell(
                                     onTap: () {
-                                      _handleDownloadRequest(f.url, filename: f.url.split('/').last.split('?').first);
+                                      _handleDownloadRequest(f.url, source: source, filename: f.url.split('/').last.split('?').first);
                                     },
                                     child: Container(
                                       padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
