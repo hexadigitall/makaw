@@ -500,7 +500,7 @@ class _MakawDesktopIdeScreenState extends State<MakawDesktopIdeScreen> {
     final dir = await MakawFolderPicker.pickDirectory(
       context,
       title: 'Open Folder in Code Studio',
-      initialPath: _project.directory.path,
+      initialPath: widget.project.directory.path,
     );
     if (dir == null || !mounted) return;
     setState(() => _previewUrl = 'file://$dir');
