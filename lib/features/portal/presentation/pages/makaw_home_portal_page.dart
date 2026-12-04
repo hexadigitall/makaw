@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/widgets/responsive.dart';
 import '../../../../core/widgets/adaptive_container.dart';
 import '../../domain/launcher_item.dart';
@@ -45,15 +46,17 @@ class MakawHomePortalPage extends StatelessWidget {
     this.workspaceBar,
   }) : super(key: key);
 
-  static const _bg = Color(0xFF0F172A);
-  static const _surface = Color(0xFF1E293B);
-  static const _surfaceHigh = Color(0xFF334155);
+  static _PortalPalette _paletteOf(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return isDark ? _PortalPalette.dark : _PortalPalette.light;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
     final bottomPad = MediaQuery.of(context).padding.bottom;
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: palette.bg,
       body: SafeArea(
         bottom: false,
         child: AdaptiveContainer(
@@ -66,8 +69,8 @@ class MakawHomePortalPage extends StatelessWidget {
               (Responsive.isMobile(context) ? 16 : 24) + bottomPad,
             ),
             child: Responsive.isDesktop(context)
-                ? _buildDesktopLayout(context)
-                : _buildMobileLayout(context),
+                ? _buildDesktopLayout(context, palette)
+                : _buildMobileLayout(context, palette),
           ),
         ),
       ),
@@ -75,7 +78,7 @@ class MakawHomePortalPage extends StatelessWidget {
   }
 
   // ─── Top bar: identity + search + AI ──────────────────────────────────────
-  Widget _buildTopBar(BuildContext context) {
+  Widget _buildTopBar(BuildContext context, _PortalPalette palette) {
     final isDesktop = Responsive.isDesktop(context);
     return Row(
       children: [
@@ -95,12 +98,12 @@ class MakawHomePortalPage extends StatelessWidget {
             fontFamily: 'Outfit',
             fontSize: isDesktop ? 24 : 20,
             fontWeight: FontWeight.bold,
-            color: Colors.white,
+            color: palette.textPrimary,
             letterSpacing: -0.3,
           ),
         ),
         const SizedBox(width: 16),
-        Expanded(child: _buildUniversalSearchBar(context)),
+        Expanded(child: _buildUniversalSearchBar(context, palette)),
         const SizedBox(width: 8),
         _TopBarAction(
           icon: Icons.auto_awesome,
@@ -118,9 +121,9 @@ class MakawHomePortalPage extends StatelessWidget {
     );
   }
 
-  Widget _buildUniversalSearchBar(BuildContext context) {
+  Widget _buildUniversalSearchBar(BuildContext context, _PortalPalette palette) {
     return Material(
-      color: _surface,
+      color: palette.surface,
       borderRadius: BorderRadius.circular(24),
       child: InkWell(
         onTap: onOpenSearch,
@@ -130,19 +133,18 @@ class MakawHomePortalPage extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: Colors.white.withOpacity(0.08)),
+            border: Border.all(color: palette.border),
           ),
           child: Row(
             children: [
-              const Icon(Icons.search, color: Colors.white54, size: 18),
+              Icon(Icons.search, color: palette.textMuted, size: 18),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'Search tools, files, and folders',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      color: Colors.white.withOpacity(0.38), fontSize: 13),
+                  style: TextStyle(color: palette.textSubtle, fontSize: 13),
                 ),
               ),
             ],
@@ -153,17 +155,17 @@ class MakawHomePortalPage extends StatelessWidget {
   }
 
   // ─── Desktop / tablet layout ──────────────────────────────────────────────
-  Widget _buildDesktopLayout(BuildContext context) {
+  Widget _buildDesktopLayout(BuildContext context, _PortalPalette palette) {
     final isWide = Responsive.isDesktop(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 4),
-        _buildTopBar(context),
+        _buildTopBar(context, palette),
         const SizedBox(height: 20),
         Text(
           'Browse · Build · Create — one workspace for the entire Makaw ecosystem.',
-          style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 13),
+          style: TextStyle(color: palette.textMuted, fontSize: 13),
         ),
         const SizedBox(height: 22),
         if (continueItems.isNotEmpty) ...[
@@ -181,13 +183,13 @@ class MakawHomePortalPage extends StatelessWidget {
           children: [
             Expanded(
               flex: 5,
-              child: _buildLauncherHub(context, desktopColumns: isWide ? 4 : 3),
+              child: _buildLauncherHub(context, palette, desktopColumns: isWide ? 4 : 3),
             ),
             const SizedBox(width: 20),
             Expanded(
               flex: 3,
               child: recentItems.isNotEmpty
-                  ? _buildRecentSection(context)
+                  ? _buildRecentSection(context, palette)
                   : const SizedBox.shrink(),
             ),
           ],
@@ -198,11 +200,11 @@ class MakawHomePortalPage extends StatelessWidget {
   }
 
   // ─── Mobile layout ────────────────────────────────────────────────────────
-  Widget _buildMobileLayout(BuildContext context) {
+  Widget _buildMobileLayout(BuildContext context, _PortalPalette palette) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildTopBar(context),
+        _buildTopBar(context, palette),
         const SizedBox(height: 18),
         if (continueItems.isNotEmpty) ...[
           _buildContinueSection(context),
@@ -214,10 +216,10 @@ class MakawHomePortalPage extends StatelessWidget {
         ],
         _buildQuickActions(context),
         const SizedBox(height: 16),
-        _buildLauncherHub(context),
+        _buildLauncherHub(context, palette),
         if (recentItems.isNotEmpty) ...[
           const SizedBox(height: 16),
-          _buildRecentSection(context),
+          _buildRecentSection(context, palette),
         ],
         if (workspaceBar != null) ...[
           const SizedBox(height: 16),
@@ -274,11 +276,12 @@ class MakawHomePortalPage extends StatelessWidget {
 
   // ─── Quick actions ────────────────────────────────────────────────────────
   Widget _buildQuickActions(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final actions = <_QuickAction>[
-      _QuickAction('New Tab', Icons.add_rounded, const Color(0xFF38BDF8), onNewTab),
-      _QuickAction('Search', Icons.travel_explore, const Color(0xFFA78BFA), onOpenSearch),
-      _QuickAction('Files', Icons.folder_outlined, const Color(0xFF34D399), () => onNavigate('files')),
-      _QuickAction('Media', Icons.play_arrow_rounded, const Color(0xFFF87171), () => onNavigate('media')),
+      _QuickAction('New Tab', Icons.add_rounded, isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7), onNewTab),
+      _QuickAction('Search', Icons.travel_explore, isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED), onOpenSearch),
+      _QuickAction('Files', Icons.folder_outlined, isDark ? const Color(0xFF34D399) : const Color(0xFF059669), () => onNavigate('files')),
+      _QuickAction('Media', Icons.play_arrow_rounded, isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626), () => onNavigate('media')),
     ];
     return Row(
       children: [
@@ -291,7 +294,7 @@ class MakawHomePortalPage extends StatelessWidget {
   }
 
   // ─── Apps (launcher) ──────────────────────────────────────────────────────
-  Widget _buildLauncherHub(BuildContext context, {int? desktopColumns}) {
+  Widget _buildLauncherHub(BuildContext context, _PortalPalette palette, {int? desktopColumns}) {
     final launcherItems = _launcherItems(context);
     final isDesktop = Responsive.isDesktop(context);
     final columns = isDesktop ? (desktopColumns ?? 3) : 4;
@@ -301,14 +304,14 @@ class MakawHomePortalPage extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
       decoration: BoxDecoration(
-        color: _surface,
+        color: palette.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withOpacity(0.05)),
+        border: Border.all(color: palette.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _SectionHeader(title: 'Apps', icon: Icons.apps_rounded),
+          const _SectionHeader(title: 'Apps', icon: Icons.apps_rounded),
           const SizedBox(height: 12),
           GridView.count(
             shrinkWrap: true,
@@ -318,7 +321,7 @@ class MakawHomePortalPage extends StatelessWidget {
             crossAxisSpacing: 10,
             childAspectRatio: 0.92,
             children: launcherItems
-                .map((item) => _buildGridTile(context, item, tileSize, iconSize))
+                .map((item) => _buildGridTile(context, palette, item, tileSize, iconSize))
                 .toList(),
           ),
         ],
@@ -327,60 +330,66 @@ class MakawHomePortalPage extends StatelessWidget {
   }
 
   List<LauncherItem> _launcherItems(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return [
       LauncherItem(
         title: 'Code Studio',
         icon: Icons.code_rounded,
-        accentColor: const Color(0xFF818CF8),
+        accentColor: isDark ? const Color(0xFF818CF8) : const Color(0xFF4F46E5),
         onTap: () => onOpenEcosystem('code_studio'),
       ),
       LauncherItem(
         title: 'Terminal',
         icon: Icons.terminal_rounded,
-        accentColor: const Color(0xFF22D3EE),
+        accentColor: isDark ? const Color(0xFF22D3EE) : const Color(0xFF0891B2),
         onTap: () => onOpenEcosystem('terminal'),
       ),
       LauncherItem(
         title: 'Documents',
         icon: Icons.edit_document,
-        accentColor: const Color(0xFFFBBF24),
+        accentColor: isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
         onTap: () => onOpenEcosystem('documents'),
       ),
       LauncherItem(
         title: 'Media Hub',
         icon: Icons.video_collection_outlined,
-        accentColor: const Color(0xFFF87171),
+        accentColor: isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
         onTap: () => onOpenEcosystem('media'),
       ),
       LauncherItem(
         title: 'Web Browser',
         icon: Icons.language_rounded,
-        accentColor: const Color(0xFF00A7C2),
+        accentColor: isDark ? const Color(0xFF00A7C2) : const Color(0xFF0284C7),
         onTap: () => onOpenEcosystem('browser'),
       ),
       LauncherItem(
         title: 'Files',
         icon: Icons.folder_outlined,
-        accentColor: const Color(0xFF34D399),
+        accentColor: isDark ? const Color(0xFF34D399) : const Color(0xFF059669),
         onTap: () => onOpenEcosystem('files'),
       ),
       LauncherItem(
         title: 'History',
         icon: Icons.history_rounded,
-        accentColor: const Color(0xFF94A3B8),
+        accentColor: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
         onTap: () => onNavigate('history'),
       ),
       LauncherItem(
         title: 'Settings',
         icon: Icons.settings_outlined,
-        accentColor: const Color(0xFF94A3B8),
+        accentColor: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
         onTap: () => onNavigate('settings'),
       ),
     ];
   }
 
   Widget _buildGridTile(
-      BuildContext context, LauncherItem item, double tileSize, double iconSize) {
+    BuildContext context,
+    _PortalPalette palette,
+    LauncherItem item,
+    double tileSize,
+    double iconSize,
+  ) {
     return InkWell(
       onTap: item.onTap,
       borderRadius: BorderRadius.circular(14),
@@ -392,7 +401,7 @@ class MakawHomePortalPage extends StatelessWidget {
             width: tileSize,
             height: tileSize,
             decoration: BoxDecoration(
-              color: _surfaceHigh,
+              color: palette.surfaceHigh,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Icon(item.icon, color: item.accentColor, size: iconSize),
@@ -404,7 +413,7 @@ class MakawHomePortalPage extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: Colors.white70,
+              color: palette.textSecondary,
               fontSize: Responsive.isDesktop(context) ? 12 : 11,
               fontWeight: FontWeight.w500,
             ),
@@ -415,14 +424,14 @@ class MakawHomePortalPage extends StatelessWidget {
   }
 
   // ─── Recent ───────────────────────────────────────────────────────────────
-  Widget _buildRecentSection(BuildContext context) {
+  Widget _buildRecentSection(BuildContext context, _PortalPalette palette) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
       decoration: BoxDecoration(
-        color: _surface,
+        color: palette.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withOpacity(0.05)),
+        border: Border.all(color: palette.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -444,6 +453,54 @@ class MakawHomePortalPage extends StatelessWidget {
   }
 }
 
+class _PortalPalette {
+  final Color bg;
+  final Color surface;
+  final Color surfaceHigh;
+  final Color border;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textMuted;
+  final Color textSubtle;
+  final Color chipBg;
+
+  const _PortalPalette({
+    required this.bg,
+    required this.surface,
+    required this.surfaceHigh,
+    required this.border,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textMuted,
+    required this.textSubtle,
+    required this.chipBg,
+  });
+
+  static final dark = _PortalPalette(
+    bg: const Color(0xFF0F172A),
+    surface: MakawTheme.darkSurface,
+    surfaceHigh: const Color(0xFF334155),
+    border: Colors.white.withValues(alpha: 0.06),
+    textPrimary: Colors.white,
+    textSecondary: const Color(0xFFE2E8F0),
+    textMuted: const Color(0xFF94A3B8),
+    textSubtle: Colors.white54,
+    chipBg: Colors.white.withValues(alpha: 0.08),
+  );
+
+  static final light = _PortalPalette(
+    bg: MakawTheme.lightBg,
+    surface: MakawTheme.lightSurface,
+    surfaceHigh: const Color(0xFFE2E8F0),
+    border: const Color(0xFFE2E8F0),
+    textPrimary: const Color(0xFF0F172A),
+    textSecondary: const Color(0xFF1E293B),
+    textMuted: const Color(0xFF475569),
+    textSubtle: const Color(0xFF64748B),
+    chipBg: const Color(0xFFE2E8F0),
+  );
+}
+
 class _SectionHeader extends StatelessWidget {
   final String title;
   final IconData icon;
@@ -452,14 +509,15 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = MakawHomePortalPage._paletteOf(context);
     return Row(
       children: [
-        Icon(icon, size: 15, color: const Color(0xFF94A3B8)),
+        Icon(icon, size: 15, color: palette.textMuted),
         const SizedBox(width: 6),
         Text(
           title,
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: palette.textPrimary,
             fontSize: 13,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.2,
@@ -474,13 +532,13 @@ class _SectionHeader extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: const [
-                  Icon(Icons.close, size: 12, color: Color(0xFF94A3B8)),
-                  SizedBox(width: 3),
+                children: [
+                  Icon(Icons.close, size: 12, color: palette.textMuted),
+                  const SizedBox(width: 3),
                   Text(
                     'Clear',
                     style: TextStyle(
-                      color: Color(0xFF94A3B8),
+                      color: palette.textMuted,
                       fontSize: 11,
                       fontWeight: FontWeight.w500,
                     ),
@@ -502,6 +560,7 @@ class _ActivityTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = MakawHomePortalPage._paletteOf(context);
     final title = item.title.trim().isEmpty ? 'Untitled' : item.title;
     final dismissCallback = onDismiss ?? item.onDismiss;
 
@@ -511,7 +570,7 @@ class _ActivityTile extends StatelessWidget {
       decoration: elevated
           ? BoxDecoration(
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white.withOpacity(0.06)),
+              border: Border.all(color: palette.border),
             )
           : null,
       child: Row(
@@ -520,7 +579,7 @@ class _ActivityTile extends StatelessWidget {
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-              color: item.accent.withOpacity(0.14),
+              color: item.accent.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Icon(item.icon, size: 18, color: item.accent),
@@ -535,8 +594,8 @@ class _ActivityTile extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      color: Colors.white,
+                  style: TextStyle(
+                      color: palette.textPrimary,
                       fontSize: 13,
                       fontWeight: FontWeight.w600),
                 ),
@@ -545,8 +604,7 @@ class _ActivityTile extends StatelessWidget {
                   item.subtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      color: Color(0xFF94A3B8), fontSize: 11),
+                  style: TextStyle(color: palette.textMuted, fontSize: 11),
                 ),
               ],
             ),
@@ -559,21 +617,21 @@ class _ActivityTile extends StatelessWidget {
               child: Container(
                 padding: const EdgeInsets.all(5),
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.08),
+                  color: palette.chipBg,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.close, size: 13, color: Colors.white70),
+                child: Icon(Icons.close, size: 13, color: palette.textSecondary),
               ),
             ),
           ] else ...[
-            const Icon(Icons.chevron_right, size: 18, color: Color(0xFF64748B)),
+            Icon(Icons.chevron_right, size: 18, color: palette.textSubtle),
           ],
         ],
       ),
     );
 
     final card = Material(
-      color: elevated ? const Color(0xFF1E293B) : Colors.transparent,
+      color: elevated ? palette.surface : Colors.transparent,
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: item.onTap,
@@ -597,7 +655,7 @@ class _ActivityTile extends StatelessWidget {
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 16),
         decoration: BoxDecoration(
-          color: Colors.redAccent.withOpacity(0.85),
+          color: Colors.redAccent.withValues(alpha: 0.85),
           borderRadius: BorderRadius.circular(14),
         ),
         child: const Icon(Icons.delete_outline, color: Colors.white, size: 20),
@@ -606,7 +664,7 @@ class _ActivityTile extends StatelessWidget {
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 16),
         decoration: BoxDecoration(
-          color: Colors.redAccent.withOpacity(0.85),
+          color: Colors.redAccent.withValues(alpha: 0.85),
           borderRadius: BorderRadius.circular(14),
         ),
         child: const Icon(Icons.delete_outline, color: Colors.white, size: 20),
@@ -631,8 +689,9 @@ class _QuickActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = MakawHomePortalPage._paletteOf(context);
     return Material(
-      color: const Color(0xFF1E293B),
+      color: palette.surface,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: action.onTap,
@@ -641,7 +700,7 @@ class _QuickActionButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withOpacity(0.05)),
+            border: Border.all(color: palette.border),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -650,8 +709,8 @@ class _QuickActionButton extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 action.label,
-                style: const TextStyle(
-                    color: Colors.white70,
+                style: TextStyle(
+                    color: palette.textSecondary,
                     fontSize: 11,
                     fontWeight: FontWeight.w600),
               ),
@@ -677,6 +736,7 @@ class _TopBarAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = MakawHomePortalPage._paletteOf(context);
     return Tooltip(
       message: tooltip,
       child: Material(
@@ -689,16 +749,18 @@ class _TopBarAction extends StatelessWidget {
             height: 40,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(20),
-              color: gradient ? null : const Color(0xFF1E293B),
+              color: gradient ? null : palette.surface,
               gradient: gradient
                   ? const LinearGradient(
                       colors: [Color(0xFF3B82F6), Color(0xFF8B5CF6)])
                   : null,
-              border: gradient
-                  ? null
-                  : Border.all(color: Colors.white.withOpacity(0.06)),
+              border: gradient ? null : Border.all(color: palette.border),
             ),
-            child: Icon(icon, size: 19, color: Colors.white),
+            child: Icon(
+              icon,
+              size: 19,
+              color: gradient ? Colors.white : palette.textPrimary,
+            ),
           ),
         ),
       ),

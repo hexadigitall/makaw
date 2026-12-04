@@ -420,18 +420,46 @@ class MakawApp extends ConsumerStatefulWidget {
 }
 
 class _MakawAppState extends ConsumerState<MakawApp> with WidgetsBindingObserver {
+  static const String _themePrefKey = 'app_theme_mode';
   String _themeMode = 'system';
+  final ValueNotifier<String> _themeModeNotifier = ValueNotifier<String>('system');
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _updateSystemUi(_effectiveBrightness());
+    _loadSavedThemeMode();
+  }
+
+  Future<void> _loadSavedThemeMode() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_themePrefKey);
+      if (saved != null &&
+          (saved == 'system' || saved == 'light' || saved == 'dark') &&
+          mounted &&
+          saved != _themeMode) {
+        setState(() {
+          _themeMode = saved;
+          _themeModeNotifier.value = saved;
+        });
+        _updateSystemUi(_effectiveBrightness());
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistThemeMode(String mode) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_themePrefKey, mode);
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _themeModeNotifier.dispose();
     super.dispose();
   }
 
@@ -457,12 +485,16 @@ class _MakawAppState extends ConsumerState<MakawApp> with WidgetsBindingObserver
   }
 
   void setThemeMode(String mode) {
-    setState(() => _themeMode = mode);
+    setState(() {
+      _themeMode = mode;
+      _themeModeNotifier.value = mode;
+    });
     _updateSystemUi(_effectiveBrightness());
+    unawaited(_persistThemeMode(mode));
   }
 
   void _updateSystemUi(Brightness brightness) {
-    final navColor = brightness == Brightness.light ? const Color(0xFFF1F5F9) : kSurfaceBase;
+    final navColor = brightness == Brightness.light ? MakawTheme.lightBg : kSurfaceBase;
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       systemNavigationBarColor: navColor,
       systemNavigationBarIconBrightness: brightness == Brightness.light ? Brightness.dark : Brightness.light,
@@ -485,6 +517,7 @@ class _MakawAppState extends ConsumerState<MakawApp> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     return ShadApp.custom(
       themeMode: _themeModeValue,
+      theme: MakawTheme.lightTheme,
       darkTheme: MakawTheme.darkTheme,
       appBuilder: (_) {
         return MaterialApp(
@@ -492,52 +525,13 @@ class _MakawAppState extends ConsumerState<MakawApp> with WidgetsBindingObserver
           title: 'Makaw',
           debugShowCheckedModeBanner: false,
           themeMode: _themeModeValue,
-          theme: ThemeData.light().copyWith(
-            scaffoldBackgroundColor: Color(0xFFF1F5F9),
-            primaryColor: Color(0xFFE2E8F0),
-            colorScheme: ColorScheme.light(
-              primary: Color(0xFF6366F1),
-              secondary: kPrimaryBlue,
-              surface: Color(0xFFFFFFFF),
-            ),
-            cardColor: Color(0xFFF8FAFC),
-            appBarTheme: AppBarTheme(backgroundColor: Color(0xFFE2E8F0), foregroundColor: kSurfaceBase),
-            textTheme: TextTheme(bodyMedium: TextStyle(color: kSurfaceElevated)),
-            snackBarTheme: SnackBarThemeData(
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: const Color(0xF0141928),
-              contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
-              actionTextColor: const Color(0xFF818CF8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: const Color(0xFF818CF8).withValues(alpha: 0.35)),
-              ),
-              elevation: 8,
-            ),
+          theme: MakawTheme.materialLightTheme,
+          darkTheme: MakawTheme.materialDarkTheme,
+          home: MakawHome(
+            themeMode: _themeMode,
+            themeModeListenable: _themeModeNotifier,
+            onThemeChanged: setThemeMode,
           ),
-          darkTheme: ThemeData.dark().copyWith(
-            scaffoldBackgroundColor: kSurfaceBase,
-            primaryColor: kSurfaceElevated,
-            colorScheme: ColorScheme.dark(
-              primary: kPrimaryBlue,
-              secondary: Color(0xFF6366F1),
-              surface: kSurfaceElevated,
-            ),
-            cardColor: kSurfaceBorder,
-            appBarTheme: AppBarTheme(backgroundColor: kSurfaceElevated),
-            snackBarTheme: SnackBarThemeData(
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: const Color(0xF0141928),
-              contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
-              actionTextColor: const Color(0xFF818CF8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: const Color(0xFF818CF8).withValues(alpha: 0.35)),
-              ),
-              elevation: 8,
-            ),
-          ),
-          home: MakawHome(themeMode: _themeMode, onThemeChanged: setThemeMode),
           navigatorObservers: [_hubRouteObserver, _appRouteObserver],
           builder: (context, child) {
             return GlobalFloatingPlayerHost(
@@ -1022,8 +1016,13 @@ class MakawHome extends ConsumerStatefulWidget {
   static bool? debugForceDesktopBrowser;
 
   final String themeMode;
+  final ValueListenable<String>? themeModeListenable;
   final void Function(String mode)? onThemeChanged;
-  const MakawHome({required this.themeMode, this.onThemeChanged});
+  const MakawHome({
+    required this.themeMode,
+    this.themeModeListenable,
+    this.onThemeChanged,
+  });
   @override
   ConsumerState<MakawHome> createState() => _MakawHomeState();
 }
@@ -1236,9 +1235,24 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       case 'settings':
         return SettingsPage(
           themeMode: widget.themeMode,
+          themeModeListenable: widget.themeModeListenable,
           onThemeChanged: (m) => widget.onThemeChanged?.call(m),
           onDownloadLocationChanged: (path) {
-            if (path.isNotEmpty && mounted) setState(() => _downloadLocation = path);
+            if (path.isNotEmpty && mounted) {
+              setState(() {
+                _downloadLocation = path;
+                _cachedDownloadDir = path;
+              });
+            }
+          },
+          contentBlocker: _contentBlocker,
+          musicService: _musicService,
+          onOpenPasswords: () => _switchToView('passwords'),
+          onOpenImportData: _showImportDialog,
+          onOpenAiSettings: _showAISettings,
+          onClearCache: () {
+            MediaThumbnailService.instance.clearCache();
+            _showToast('Thumbnail cache cleared');
           },
         );
       default: return null;
@@ -1432,6 +1446,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       // also get a version-consistent User-Agent (see _resolveMobileUserAgent).
       try {
         await _resolveMobileUserAgent();
+      } catch (_) {}
+      try {
+        await _contentBlocker.loadSettings();
       } catch (_) {}
       try {
         await _loadSavedSession();
@@ -6353,21 +6370,34 @@ TappableIcon(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx2, setDlgState) {
+          final theme = Theme.of(ctx2);
+          final cs = theme.colorScheme;
+          final isDark = theme.brightness == Brightness.dark;
+          final sectionColor = isDark ? kAccentTeal : MakawTheme.brandSkyDark;
+          final mutedColor = cs.onSurface.withValues(alpha: 0.65);
+          void toggleBlocker(VoidCallback assign) {
+            assign();
+            setDlgState(() {});
+            unawaited(cb.saveSettings());
+          }
           return AlertDialog(
-            backgroundColor: kSurfaceElevated,
-            title: Text('Browser Settings', style: TextStyle(color: Colors.white, fontSize: 18)),
+            backgroundColor: cs.surface,
+            title: Text(
+              'Browser Settings',
+              style: TextStyle(color: cs.onSurface, fontSize: 18, fontWeight: FontWeight.w700),
+            ),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('General', style: TextStyle(color: kAccentTeal, fontSize: 13, fontWeight: FontWeight.w600)),
-                  SizedBox(height: 4),
+                  Text('General', style: TextStyle(color: sectionColor, fontSize: 13, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
                   ListTile(
                     dense: true,
-                    leading: Icon(Icons.lock, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), size: 20),
-                    title: Text('Passwords', style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 14)),
-                    trailing: Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), size: 20),
+                    leading: Icon(Icons.lock, color: mutedColor, size: 20),
+                    title: Text('Passwords', style: TextStyle(color: cs.onSurface, fontSize: 14)),
+                    trailing: Icon(Icons.chevron_right, color: mutedColor, size: 20),
                     onTap: () {
                       Navigator.of(ctx2).pop();
                       Navigator.of(context).push(
@@ -6379,10 +6409,15 @@ TappableIcon(
                   ),
                   ListTile(
                     dense: true,
-                    leading: Icon(Icons.folder, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), size: 20),
-                    title: Text('Download Location', style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 14)),
-                    subtitle: Text(_downloadLocation.isNotEmpty ? _downloadLocation.split('\\').last.split('/').last : (Platform.isAndroid ? 'Download' : (kIsWeb ? 'Downloads' : PlatformPaths.defaultDownloadsHint())), style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), fontSize: 11)),
-                    trailing: Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), size: 20),
+                    leading: Icon(Icons.folder, color: mutedColor, size: 20),
+                    title: Text('Download Location', style: TextStyle(color: cs.onSurface, fontSize: 14)),
+                    subtitle: Text(
+                      _downloadLocation.isNotEmpty
+                          ? _downloadLocation.split('\\').last.split('/').last
+                          : (Platform.isAndroid ? 'Download' : (kIsWeb ? 'Downloads' : PlatformPaths.defaultDownloadsHint())),
+                      style: TextStyle(color: mutedColor, fontSize: 11),
+                    ),
+                    trailing: Icon(Icons.chevron_right, color: mutedColor, size: 20),
                     onTap: () async {
                       Navigator.of(ctx2).pop();
                       final dir = await MakawFolderPicker.pickDirectory(
@@ -6401,34 +6436,34 @@ TappableIcon(
                   ),
                   ListTile(
                     dense: true,
-                    leading: Icon(Icons.file_upload, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), size: 20),
-                    title: Text('Import Data', style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 14)),
-                    trailing: Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), size: 20),
+                    leading: Icon(Icons.file_upload, color: mutedColor, size: 20),
+                    title: Text('Import Data', style: TextStyle(color: cs.onSurface, fontSize: 14)),
+                    trailing: Icon(Icons.chevron_right, color: mutedColor, size: 20),
                     onTap: () { Navigator.of(ctx2).pop(); _showImportDialog(); },
                   ),
-                  SizedBox(height: 12),
-                  Text('Content Blocking', style: TextStyle(color: kAccentTeal, fontSize: 13, fontWeight: FontWeight.w600)),
-                  SizedBox(height: 4),
-                  _buildToggleTile(setDlgState, cb, 'Ad Blocking', cb.blockAds, (v) { cb.blockAds = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Tracker Blocking', cb.blockTrackers, (v) { cb.blockTrackers = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Popup / Pop-under Blocking', cb.blockPopups, (v) { cb.blockPopups = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Malware / Crypto-miner Blocking', cb.blockMalware, (v) { cb.blockMalware = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Annoyances (cookies, overlays)', cb.blockAnnoyances, (v) { cb.blockAnnoyances = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Block Notification Spam', cb.blockNotifications, (v) { cb.blockNotifications = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Tabnabbing Protection', cb.blockTabnabbing, (v) { cb.blockTabnabbing = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Clickjacking Protection', cb.blockClickjacking, (v) { cb.blockClickjacking = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'History Hijack Protection', cb.blockHistoryHijack, (v) { cb.blockHistoryHijack = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Sticky Video Blocker', cb.blockStickyVideos, (v) { cb.blockStickyVideos = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Drive-by Download Protection', cb.blockDriveByDownloads, (v) { cb.blockDriveByDownloads = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'CLS Prevention', cb.preventCls, (v) { cb.preventCls = v; setDlgState(() {}); }),
-                  _buildToggleTile(setDlgState, cb, 'Typosquatting Protection', cb.protectTyposquatting, (v) { cb.protectTyposquatting = v; setDlgState(() {}); }),
-                  SizedBox(height: 8),
-                  Text('Changes take effect on next page load', style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), fontSize: 11)),
+                  const SizedBox(height: 12),
+                  Text('Content Blocking', style: TextStyle(color: sectionColor, fontSize: 13, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  _buildToggleTile(setDlgState, cb, 'Ad Blocking', cb.blockAds, (v) => toggleBlocker(() => cb.blockAds = v)),
+                  _buildToggleTile(setDlgState, cb, 'Tracker Blocking', cb.blockTrackers, (v) => toggleBlocker(() => cb.blockTrackers = v)),
+                  _buildToggleTile(setDlgState, cb, 'Popup / Pop-under Blocking', cb.blockPopups, (v) => toggleBlocker(() => cb.blockPopups = v)),
+                  _buildToggleTile(setDlgState, cb, 'Malware / Crypto-miner Blocking', cb.blockMalware, (v) => toggleBlocker(() => cb.blockMalware = v)),
+                  _buildToggleTile(setDlgState, cb, 'Annoyances (cookies, overlays)', cb.blockAnnoyances, (v) => toggleBlocker(() => cb.blockAnnoyances = v)),
+                  _buildToggleTile(setDlgState, cb, 'Block Notification Spam', cb.blockNotifications, (v) => toggleBlocker(() => cb.blockNotifications = v)),
+                  _buildToggleTile(setDlgState, cb, 'Tabnabbing Protection', cb.blockTabnabbing, (v) => toggleBlocker(() => cb.blockTabnabbing = v)),
+                  _buildToggleTile(setDlgState, cb, 'Clickjacking Protection', cb.blockClickjacking, (v) => toggleBlocker(() => cb.blockClickjacking = v)),
+                  _buildToggleTile(setDlgState, cb, 'History Hijack Protection', cb.blockHistoryHijack, (v) => toggleBlocker(() => cb.blockHistoryHijack = v)),
+                  _buildToggleTile(setDlgState, cb, 'Sticky Video Blocker', cb.blockStickyVideos, (v) => toggleBlocker(() => cb.blockStickyVideos = v)),
+                  _buildToggleTile(setDlgState, cb, 'Drive-by Download Protection', cb.blockDriveByDownloads, (v) => toggleBlocker(() => cb.blockDriveByDownloads = v)),
+                  _buildToggleTile(setDlgState, cb, 'CLS Prevention', cb.preventCls, (v) => toggleBlocker(() => cb.preventCls = v)),
+                  _buildToggleTile(setDlgState, cb, 'Typosquatting Protection', cb.protectTyposquatting, (v) => toggleBlocker(() => cb.protectTyposquatting = v)),
+                  const SizedBox(height: 8),
+                  Text('Changes take effect on next page load', style: TextStyle(color: mutedColor, fontSize: 11)),
                 ],
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.of(ctx2).pop(), child: Text('Done', style: TextStyle(color: kAccentTeal))),
+              TextButton(onPressed: () => Navigator.of(ctx2).pop(), child: Text('Done', style: TextStyle(color: sectionColor))),
             ],
           );
         },
@@ -7907,43 +7942,47 @@ TappableIcon(
   Future<void> _showImportDialog() async {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceElevated,
-        title: Text('Import Data', style: TextStyle(color: Colors.white)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _importButton(ctx, 'Import Bookmarks (HTML)', Icons.bookmark, () async {
-              final result = await importService.pickAndImportBookmarks();
-              if (ctx.mounted) Navigator.of(ctx).pop();
-              _showToast(result.summary);
-            }),
-            SizedBox(height: 12),
-            _importButton(ctx, 'Import Passwords (CSV)', Icons.lock, () async {
-              final result = await importService.pickAndImportPasswords();
-              if (ctx.mounted) Navigator.of(ctx).pop();
-              _showToast(result.summary);
-            }),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text('Cancel', style: TextStyle(color: kTextSecondary)),
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return AlertDialog(
+          backgroundColor: cs.surface,
+          title: Text('Import Data', style: TextStyle(color: cs.onSurface)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _importButton(ctx, 'Import Bookmarks (HTML)', Icons.bookmark, () async {
+                final result = await importService.pickAndImportBookmarks();
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _showToast(result.summary);
+              }),
+              const SizedBox(height: 12),
+              _importButton(ctx, 'Import Passwords (CSV)', Icons.lock, () async {
+                final result = await importService.pickAndImportPasswords();
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _showToast(result.summary);
+              }),
+            ],
           ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text('Cancel', style: TextStyle(color: cs.onSurface.withValues(alpha: 0.7))),
+            ),
+          ],
+        );
+      },
     );
   }
 
   Widget _importButton(BuildContext ctx, String label, IconData icon, VoidCallback onTap) {
+    final cs = Theme.of(ctx).colorScheme;
     return SizedBox(
       width: double.infinity,
       child: OutlinedButton.icon(
         style: OutlinedButton.styleFrom(
-          foregroundColor: Colors.white,
-          side: BorderSide(color: kSurfaceBorder),
-          padding: EdgeInsets.symmetric(vertical: 14),
+          foregroundColor: cs.onSurface,
+          side: BorderSide(color: cs.onSurface.withValues(alpha: 0.2)),
+          padding: const EdgeInsets.symmetric(vertical: 14),
         ),
         icon: Icon(icon, size: 20),
         label: Text(label),
@@ -7980,36 +8019,40 @@ TappableIcon(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
+          final cs = Theme.of(ctx).colorScheme;
+          final onSurface = cs.onSurface;
+          final muted = onSurface.withValues(alpha: 0.68);
+          final borderSide = BorderSide(color: onSurface.withValues(alpha: 0.22));
           final trimmed = keyCtrl.text.trim();
           final isStandard = trimmed.startsWith('AIzaSy');
           return AlertDialog(
-            backgroundColor: kSurfaceElevated,
-            title: const Text('AI Settings', style: TextStyle(color: Colors.white)),
+            backgroundColor: cs.surface,
+            title: Text('AI Settings', style: TextStyle(color: onSurface)),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Enter your Gemini API key from Google AI Studio (aistudio.google.com).',
-                    style: TextStyle(color: kTextSecondary, fontSize: 13),
+                    style: TextStyle(color: muted, fontSize: 13),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: keyCtrl,
-                    style: const TextStyle(color: Colors.white),
+                    style: TextStyle(color: onSurface),
                     obscureText: obscure,
                     onChanged: (_) => setDialogState(() {}),
                     decoration: InputDecoration(
                       labelText: 'Gemini API Key',
-                      labelStyle: const TextStyle(color: kTextSecondary),
-                      border: const OutlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
-                      enabledBorder: const OutlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
+                      labelStyle: TextStyle(color: muted),
+                      border: OutlineInputBorder(borderSide: borderSide),
+                      enabledBorder: OutlineInputBorder(borderSide: borderSide),
                       isDense: true,
                       suffixIcon: IconButton(
                         icon: Icon(
                           obscure ? Icons.visibility : Icons.visibility_off,
-                          color: kTextSecondary,
+                          color: muted,
                         ),
                         onPressed: () => setDialogState(() => obscure = !obscure),
                       ),
@@ -8020,24 +8063,24 @@ TappableIcon(
                     Text(
                       'Length: ${trimmed.length} characters${isStandard ? " • Standard Gemini key format" : ""}',
                       style: TextStyle(
-                        color: isStandard ? const Color(0xFF14B8A6) : kTextSecondary,
+                        color: isStandard ? const Color(0xFF14B8A6) : muted,
                         fontSize: 11,
                       ),
                     ),
                   ],
                   const SizedBox(height: 16),
-                  const Text(
+                  Text(
                     'Gemini Model',
-                    style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: onSurface, fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
                     value: selectedModel,
-                    dropdownColor: kSurfaceElevated,
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
-                    decoration: const InputDecoration(
-                      border: OutlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
-                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
+                    dropdownColor: cs.surface,
+                    style: TextStyle(color: onSurface, fontSize: 14),
+                    decoration: InputDecoration(
+                      border: OutlineInputBorder(borderSide: borderSide),
+                      enabledBorder: OutlineInputBorder(borderSide: borderSide),
                       isDense: true,
                     ),
                     items: [
@@ -8045,12 +8088,12 @@ TappableIcon(
                             value: m,
                             child: Text(
                               m == 'gemini-3.8-flash' ? '$m (Default)' : m,
-                              style: const TextStyle(color: Colors.white),
+                              style: TextStyle(color: onSurface),
                             ),
                           )),
-                      const DropdownMenuItem(
+                      DropdownMenuItem(
                         value: 'custom',
-                        child: Text('Custom Model...', style: TextStyle(color: Colors.white)),
+                        child: Text('Custom Model...', style: TextStyle(color: onSurface)),
                       ),
                     ],
                     onChanged: (val) {
@@ -8067,14 +8110,14 @@ TappableIcon(
                     const SizedBox(height: 10),
                     TextField(
                       controller: modelCtrl,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: const InputDecoration(
+                      style: TextStyle(color: onSurface),
+                      decoration: InputDecoration(
                         labelText: 'Custom Model ID',
-                        labelStyle: TextStyle(color: kTextSecondary),
+                        labelStyle: TextStyle(color: muted),
                         hintText: 'e.g. gemini-3.8-flash',
-                        hintStyle: TextStyle(color: kTextSecondary),
-                        border: OutlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
-                        enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: kSurfaceBorder)),
+                        hintStyle: TextStyle(color: muted),
+                        border: OutlineInputBorder(borderSide: borderSide),
+                        enabledBorder: OutlineInputBorder(borderSide: borderSide),
                         isDense: true,
                       ),
                     ),
@@ -8085,10 +8128,10 @@ TappableIcon(
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Cancel', style: TextStyle(color: kTextSecondary)),
+                child: Text('Cancel', style: TextStyle(color: muted)),
               ),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF14B8A6)),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF14B8A6), foregroundColor: Colors.white),
                 onPressed: () async {
                   final key = AiChatPage.cleanApiKey(keyCtrl.text);
                   final chosenModel = (selectedModel == 'custom'

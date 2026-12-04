@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class ContentBlockerService {
+  static const String prefsKey = 'content_blocker_settings_v1';
+
   bool enabled = true;
   bool blockAds = true;
   bool blockTrackers = true;
@@ -20,6 +23,96 @@ class ContentBlockerService {
   bool blockStickyVideos = true;
   bool preventCls = true;
   bool protectTyposquatting = true;
+
+  Map<String, bool> toMap() => {
+        'enabled': enabled,
+        'blockAds': blockAds,
+        'blockTrackers': blockTrackers,
+        'blockAnnoyances': blockAnnoyances,
+        'blockCryptominers': blockCryptominers,
+        'blockPhishing': blockPhishing,
+        'blockDriveByDownloads': blockDriveByDownloads,
+        'blockMalware': blockMalware,
+        'blockTypoSquatting': blockTypoSquatting,
+        'block3rdPartyCookies': block3rdPartyCookies,
+        'blockWebRTC': blockWebRTC,
+        'blockPopups': blockPopups,
+        'blockNotifications': blockNotifications,
+        'blockTabnabbing': blockTabnabbing,
+        'blockClickjacking': blockClickjacking,
+        'blockHistoryHijack': blockHistoryHijack,
+        'blockStickyVideos': blockStickyVideos,
+        'preventCls': preventCls,
+        'protectTyposquatting': protectTyposquatting,
+      };
+
+  void applyMap(Map<String, dynamic> m) {
+    bool b(String k, bool cur) => m[k] is bool ? m[k] as bool : cur;
+    enabled = b('enabled', enabled);
+    blockAds = b('blockAds', blockAds);
+    blockTrackers = b('blockTrackers', blockTrackers);
+    blockAnnoyances = b('blockAnnoyances', blockAnnoyances);
+    blockCryptominers = b('blockCryptominers', blockCryptominers);
+    blockPhishing = b('blockPhishing', blockPhishing);
+    blockDriveByDownloads = b('blockDriveByDownloads', blockDriveByDownloads);
+    blockMalware = b('blockMalware', blockMalware);
+    blockTypoSquatting = b('blockTypoSquatting', blockTypoSquatting);
+    block3rdPartyCookies = b('block3rdPartyCookies', block3rdPartyCookies);
+    blockWebRTC = b('blockWebRTC', blockWebRTC);
+    blockPopups = b('blockPopups', blockPopups);
+    blockNotifications = b('blockNotifications', blockNotifications);
+    blockTabnabbing = b('blockTabnabbing', blockTabnabbing);
+    blockClickjacking = b('blockClickjacking', blockClickjacking);
+    blockHistoryHijack = b('blockHistoryHijack', blockHistoryHijack);
+    blockStickyVideos = b('blockStickyVideos', blockStickyVideos);
+    preventCls = b('preventCls', preventCls);
+    protectTyposquatting = b('protectTyposquatting', protectTyposquatting);
+  }
+
+  /// Loads persisted blocker flags from SharedPreferences.
+  Future<void> loadSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(prefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        applyMap(decoded);
+      }
+    } catch (_) {}
+  }
+
+  /// Persists current blocker flags to SharedPreferences.
+  Future<void> saveSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(prefsKey, jsonEncode(toMap()));
+    } catch (_) {}
+  }
+
+  /// Restores default shield toggles and persists them.
+  Future<void> resetDefaults() async {
+    enabled = true;
+    blockAds = true;
+    blockTrackers = true;
+    blockAnnoyances = true;
+    blockCryptominers = true;
+    blockPhishing = true;
+    blockDriveByDownloads = true;
+    blockMalware = true;
+    blockTypoSquatting = true;
+    block3rdPartyCookies = false;
+    blockWebRTC = false;
+    blockPopups = true;
+    blockNotifications = true;
+    blockTabnabbing = true;
+    blockClickjacking = true;
+    blockHistoryHijack = true;
+    blockStickyVideos = true;
+    preventCls = true;
+    protectTyposquatting = true;
+    await saveSettings();
+  }
 
   // ── Filters (deterministic, first-party) ──────────────────────────────────
 

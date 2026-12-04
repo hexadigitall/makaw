@@ -78,7 +78,14 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() async {
         await server.close(force: true);
-        if (root.existsSync()) root.deleteSync(recursive: true);
+        for (var i = 0; i < 6 && root.existsSync(); i++) {
+          try {
+            root.deleteSync(recursive: true);
+            break;
+          } on FileSystemException {
+            await Future<void>.delayed(const Duration(milliseconds: 60));
+          }
+        }
       });
 
       server.listen((req) {
