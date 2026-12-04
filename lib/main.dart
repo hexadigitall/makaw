@@ -1013,6 +1013,9 @@ class _GlobalFloatingPlayerHostState extends State<GlobalFloatingPlayerHost> {
 // ─── Home ─────────────────────────────────────────────────────────────────────
 
 class MakawHome extends ConsumerStatefulWidget {
+  @visibleForTesting
+  static bool? debugForceDesktopBrowser;
+
   final String themeMode;
   final void Function(String mode)? onThemeChanged;
   const MakawHome({required this.themeMode, this.onThemeChanged});
@@ -1075,8 +1078,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       });
     },
   );
-  static bool get _usesDesktopBrowser => !kIsWeb &&
-      (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+  static bool get _usesDesktopBrowser =>
+      MakawHome.debugForceDesktopBrowser ??
+      (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS));
   final _tabTraces = <int, NewTabTrace>{};
   // Pull-to-refresh is only supported on Android/iOS (desktop throws
   // `createPlatformPullToRefreshController UnimplementedError`).
@@ -1135,13 +1139,23 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     final page = _buildFeaturePage(view);
     if (page == null) return;
     if (!mounted) return;
-    // Base view underneath any tool route is always Makaw Home so exiting
-    // always returns level-by-level directly to Makaw Home.
+    // Preserve the active Browser surface when opening browser sub-tools
+    // (Downloads, History, Bookmarks, Passwords, Settings, Sniffer, Snippets)
+    // so Back returns straight to the active regular or Incognito tab.
+    // Launching top-level tools from Makaw Home still returns to Makaw Home.
+    final launchedFromBrowser =
+        _currentView == 'browser' && !_isMakawHome;
+    final prevViewMode = _viewMode;
+    final prevSubView = _browserSubView;
+    final prevTabId = _activeBrowserTabId;
+    final prevTabUrl = _activeBrowserTab.url;
     _activeToolRoutes.add(view);
     GlobalPlayerState.instance.pushToolRoute(view);
     _currentView = 'browser';
-    _viewMode = ViewMode.home;
-    _browserSubView = BrowserSubView.browsing;
+    if (!launchedFromBrowser) {
+      _viewMode = ViewMode.home;
+      _browserSubView = BrowserSubView.browsing;
+    }
     _updateGlobalPlayerState();
     _scheduleNavigation(() {
       if (!mounted) return;
@@ -1152,14 +1166,27 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
       )).then((_) {
         if (mounted) {
-          _urlController.clear();
+          final navigatedInsideTool =
+              _activeBrowserTabId != prevTabId ||
+              _activeBrowserTab.url != prevTabUrl;
           setState(() {
             _activeToolRoutes.remove(view);
             GlobalPlayerState.instance.popToolRoute(view);
             _currentView = 'browser';
-            _viewMode = ViewMode.home;
-            _browserSubView = BrowserSubView.browsing;
+            if (navigatedInsideTool) {
+              // Keep the newly navigated tab/page active.
+            } else if (launchedFromBrowser) {
+              _viewMode = prevViewMode;
+              _browserSubView = prevSubView;
+            } else {
+              _viewMode = ViewMode.home;
+              _browserSubView = BrowserSubView.browsing;
+              _urlController.clear();
+            }
           });
+          if (launchedFromBrowser || navigatedInsideTool) {
+            _syncUrlController();
+          }
           _updateGlobalPlayerState();
         }
       });
@@ -1885,7 +1912,21 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     if (mounted) setState(() {});
   }
 
+  Timer? _saveSessionDebounce;
+  Timer? _snapshotCaptureTimer;
+
+  void _scheduleSaveSession() {
+    if (!_sessionLoaded) return;
+    _saveSessionDebounce?.cancel();
+    _saveSessionDebounce = Timer(const Duration(milliseconds: 350), () {
+      _saveSessionDebounce = null;
+      if (mounted) unawaited(_saveSession());
+    });
+  }
+
   Future<void> _saveSession() async {
+    _saveSessionDebounce?.cancel();
+    _saveSessionDebounce = null;
     // Never persist defaults before the saved session has been read.
     if (!_sessionLoaded) return;
     final prefs = await SharedPreferences.getInstance();
@@ -1941,9 +1982,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     setState(() {
       _browserSubView = tab.isEmpty ? BrowserSubView.newTab : BrowserSubView.browsing;
       _viewMode = tab.isEmpty ? ViewMode.newTab : ViewMode.browsing;
+      _syncUrlController(notify: false);
     });
-    _syncUrlController();
-    _saveSession();
+    _scheduleSaveSession();
   }
 
   Future<void> _captureCurrentTabSnapshot() async {
@@ -1953,7 +1994,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     final current = view.checkpoint();
     try {
       final data = await ctrl.takeScreenshot(
-        screenshotConfiguration: ScreenshotConfiguration(compressFormat: CompressFormat.JPEG, quality: 80),
+        screenshotConfiguration: ScreenshotConfiguration(
+          compressFormat: CompressFormat.JPEG,
+          quality: 55,
+          snapshotWidth: 360,
+        ),
       );
       // The tray consumes the in-memory preview. A late capture must not
       // repopulate a closed tab or leave an orphan JPEG on disk.
@@ -1969,19 +2014,18 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         setState(() {
           _browserSubView = BrowserSubView.browsing;
           _viewMode = ViewMode.browsing;
+          _syncUrlController(notify: false);
         });
-        _syncUrlController();
       }
       return;
     }
     _urlFocusNode.unfocus();
-    _captureCurrentTabSnapshot();
     setState(() {
       _tabs.select(id);
       _browserSubView = tab.isEmpty ? BrowserSubView.newTab : BrowserSubView.browsing;
       _viewMode = tab.isEmpty ? ViewMode.newTab : ViewMode.browsing;
+      _syncUrlController(notify: false);
     });
-    _syncUrlController();
   }
 
   void _closeBrowserTab(int id) {
@@ -1998,6 +2042,13 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         _recentTabs.insert(0, {'url': tab.url, 'title': tab.title});
         if (_recentTabs.length > _maxRecentTabs) _recentTabs.removeLast();
       }
+      final closingCtrl = _tabNavigation[tab.id]?.controller;
+      if (closingCtrl != null) {
+        unawaited(closingCtrl.stopLoading().catchError((_) {}));
+        if (!kIsWeb && Platform.isAndroid) {
+          unawaited(closingCtrl.pause().catchError((_) {}));
+        }
+      }
       _tabNavigation.close(tab.id);
       _tabTraces.remove(tab.id);
       _pendingScrollRestore.remove(tab.id);
@@ -2013,9 +2064,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         _browserSubView = landing ? BrowserSubView.newTab : BrowserSubView.browsing;
         _viewMode = landing ? ViewMode.newTab : ViewMode.browsing;
       }
+      _syncUrlController(notify: false);
     });
-    _syncUrlController();
-    _saveSession();
+    _scheduleSaveSession();
     return change;
   }
 
@@ -2034,10 +2085,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     tab.title = url;
     tab.pushHistory(url);
     if (tab.id == _activeBrowserTabId && _viewMode == ViewMode.browsing) _syncUrlController();
-    _saveSession();
+    _scheduleSaveSession();
   }
 
-  void _syncUrlController() {
+  void _syncUrlController({bool notify = true}) {
     final tab = _activeBrowserTab;
     _suggestDebounce?.cancel();
     _ignoreUrlChanges = true;
@@ -2045,11 +2096,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _urlController.text = tab.isEmpty ? '' : tab.url;
     }
     _ignoreUrlChanges = false;
-    if (!mounted) return;
-    setState(() {
-      _searchSuggestions = [];
-      _suggestions = [];
-    });
+    _searchSuggestions = [];
+    _suggestions = [];
+    if (notify && mounted) {
+      setState(() {});
+    }
   }
 
   void _addHistoryEntry(BrowserTab source, String url, String title) {
@@ -2121,8 +2172,13 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   }
 
   Future<void> _showTabSwitcher() async {
-    // Fire snapshot asynchronously so opening the tab tray is instantaneous
-    _captureCurrentTabSnapshot();
+    // Capture a lightweight thumbnail after the 200ms slide-up transition so
+    // GPU readback never drops frames while opening the tab tray.
+    _snapshotCaptureTimer?.cancel();
+    _snapshotCaptureTimer = Timer(const Duration(milliseconds: 240), () {
+      _snapshotCaptureTimer = null;
+      if (mounted) unawaited(_captureCurrentTabSnapshot());
+    });
     if (!mounted) return;
     final activeTab = _activeBrowserTab;
     Navigator.of(context).push(
@@ -3394,6 +3450,8 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   void dispose() {
     if (instance == this) instance = null;
     _appRouteObserver.onRouteChange = null;
+    _saveSessionDebounce?.cancel();
+    _snapshotCaptureTimer?.cancel();
     _saveSession();
     WidgetsBinding.instance.removeObserver(this);
     _urlFocusNode.removeListener(_onUrlFocusChanged);
@@ -3500,6 +3558,53 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     );
   }
 
+  Future<void> _handleRootBackPress(bool didPop, Object? _) async {
+    if (didPop) return;
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+      return;
+    }
+    if (_isMakawHome) {
+      _moveTaskToBack();
+      return;
+    }
+    if (_currentView == 'browser') {
+      // Live browsing surface (typeView suggestion overlay).
+      if (_viewMode == ViewMode.typeView) {
+        _urlFocusNode.unfocus();
+        _suggestDebounce?.cancel();
+        if (_browserTabs.isEmpty) {
+          _goToMakawHome();
+          return;
+        }
+        final tab = _activeBrowserTab;
+        _ignoreUrlChanges = true;
+        if (!_showHomeScreen) {
+          _urlController.text = tab.url.isEmpty ? '' : tab.url;
+        }
+        _ignoreUrlChanges = false;
+        setState(() {
+          _browserSubView = _typeViewFromHome ? BrowserSubView.newTab : BrowserSubView.browsing;
+          _viewMode = _typeViewFromHome ? ViewMode.home : (_isBrowserNewTab ? ViewMode.newTab : ViewMode.browsing);
+          _searchSuggestions = [];
+        });
+        return;
+      }
+      final c = _activeWebview;
+      if (c != null && !_isBrowserNewTab && _activeTab.url.isNotEmpty && _activeTab.url != 'about:blank') {
+        final canGoBack = await c.canGoBack();
+        if (canGoBack) {
+          c.goBack();
+          return;
+        }
+      }
+      // No back history: back returns directly to Makaw Home.
+      _goToMakawHome();
+      return;
+    }
+    _goToMakawHome();
+  }
+
   Widget _buildMobileScaffold() {
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -3507,52 +3612,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         children: [
           PopScope(
             canPop: false,
-            onPopInvokedWithResult: (didPop, _) async {
-              if (didPop) return;
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-                return;
-              }
-              if (_isMakawHome) {
-                _moveTaskToBack();
-                return;
-              }
-              if (_currentView == 'browser') {
-                // Live browsing surface (typeView suggestion overlay).
-                if (_viewMode == ViewMode.typeView) {
-                  _urlFocusNode.unfocus();
-                  _suggestDebounce?.cancel();
-                  if (_browserTabs.isEmpty) {
-                    _goToMakawHome();
-                    return;
-                  }
-                  final tab = _activeBrowserTab;
-                  _ignoreUrlChanges = true;
-                  if (!_showHomeScreen) {
-                    _urlController.text = tab.url.isEmpty ? '' : tab.url;
-                  }
-                  _ignoreUrlChanges = false;
-                  setState(() {
-                    _browserSubView = _typeViewFromHome ? BrowserSubView.newTab : BrowserSubView.browsing;
-                    _viewMode = _typeViewFromHome ? ViewMode.home : (_isBrowserNewTab ? ViewMode.newTab : ViewMode.browsing);
-                    _searchSuggestions = [];
-                  });
-                  return;
-                }
-                final c = _activeWebview;
-                if (c != null && !_isBrowserNewTab && _activeTab.url.isNotEmpty && _activeTab.url != 'about:blank') {
-                  final canGoBack = await c.canGoBack();
-                  if (canGoBack) {
-                    c.goBack();
-                    return;
-                  }
-                }
-                // No back history: back returns directly to Makaw Home.
-                _goToMakawHome();
-                return;
-              }
-              _goToMakawHome();
-            },
+            onPopInvokedWithResult: _handleRootBackPress,
             child: SafeArea(
               bottom: !_isMakawHome,
               child: _currentView == 'browser' ? _buildBrowserContent() : SizedBox.shrink(),
@@ -3574,18 +3634,22 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     final activeChild = _currentView == 'browser'
         ? _buildBrowserContent()
         : (_buildFeaturePage(_currentView) ?? _buildBrowserContent());
-    return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
-      body: Stack(
-        children: [
-          DesktopPortalShell(
-            onOpenEcosystem: _openEcosystem,
-            onGoHome: _goToMakawHome,
-            child: SafeArea(
-              child: activeChild,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: _handleRootBackPress,
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0F172A),
+        body: Stack(
+          children: [
+            DesktopPortalShell(
+              onOpenEcosystem: _openEcosystem,
+              onGoHome: _goToMakawHome,
+              child: SafeArea(
+                child: activeChild,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -5408,7 +5472,7 @@ TappableIcon(
             showCaptchaNote: _isGoogleCaptchaUrl(tab.url),
             child: Stack(
               children: [
-                if (showHome && !isTypeView) _buildHomeContent(),
+                if (showHome && !isTypeView) _buildBrowserNewTabSurface(),
                 if (isTypeView) _buildTypeView(),
               ],
             ),
@@ -5430,6 +5494,18 @@ TappableIcon(
             visibleId: _viewMode == ViewMode.browsing ? _activeBrowserTabId : 0,
             navigation: _tabNavigation,
             buildView: _buildTabWebView,
+            maxMountedViews: _usesDesktopBrowser ? 8 : 4,
+            retireDelay: const Duration(milliseconds: 160),
+            onPauseView: (ctrl) {
+              if (!kIsWeb && Platform.isAndroid) {
+                unawaited(ctrl.pause().catchError((_) {}));
+              }
+            },
+            onResumeView: (ctrl) {
+              if (!kIsWeb && Platform.isAndroid) {
+                unawaited(ctrl.resume().catchError((_) {}));
+              }
+            },
           ),
           if (_isFullscreen)
             Positioned(
@@ -5469,13 +5545,25 @@ TappableIcon(
     _goToMakawHome();
   }
 
-  void _goToNtp() {
-    _tabs.clearInputRequest();
-    _enterBrowserSubView(BrowserSubView.newTab);
-  }
-
   void _goIncognitoNtp() {
-    _enterBrowserSubView(BrowserSubView.newTab);
+    if (!mounted) return;
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    }
+    final existing = _browserTabs.where((t) => t.incognito).lastOrNull;
+    if (existing != null) {
+      setState(() {
+        _currentView = 'browser';
+        _tabs.select(existing.id);
+        final landing = existing.isEmpty;
+        _browserSubView = landing ? BrowserSubView.newTab : BrowserSubView.browsing;
+        _viewMode = landing ? ViewMode.newTab : ViewMode.browsing;
+      });
+      _syncUrlController();
+      return;
+    }
+    _currentView = 'browser';
+    _createBrowserTab(incognito: true);
   }
 
   void _goToMakawHome() {
@@ -5494,33 +5582,50 @@ TappableIcon(
     });
   }
 
-  /// Opens the Browser directly — last session tab or New Tab page, never a Hub.
+  /// Opens the regular Browser directly — last regular session tab or New Tab
+  /// page, never hijacked by an open Incognito tab and never a legacy Hub.
   void _openBrowserTab() {
     if (!mounted) return;
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).popUntil((r) => r.isFirst);
     }
+    final regularTab = _activeTab.incognito
+        ? _browserTabs.where((t) => !t.incognito).lastOrNull
+        : _activeBrowserTab;
+    if (regularTab == null) {
+      _currentView = 'browser';
+      _createBrowserTab(incognito: false, focusInput: false);
+      return;
+    }
     setState(() {
       _currentView = 'browser';
-      if (_browserTabs.isEmpty) {
-        _createBrowserTab(focusInput: false);
-      } else {
-        final tab = _activeBrowserTab;
-        if (tab.url.isEmpty || tab.url == 'about:blank') {
-          _goToNtp();
-        } else {
-          _enterBrowserSubView(BrowserSubView.browsing);
-          _syncUrlController();
-        }
+      if (_activeBrowserTabId != regularTab.id) {
+        _tabs.select(regularTab.id);
       }
+      if (regularTab.url.isEmpty || regularTab.url == 'about:blank') {
+        _tabs.clearInputRequest();
+        _browserSubView = BrowserSubView.newTab;
+        _viewMode = ViewMode.newTab;
+        _urlController.clear();
+      } else {
+        _browserSubView = BrowserSubView.browsing;
+        _viewMode = ViewMode.browsing;
+      }
+      _searchSuggestions = [];
+      _suggestions = [];
     });
+    if (regularTab.url.isNotEmpty && regularTab.url != 'about:blank') {
+      _syncUrlController();
+    }
   }
   // ─── Home Screen ───────────────────────────────────────────────────────────
 
   Widget _buildHomeContent() {
-    if (_isIncognitoActive) return _buildIncognitoLandingPage();
     if (_showHomeScreen) _urlController.clear();
     // ─── Makaw Root Portal: full-bleed master launcher canvas (no footer) ───
+    // Never hijacked by _isIncognitoActive: Private Browsing lives strictly on
+    // ViewMode.newTab / ViewMode.browsing so Back and Home always reach the
+    // real Makaw Home portal cleanly.
     return MakawHomePortalPage(
       onNavigate: (route) => _switchToView(route),
       onOpenEcosystem: (id) => _openEcosystem(id),
@@ -5896,11 +6001,14 @@ TappableIcon(
                     const SizedBox(width: 4),
                     const Icon(Icons.visibility_off, color: kIncognitoAccent, size: 20),
                     const SizedBox(width: 8),
-                    const Text(
-                      'Private Browsing',
-                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                    const Expanded(
+                      child: Text(
+                        'Private Browsing',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                      ),
                     ),
-                    const Spacer(),
                     // Tab counter
                     InkWell(
                       onTap: _showTabSwitcher,

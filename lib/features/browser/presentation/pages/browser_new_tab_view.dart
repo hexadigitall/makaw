@@ -81,6 +81,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
   bool _typingLoading = false;
   bool _requestedRecents = false;
   int _shortcutsPageIndex = 0;
+  bool _showDeferredFeed = false;
   late final PageController _shortcutsPageController = PageController();
 
   @override
@@ -90,12 +91,17 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
     if (widget.autofocus && !widget.isDesktop) _state = NewTabState.focused;
     if (widget.trace != null) {
       WidgetsBinding.instance.addObserver(this);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.trace != null) {
         widget.trace?.mark(NewTabMark.editableFrame);
         didChangeMetrics();
-      });
-    }
+      }
+      if (!_showDeferredFeed && widget.newsFeedService != null) {
+        setState(() => _showDeferredFeed = true);
+      }
+    });
   }
 
   @override
@@ -309,7 +315,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                       children: [
                         const SizedBox(height: 6),
                         _buildShortcutsGrid(context),
-                        if (widget.newsFeedService != null) ...[
+                        if (_showDeferredFeed && widget.newsFeedService != null) ...[
                           const SizedBox(height: 24),
                           _buildDiscoverHeader(context),
                           const SizedBox(height: 14),

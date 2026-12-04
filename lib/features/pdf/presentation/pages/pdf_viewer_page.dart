@@ -398,7 +398,7 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
         appBar: AppBar(
           title: Text(widget.title, style: const TextStyle(fontSize: 14)),
           backgroundColor: _kCard,
-          leading: IconButton(tooltip: MaterialLocalizations.of(context).backButtonTooltip, icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _hasAttachmentOverlay ? _dismissAttachmentOverlay : widget.onClose ?? () => Navigator.pop(context)),
+          leading: IconButton(tooltip: MaterialLocalizations.of(context).backButtonTooltip, icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _hasOverlay ? _dismissOverlay : widget.onClose ?? () => Navigator.pop(context)),
         ),
         body: const Center(child: Text('File not found', style: TextStyle(color: Colors.white54))),
       );
@@ -477,6 +477,17 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                       minScale: 0.5,
                       maxScale: 5.0,
                       backgroundColor: _kDark,
+                      errorBannerBuilder: (context, error, stackTrace, documentRef) =>
+                          const Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Text(
+                                'Could not render this PDF document.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.white70, fontSize: 14),
+                              ),
+                            ),
+                          ),
                       pageAnchor: PdfPageAnchor.top,
                       // Render slightly above fit-to-screen for readable text,
                       // but cap it well below the raw devicePixelRatio so a
@@ -588,16 +599,19 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
         },
       ),
     );
-    if (!widget.temporary) return page;
-    return PopScope(canPop: !_hasAttachmentOverlay, onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) _dismissAttachmentOverlay();
-    }, child: page);
+    return PopScope(
+      canPop: !_hasOverlay,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _dismissOverlay();
+      },
+      child: page,
+    );
   }
 
-  bool get _hasAttachmentOverlay => widget.temporary &&
-      (_showTtsHud || _showSelectionMenu || _showSidebar || _isSearchActive);
+  bool get _hasOverlay =>
+      _showTtsHud || _showSelectionMenu || _showSidebar || _isSearchActive;
 
-  void _dismissAttachmentOverlay() {
+  void _dismissOverlay() {
     if (_showTtsHud) { _dismissTtsHud(); }
     else if (_showSelectionMenu) { _clearSelectionAndMenu(); }
     else if (_showSidebar) { setState(() => _showSidebar = false); }
@@ -629,7 +643,7 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                       IconButton(
                         icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 20),
                         tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                        onPressed: _hasAttachmentOverlay ? _dismissAttachmentOverlay : widget.onClose ?? () => Navigator.pop(context),
+                        onPressed: _hasOverlay ? _dismissOverlay : widget.onClose ?? () => Navigator.pop(context),
                         splashRadius: 20,
                       ),
                       const SizedBox(width: 4),
