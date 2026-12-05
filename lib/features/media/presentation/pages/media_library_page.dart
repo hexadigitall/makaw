@@ -1323,18 +1323,26 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
 
   Widget _buildEmptyState(String title, String subtitle) {
     final c = MakawColors.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.perm_media_outlined, size: 48, color: c.textSubtle),
-            const SizedBox(height: 16),
-            Text(title, style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            Text(subtitle, textAlign: TextAlign.center, style: TextStyle(color: c.textMuted, fontSize: 13)),
-          ],
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.perm_media_outlined, size: 48, color: c.textSubtle),
+                  const SizedBox(height: 12),
+                  Text(title, style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Text(subtitle, textAlign: TextAlign.center, style: TextStyle(color: c.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

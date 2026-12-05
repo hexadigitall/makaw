@@ -795,6 +795,101 @@ class _LyricsCreatorPageState extends State<LyricsCreatorPage> with SingleTicker
     final durMs = s.duration.inMilliseconds.clamp(1, 1 << 30);
     final posMs = s.position.inMilliseconds.clamp(0, durMs);
     final speed = s.player.speed;
+    final size = MediaQuery.of(context).size;
+    final compactLandscape = size.width > size.height && size.height < 500;
+    final speedLabel =
+        '${speed.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '')}x';
+
+    void cycleSpeed() {
+      final next = speed == 1.0 ? 0.75 : (speed == 0.75 ? 0.85 : 1.0);
+      s.player.setSpeed(next);
+      setState(() {});
+    }
+
+    if (compactLandscape) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: _c.surfaceAlt,
+          border: Border(bottom: BorderSide(color: _c.border)),
+        ),
+        child: Row(
+          children: [
+            GestureDetector(
+              onTap: () => s.togglePlayPause(),
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
+                ),
+                child: Icon(
+                  s.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ),
+            ),
+            IconButton(
+              icon: Icon(Icons.replay_5_rounded, color: _c.textSecondary, size: 18),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              tooltip: 'Back 3s',
+              onPressed: () => s.seek(Duration(milliseconds: (posMs - 3000).clamp(0, durMs))),
+            ),
+            IconButton(
+              icon: Icon(Icons.forward_5_rounded, color: _c.textSecondary, size: 18),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              tooltip: 'Forward 3s',
+              onPressed: () => s.seek(Duration(milliseconds: (posMs + 3000).clamp(0, durMs))),
+            ),
+            Expanded(
+              child: SliderTheme(
+                data: SliderThemeData(
+                  trackHeight: 3,
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                  activeTrackColor: _c.accentIndigo,
+                  inactiveTrackColor: _c.border,
+                  thumbColor: _c.accentIndigo,
+                ),
+                child: Slider(
+                  value: posMs / durMs,
+                  onChanged: (v) => s.seek(Duration(milliseconds: (v * durMs).round())),
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                color: _c.accentIndigo.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: _c.accentIndigo.withValues(alpha: 0.4)),
+              ),
+              child: Text(
+                _fmtMs(s.position),
+                style: TextStyle(
+                  color: _c.accentIndigo,
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            ActionChip(
+              backgroundColor: _c.surface,
+              side: BorderSide(color: _c.border),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              label: Text(speedLabel, style: TextStyle(color: _c.accentIndigo, fontSize: 11, fontWeight: FontWeight.bold)),
+              onPressed: cycleSpeed,
+            ),
+          ],
+        ),
+      );
+    }
 
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
@@ -894,14 +989,10 @@ class _LyricsCreatorPageState extends State<LyricsCreatorPage> with SingleTicker
                 backgroundColor: _c.surface,
                 side: BorderSide(color: _c.border),
                 label: Text(
-                  '${speed.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '')}x',
+                  speedLabel,
                   style: TextStyle(color: _c.accentIndigo, fontSize: 11, fontWeight: FontWeight.bold),
                 ),
-                onPressed: () {
-                  final next = speed == 1.0 ? 0.75 : (speed == 0.75 ? 0.85 : 1.0);
-                  s.player.setSpeed(next);
-                  setState(() {});
-                },
+                onPressed: cycleSpeed,
               ),
             ],
           ),

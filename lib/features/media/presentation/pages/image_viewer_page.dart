@@ -488,6 +488,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
       backgroundColor: _kDark,
       isScrollControlled: true,
       builder: (_) => DraggableScrollableSheet(
+        expand: false,
         initialChildSize: 0.5, maxChildSize: 0.85, minChildSize: 0.3,
         builder: (_, scrollCtrl) => CustomScrollView(
           controller: scrollCtrl,
@@ -547,6 +548,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
       backgroundColor: Colors.black,
       isScrollControlled: true,
       builder: (_) => DraggableScrollableSheet(
+        expand: false,
         initialChildSize: 0.85, maxChildSize: 0.95, minChildSize: 0.5,
         builder: (_, scrollCtrl) => CustomScrollView(
           controller: scrollCtrl,

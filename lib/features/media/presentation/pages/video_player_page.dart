@@ -1247,57 +1247,80 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
             ),
           ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: Row(
-            children: [
-              IconButton(
-                icon: const Icon(Icons.lock_open_rounded, color: Colors.white70, size: 20),
-                tooltip: 'Lock Controls',
-                onPressed: () => setState(() => _locked = true),
-              ),
-              const Spacer(),
-              if (hasMulti)
-                IconButton(
-                  icon: const Icon(Icons.skip_previous_rounded, color: Colors.white, size: 28),
-                  onPressed: _currentIndex > 0 ? () => _switchVideo(_currentIndex - 1) : null,
-                ),
-              IconButton(
-                icon: const Icon(Icons.replay_10_rounded, color: Colors.white, size: 25),
-                tooltip: '-${_skipSeconds}s',
-                onPressed: () => _controller!.seekTo(Duration(seconds: (pos.inSeconds - _skipSeconds).clamp(0, 999999))),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: const LinearGradient(colors: [Color(0xFF818CF8), Color(0xFF6366F1)]),
-                  boxShadow: [BoxShadow(color: const Color(0xFF818CF8).withValues(alpha: 0.4), blurRadius: 14)],
-                ),
-                child: IconButton(
-                  icon: Icon(_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 32),
-                  onPressed: _togglePlay,
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                icon: const Icon(Icons.forward_10_rounded, color: Colors.white, size: 25),
-                tooltip: '+${_skipSeconds}s',
-                onPressed: () => _controller!.seekTo(Duration(seconds: pos.inSeconds + _skipSeconds)),
-              ),
-              if (hasMulti)
-                IconButton(
-                  icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 28),
-                  onPressed: _currentIndex < widget.playlist!.length - 1 ? () => _switchVideo(_currentIndex + 1) : null,
-                ),
-              const Spacer(),
-              IconButton(
-                icon: const Icon(Icons.screenshot_monitor_rounded, color: Colors.white70, size: 20),
-                tooltip: 'Capture Frame',
-                onPressed: _toastCapture,
-              ),
-            ],
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: LayoutBuilder(
+            builder: (_, box) {
+              final narrowPortrait = !isLandscape && box.maxWidth < 390;
+              final gap = narrowPortrait ? 2.0 : 8.0;
+              final playSize = narrowPortrait ? 46.0 : 52.0;
+              final sideConstraints = narrowPortrait
+                  ? const BoxConstraints(minWidth: 34, minHeight: 34)
+                  : const BoxConstraints(minWidth: 40, minHeight: 40);
+              return Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.lock_open_rounded, color: Colors.white70, size: 20),
+                    constraints: sideConstraints,
+                    padding: EdgeInsets.zero,
+                    tooltip: 'Lock Controls',
+                    onPressed: () => setState(() => _locked = true),
+                  ),
+                  const Spacer(),
+                  if (hasMulti)
+                    IconButton(
+                      icon: Icon(Icons.skip_previous_rounded, color: Colors.white, size: narrowPortrait ? 24 : 28),
+                      constraints: sideConstraints,
+                      padding: EdgeInsets.zero,
+                      onPressed: _currentIndex > 0 ? () => _switchVideo(_currentIndex - 1) : null,
+                    ),
+                  IconButton(
+                    icon: Icon(Icons.replay_10_rounded, color: Colors.white, size: narrowPortrait ? 22 : 25),
+                    constraints: sideConstraints,
+                    padding: EdgeInsets.zero,
+                    tooltip: '-${_skipSeconds}s',
+                    onPressed: () => _controller!.seekTo(Duration(seconds: (pos.inSeconds - _skipSeconds).clamp(0, 999999))),
+                  ),
+                  SizedBox(width: gap),
+                  Container(
+                    width: playSize,
+                    height: playSize,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const LinearGradient(colors: [Color(0xFF818CF8), Color(0xFF6366F1)]),
+                      boxShadow: [BoxShadow(color: const Color(0xFF818CF8).withValues(alpha: 0.4), blurRadius: 14)],
+                    ),
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      icon: Icon(_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: narrowPortrait ? 28 : 32),
+                      onPressed: _togglePlay,
+                    ),
+                  ),
+                  SizedBox(width: gap),
+                  IconButton(
+                    icon: Icon(Icons.forward_10_rounded, color: Colors.white, size: narrowPortrait ? 22 : 25),
+                    constraints: sideConstraints,
+                    padding: EdgeInsets.zero,
+                    tooltip: '+${_skipSeconds}s',
+                    onPressed: () => _controller!.seekTo(Duration(seconds: pos.inSeconds + _skipSeconds)),
+                  ),
+                  if (hasMulti)
+                    IconButton(
+                      icon: Icon(Icons.skip_next_rounded, color: Colors.white, size: narrowPortrait ? 24 : 28),
+                      constraints: sideConstraints,
+                      padding: EdgeInsets.zero,
+                      onPressed: _currentIndex < widget.playlist!.length - 1 ? () => _switchVideo(_currentIndex + 1) : null,
+                    ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.screenshot_monitor_rounded, color: Colors.white70, size: 20),
+                    constraints: sideConstraints,
+                    padding: EdgeInsets.zero,
+                    tooltip: 'Capture Frame',
+                    onPressed: _toastCapture,
+                  ),
+                ],
+              );
+            },
           ),
         ),
         SingleChildScrollView(
@@ -1514,6 +1537,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
         double val = cur;
         return StatefulBuilder(
           builder: (ctx, setDlg) => DraggableScrollableSheet(
+            expand: false,
             initialChildSize: 0.55, maxChildSize: 0.75, minChildSize: 0.3,
             builder: (_, sc) => ListView(
               controller: sc,
@@ -1829,53 +1853,23 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF141826),
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) {
-          final sec = _subtitleOffset.inMilliseconds / 1000.0;
-          void nudge(double deltaSec) {
+        builder: (ctx, setDlg) => SubtitleSyncControlsSheet(
+          offset: _subtitleOffset,
+          onNudge: (deltaSec) {
             setState(() {
               final nextMs = (_subtitleOffset.inMilliseconds + (deltaSec * 1000).round()).clamp(-15000, 15000);
               _subtitleOffset = Duration(milliseconds: nextMs);
             });
             setDlg(() {});
-          }
-
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Subtitle Sync Offset', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${sec >= 0 ? '+' : ''}${sec.toStringAsFixed(1)}s ${sec > 0 ? '(Delayed)' : sec < 0 ? '(Earlier)' : '(In Sync)'}',
-                    style: const TextStyle(color: Color(0xFF818CF8), fontSize: 14, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      OutlinedButton(onPressed: () => nudge(-0.5), child: const Text('-0.5s')),
-                      OutlinedButton(onPressed: () => nudge(-0.1), child: const Text('-0.1s')),
-                      FilledButton(
-                        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF818CF8), foregroundColor: Colors.black),
-                        onPressed: () {
-                          setState(() => _subtitleOffset = Duration.zero);
-                          setDlg(() {});
-                        },
-                        child: const Text('Reset'),
-                      ),
-                      OutlinedButton(onPressed: () => nudge(0.1), child: const Text('+0.1s')),
-                      OutlinedButton(onPressed: () => nudge(0.5), child: const Text('+0.5s')),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+          },
+          onReset: () {
+            setState(() => _subtitleOffset = Duration.zero);
+            setDlg(() {});
+          },
+        ),
       ),
     );
   }
@@ -1885,26 +1879,41 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       context: context,
       backgroundColor: const Color(0xFF1A1A2E),
       isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => DraggableScrollableSheet(
-          initialChildSize: 0.45,
-          maxChildSize: 0.7,
+          expand: false,
+          initialChildSize: 0.5,
+          maxChildSize: 0.85,
           minChildSize: 0.3,
           builder: (_, sc) => ListView(
             controller: sc,
             children: [
+              const SizedBox(height: 8),
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+                padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
                 child: Row(
                   children: [
+                    const Text('Subtitles', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 8),
                     Expanded(
-                      child: Text('Subtitles', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                      child: _subtitlePath.isNotEmpty
+                          ? Text(
+                              _subtitleFileLabel,
+                              textAlign: TextAlign.end,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Color(0xFF818CF8), fontSize: 11),
+                            )
+                          : const SizedBox.shrink(),
                     ),
-                    if (_subtitlePath.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Text(_subtitleFileLabel, style: const TextStyle(color: Color(0xFF818CF8), fontSize: 11)),
-                      ),
                     IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(ctx)),
                   ],
                 ),
@@ -1993,6 +2002,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
             final subFiles = entities.whereType<File>().where((f) => subExts.any((e) => f.path.toLowerCase().endsWith(e))).toList()..sort((a, b) => a.path.compareTo(b.path));
             final segs = currentPath.split(RegExp(r'[/\\]')); final folderName = segs.isNotEmpty ? segs.last : currentPath;
             return DraggableScrollableSheet(
+              expand: false,
               initialChildSize: 0.8,
               maxChildSize: 0.95,
               minChildSize: 0.4,
@@ -2005,10 +2015,14 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                       children: [
                         IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(ctx)),
                         const SizedBox(width: 8),
-                        Expanded(
-                          child: Text('Import subtitle', style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
+                        const Expanded(
+                          child: Text('Import subtitle', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
                         ),
-                        Text(folderName, style: const TextStyle(color: Color(0xFF666680), fontSize: 11)),
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 110),
+                          child: Text(folderName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+                        ),
                       ],
                     ),
                   ),
@@ -2072,12 +2086,16 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       context: context,
       backgroundColor: const Color(0xFF1A1A2E),
       isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => DraggableScrollableSheet(
-          initialChildSize: 0.45,
-          maxChildSize: 0.65,
-          minChildSize: 0.3,
-          builder: (_, sc) => ListView(
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+        child: StatefulBuilder(
+          builder: (ctx, setDlg) => DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.52,
+            maxChildSize: 0.88,
+            minChildSize: 0.32,
+            builder: (_, sc) => ListView(
             controller: sc,
             children: [
               Padding(
@@ -2153,6 +2171,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -2165,6 +2184,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
         String? selectedUrl;
         return StatefulBuilder(
           builder: (ctx, setDlg) => DraggableScrollableSheet(
+            expand: false,
             initialChildSize: 0.75,
             maxChildSize: 0.95,
             minChildSize: 0.4,
@@ -2364,7 +2384,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   void _showSubtitleCustomization() {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => _SubtitleCustomizationPage(
+        builder: (_) => SubtitleCustomizationPage(
           fontSize: _subFontSize,
           font: _subFont,
           color: _subColor,
@@ -2637,7 +2657,81 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
 // ─────────────────────────────────────────────────────────────────────────────
 // Subtitle Customization Page
 // ─────────────────────────────────────────────────────────────────────────────
-class _SubtitleCustomizationPage extends StatefulWidget {
+/// Portrait & landscape safe Subtitle Sync Offset sheet widget (`UI1-ORIENT`).
+class SubtitleSyncControlsSheet extends StatelessWidget {
+  final Duration offset;
+  final void Function(double deltaSec) onNudge;
+  final VoidCallback onReset;
+
+  const SubtitleSyncControlsSheet({
+    super.key,
+    required this.offset,
+    required this.onNudge,
+    required this.onReset,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final sec = offset.inMilliseconds / 1000.0;
+    final statusLabel =
+        '${sec >= 0 ? '+' : ''}${sec.toStringAsFixed(1)}s ${sec > 0 ? '(Delayed)' : sec < 0 ? '(Earlier)' : '(In Sync)'}';
+    final compactStyle = OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      minimumSize: const Size(56, 36),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+            ),
+            const SizedBox(height: 12),
+            const Text('Subtitle Sync Offset', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Text(
+              statusLabel,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFF818CF8), fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OutlinedButton(style: compactStyle, onPressed: () => onNudge(-0.5), child: const Text('-0.5s')),
+                OutlinedButton(style: compactStyle, onPressed: () => onNudge(-0.1), child: const Text('-0.1s')),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF818CF8),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    minimumSize: const Size(68, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: onReset,
+                  child: const Text('Reset'),
+                ),
+                OutlinedButton(style: compactStyle, onPressed: () => onNudge(0.1), child: const Text('+0.1s')),
+                OutlinedButton(style: compactStyle, onPressed: () => onNudge(0.5), child: const Text('+0.5s')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class SubtitleCustomizationPage extends StatefulWidget {
   final double fontSize;
   final String font;
   final Color color;
@@ -2649,7 +2743,8 @@ class _SubtitleCustomizationPage extends StatefulWidget {
   final double outlineSize;
   final Color outlineColor;
 
-  const _SubtitleCustomizationPage({
+  const SubtitleCustomizationPage({
+    super.key,
     required this.fontSize, required this.font, required this.color,
     required this.shadow, required this.bold, required this.align,
     required this.bg, required this.outline, required this.outlineSize,
@@ -2657,10 +2752,10 @@ class _SubtitleCustomizationPage extends StatefulWidget {
   });
 
   @override
-  State<_SubtitleCustomizationPage> createState() => _SubtitleCustomizationPageState();
+  State<SubtitleCustomizationPage> createState() => _SubtitleCustomizationPageState();
 }
 
-class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> {
+class _SubtitleCustomizationPageState extends State<SubtitleCustomizationPage> {
   late double _fontSize;
   late String _font;
   late Color _color;
@@ -2673,8 +2768,7 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
   late Color _outlineColor;
 
   static const _kAccent = Color(0xFF818CF8);
-  static const _kCard = Color(0xFF1A1A2E);
-  static const _kDark = Color(0xFF0F0F1A);
+  MakawColors get _c => MakawColors.of(context);
 
   static const _colors = [
     Colors.white, Color(0xFFE2E8F0), Color(0xFFCBD5E1), Color(0xFF94A3B8),
@@ -2737,18 +2831,20 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
 
   @override
   Widget build(BuildContext context) {
+    final c = _c;
     return Scaffold(
-      backgroundColor: _kDark,
+      backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: _kDark,
+        backgroundColor: c.surface,
         leading: IconButton(
-          icon: const Icon(Icons.close, color: Colors.white),
+          icon: Icon(Icons.close, color: c.textPrimary),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text('Subtitle Customization', style: TextStyle(color: Colors.white, fontSize: 16)),
+        title: Text('Subtitle Customization', style: TextStyle(color: c.textPrimary, fontSize: 16)),
         actions: [
           IconButton(
             icon: const Icon(Icons.check, color: _kAccent),
+            tooltip: 'Apply subtitle style',
             onPressed: _accept,
           ),
         ],
@@ -2765,7 +2861,7 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
             const SizedBox(height: 4),
             _buildFontDropdown(),
             const SizedBox(height: 4),
-            _buildColorPicker('Color', _color, (c) => setState(() => _color = c)),
+            _buildColorPicker('Color', _color, (col) => setState(() => _color = col)),
             const SizedBox(height: 4),
             _buildSwitch('Shadow', _shadow, (v) => setState(() => _shadow = v)),
             const SizedBox(height: 4),
@@ -2784,15 +2880,15 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
               const SizedBox(height: 4),
               _buildOutlineSizeSlider(),
               const SizedBox(height: 4),
-              _buildColorPicker('Outline Color', _outlineColor, (c) => setState(() => _outlineColor = c)),
+              _buildColorPicker('Outline Color', _outlineColor, (col) => setState(() => _outlineColor = col)),
             ],
             const SizedBox(height: 20),
             Container(
               padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(8)),
-              child: const Text(
+              decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(8)),
+              child: Text(
                 'Styles cannot be customized for hardcoded subtitles or image-based tracks (e.g., PGS). For full styling options, please use external text-based subtitle files such as .srt or .ass.',
-                style: TextStyle(color: Color(0xFF666680), fontSize: 11),
+                style: TextStyle(color: c.textMuted, fontSize: 11),
               ),
             ),
             const SizedBox(height: 32),
@@ -2805,13 +2901,14 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
   Widget _buildPreview() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
       decoration: BoxDecoration(
         color: Colors.black,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF2D3748)),
+        border: Border.all(color: _c.border),
       ),
-      child: Center(
+      child: SizedBox(
+        width: double.infinity,
         child: Text(
           'Sample subtitle text',
           textAlign: _align,
@@ -2830,21 +2927,27 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
   }
 
   Widget _buildSectionHeader(String title) {
-    return Text(title, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold));
+    return Text(title, style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold));
   }
 
   Widget _buildSizeSlider() {
     return Row(
       children: [
         const SizedBox(width: 8),
-        const Text('Size', style: TextStyle(color: Colors.white70, fontSize: 13)),
+        Text('Size', style: TextStyle(color: _c.textSecondary, fontSize: 13)),
         Expanded(
           child: SliderTheme(
-            data: const SliderThemeData(trackHeight: 3, thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6), activeTrackColor: _kAccent, inactiveTrackColor: Colors.white24, thumbColor: _kAccent),
+            data: SliderThemeData(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              activeTrackColor: _kAccent,
+              inactiveTrackColor: _c.border,
+              thumbColor: _kAccent,
+            ),
             child: Slider(value: _fontSize, min: 10, max: 40, divisions: 30, label: '${_fontSize.round()}', onChanged: (v) => setState(() => _fontSize = v)),
           ),
         ),
-        SizedBox(width: 36, child: Text('${_fontSize.round()}', style: const TextStyle(color: Colors.white70, fontSize: 12))),
+        SizedBox(width: 36, child: Text('${_fontSize.round()}', style: TextStyle(color: _c.textSecondary, fontSize: 12))),
       ],
     );
   }
@@ -2853,14 +2956,20 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
     return Row(
       children: [
         const SizedBox(width: 8),
-        const Text('Size', style: TextStyle(color: Colors.white70, fontSize: 13)),
+        Text('Size', style: TextStyle(color: _c.textSecondary, fontSize: 13)),
         Expanded(
           child: SliderTheme(
-            data: const SliderThemeData(trackHeight: 3, thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6), activeTrackColor: _kAccent, inactiveTrackColor: Colors.white24, thumbColor: _kAccent),
+            data: SliderThemeData(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              activeTrackColor: _kAccent,
+              inactiveTrackColor: _c.border,
+              thumbColor: _kAccent,
+            ),
             child: Slider(value: _outlineSize, min: 0.5, max: 4, divisions: 14, label: _outlineSize.toStringAsFixed(1), onChanged: (v) => setState(() => _outlineSize = v)),
           ),
         ),
-        SizedBox(width: 36, child: Text(_outlineSize.toStringAsFixed(1), style: const TextStyle(color: Colors.white70, fontSize: 12))),
+        SizedBox(width: 36, child: Text(_outlineSize.toStringAsFixed(1), style: TextStyle(color: _c.textSecondary, fontSize: 12))),
       ],
     );
   }
@@ -2870,13 +2979,13 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
-          const Text('Font', style: TextStyle(color: Colors.white70, fontSize: 13)),
+          Text('Font', style: TextStyle(color: _c.textSecondary, fontSize: 13)),
           const SizedBox(width: 16),
           DropdownButton<String>(
             value: _font,
-            dropdownColor: _kCard,
-            style: const TextStyle(color: Colors.white, fontSize: 13),
-            underline: Container(height: 1, color: const Color(0xFF2D3748)),
+            dropdownColor: _c.surface,
+            style: TextStyle(color: _c.textPrimary, fontSize: 13),
+            underline: Container(height: 1, color: _c.border),
             items: ['default', 'monospace', 'serif', 'sans-serif'].map((f) => DropdownMenuItem(value: f, child: Text(f))).toList(),
             onChanged: (v) { if (v != null) setState(() => _font = v); },
           ),
@@ -2887,13 +2996,13 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
 
   Widget _buildColorPicker(String label, Color current, ValueChanged<Color> onChanged) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.only(left: 8, bottom: 6),
-            child: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(label, style: TextStyle(color: _c.textSecondary, fontSize: 13)),
           ),
           Wrap(
             spacing: 6, runSpacing: 6,
@@ -2904,7 +3013,7 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
                 decoration: BoxDecoration(
                   color: c,
                   shape: BoxShape.circle,
-                  border: Border.all(color: c == current ? _kAccent : const Color(0xFF2D3748), width: c == current ? 2.5 : 1),
+                  border: Border.all(color: c == current ? _kAccent : _c.border, width: c == current ? 2.5 : 1),
                 ),
               ),
             )).toList(),
@@ -2919,7 +3028,7 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
-          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+          Text(label, style: TextStyle(color: _c.textSecondary, fontSize: 13)),
           const Spacer(),
           Switch(value: value, onChanged: onChanged, activeColor: _kAccent),
         ],
@@ -2932,7 +3041,7 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: Row(
         children: [
-          const Text('Alignment', style: TextStyle(color: Colors.white70, fontSize: 13)),
+          Text('Alignment', style: TextStyle(color: _c.textSecondary, fontSize: 13)),
           const SizedBox(width: 16),
           _alignBtn(Icons.format_align_left, TextAlign.left),
           const SizedBox(width: 4),
@@ -2951,10 +3060,10 @@ class _SubtitleCustomizationPageState extends State<_SubtitleCustomizationPage> 
       child: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: active ? _kAccent : _kCard,
+          color: active ? _kAccent : _c.surface,
           borderRadius: BorderRadius.circular(6),
         ),
-        child: Icon(icon, color: active ? Colors.black : Colors.white70, size: 20),
+        child: Icon(icon, color: active ? Colors.black : _c.textSecondary, size: 20),
       ),
     );
   }
@@ -5139,6 +5248,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     showModalBottomSheet(
       context: context, backgroundColor: _kDark, isScrollControlled: true,
       builder: (_) => DraggableScrollableSheet(
+        expand: false,
         initialChildSize: 0.85, maxChildSize: 0.95, minChildSize: 0.5,
         builder: (_, sc) => Column(
           children: [
@@ -5276,6 +5386,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     showModalBottomSheet(
       context: context, backgroundColor: _kDark, isScrollControlled: true,
       builder: (_) => DraggableScrollableSheet(
+        expand: false,
         initialChildSize: 0.75, maxChildSize: 0.95, minChildSize: 0.5,
         builder: (_, sc) => Column(
           children: [
@@ -5366,6 +5477,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     showModalBottomSheet(
       context: context, backgroundColor: _kCard, isScrollControlled: true,
       builder: (_) => DraggableScrollableSheet(
+        expand: false,
         initialChildSize: 0.5, maxChildSize: 0.8, minChildSize: 0.3,
         builder: (_, sc) => CustomScrollView(controller: sc, slivers: [
           SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(16), child: Text('Add to Playlist', style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)))),

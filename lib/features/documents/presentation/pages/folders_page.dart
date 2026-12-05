@@ -23,6 +23,7 @@ class FoldersPage extends StatefulWidget {
   final String? initialPath;
   final String? highlightPath;
   final bool autoOpenHighlight;
+  final bool? hasStoragePermissionOverride;
 
   const FoldersPage({
     super.key,
@@ -30,6 +31,7 @@ class FoldersPage extends StatefulWidget {
     this.initialPath,
     this.highlightPath,
     this.autoOpenHighlight = false,
+    this.hasStoragePermissionOverride,
   });
 
   @override
@@ -41,6 +43,8 @@ class _FoldersPageState extends State<FoldersPage> {
   List<DeviceEntry> _entries = [];
   bool _loading = false;
   String? _error;
+  DirectoryAccessIssue _accessIssue = DirectoryAccessIssue.none;
+  int _loadTicket = 0;
   bool _permissionGranted = true;
   final ScrollController _dirScrollCtrl = ScrollController();
   String? _highlightedPath;
@@ -119,7 +123,8 @@ class _FoldersPageState extends State<FoldersPage> {
   }
 
   Future<void> _ensurePermission() async {
-    final ok = await DeviceFileBrowser.ensureManageStoragePermission();
+    final ok = widget.hasStoragePermissionOverride ??
+        await DeviceFileBrowser.ensureManageStoragePermission();
     if (mounted) setState(() => _permissionGranted = ok);
     if (ok && !_isHome) _load(_currentPath);
   }
@@ -172,32 +177,39 @@ class _FoldersPageState extends State<FoldersPage> {
     if (!_isHome) _load(_currentPath);
   }
 
-  void _load(String path) {
+  Future<void> _load(String path) async {
+    final ticket = ++_loadTicket;
     setState(() {
       _loading = true;
       _error = null;
+      _accessIssue = DirectoryAccessIssue.none;
     });
-    Future.microtask(() {
-      List<DeviceEntry> entries;
-      try {
-        entries = DeviceFileBrowser.listDirectory(path);
-        _applySort(entries);
-      } catch (e) {
-        if (mounted) {
-          setState(() {
-            _loading = false;
-            _error = 'Cannot read $path';
-          });
-        }
-        return;
-      }
-      if (!mounted) return;
+
+    final result = await DeviceFileBrowser.inspectDirectory(
+      path,
+      hasPermissionOverride: widget.hasStoragePermissionOverride,
+    );
+    if (!mounted || ticket != _loadTicket) return;
+
+    if (!result.isOk) {
       setState(() {
-        _entries = entries;
         _loading = false;
+        _entries = [];
+        _accessIssue = result.issue;
+        _error = result.message ?? 'Cannot read $path';
       });
-      _scrollToHighlightedEntry();
+      return;
+    }
+
+    final entries = List<DeviceEntry>.from(result.entries);
+    _applySort(entries);
+    setState(() {
+      _entries = entries;
+      _loading = false;
+      _error = null;
+      _accessIssue = DirectoryAccessIssue.none;
     });
+    _scrollToHighlightedEntry();
   }
 
   void _scrollToHighlightedEntry() {
@@ -447,14 +459,38 @@ class _FoldersPageState extends State<FoldersPage> {
   }
 
   Widget _buildBreadcrumbBar() {
-    final parts = _currentPath.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).toList();
+    final crumbs = <({String label, String path})>[];
+    final normCurrent = _currentPath.replaceAll('\\', '/');
+    const internalPrefix = '/storage/emulated/0';
+
+    if (normCurrent == internalPrefix || normCurrent.startsWith('$internalPrefix/')) {
+      crumbs.add((label: 'Internal Storage', path: internalPrefix));
+      final rel = normCurrent.length > internalPrefix.length
+          ? normCurrent.substring(internalPrefix.length + 1)
+          : '';
+      var accum = internalPrefix;
+      for (final seg in rel.split('/').where((s) => s.isNotEmpty)) {
+        accum = '$accum/$seg';
+        crumbs.add((label: seg, path: accum));
+      }
+    } else {
+      final parts = _currentPath.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).toList();
+      for (var i = 0; i < parts.length; i++) {
+        final targetParts = parts.sublist(0, i + 1);
+        final targetPath = Platform.isWindows
+            ? '${targetParts.first}\\${targetParts.skip(1).join('\\')}'
+            : '/${targetParts.join('/')}';
+        crumbs.add((label: parts[i], path: targetPath));
+      }
+    }
+
     return Container(
       height: 36,
       color: _c.surfaceAlt,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        itemCount: parts.length + 1,
+        itemCount: crumbs.length + 1,
         separatorBuilder: (_, __) => Icon(Icons.chevron_right_rounded, size: 15, color: _c.textSubtle),
         itemBuilder: (_, idx) {
           if (idx == 0) {
@@ -466,18 +502,15 @@ class _FoldersPageState extends State<FoldersPage> {
               ),
             );
           }
-          final targetParts = parts.sublist(0, idx);
-          final targetPath = Platform.isWindows
-              ? '${targetParts.first}\\${targetParts.skip(1).join('\\')}'
-              : '/${targetParts.join('/')}';
-          final isLast = idx == parts.length;
+          final crumb = crumbs[idx - 1];
+          final isLast = idx == crumbs.length;
           return InkWell(
-            onTap: isLast ? null : () => _jumpToPath(targetPath),
+            onTap: isLast ? null : () => _jumpToPath(crumb.path),
             child: Center(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Text(
-                  parts[idx - 1],
+                  crumb.label,
                   style: TextStyle(
                     color: isLast ? _c.textPrimary : _c.textMuted,
                     fontSize: 12,
@@ -716,7 +749,7 @@ class _FoldersPageState extends State<FoldersPage> {
 
   Widget _buildDirectory() {
     if (_loading) return const Center(child: CircularProgressIndicator(color: _kAccent));
-    if (_error != null) return _buildError(_error!);
+    if (_error != null) return _buildAccessIssueState();
     if (_entries.isEmpty) {
       return Center(child: Text('Folder is empty', style: TextStyle(color: _c.textSubtle)));
     }
@@ -733,20 +766,135 @@ class _FoldersPageState extends State<FoldersPage> {
     );
   }
 
-  Widget _buildError(String msg) {
+  Widget _buildAccessIssueState() {
+    final issue = _accessIssue;
+    IconData icon = Icons.error_outline;
+    Color iconColor = const Color(0xFFF87171);
+    String title = _error ?? 'Cannot read $_currentPath';
+    String detail = 'This folder could not be opened.';
+    final actions = <Widget>[];
+
+    switch (issue) {
+      case DirectoryAccessIssue.missingPermission:
+        icon = Icons.folder_off_outlined;
+        title = 'All files access required';
+        detail = 'Enable "All files access" in Android settings to browse device storage.';
+        actions.add(
+          FilledButton.icon(
+            onPressed: _ensurePermission,
+            style: FilledButton.styleFrom(backgroundColor: _kAccent),
+            icon: const Icon(Icons.shield_outlined, size: 18),
+            label: const Text('Grant access'),
+          ),
+        );
+        break;
+      case DirectoryAccessIssue.androidProtectedSandbox:
+        icon = Icons.lock_outline_rounded;
+        iconColor = const Color(0xFFFBBF24);
+        title = '${_displayName(_currentPath)} is protected by Android';
+        detail =
+            'Android 11+ restricts access to other apps\' private folders (Android/data & Android/obb), even when All Files Access is granted.';
+        final makawAppDir = '${PlatformPaths.storageRoot()}/Android/data/com.hexadigitall.makaw';
+        if (DeviceFileBrowser.isDirectoryReadable(makawAppDir)) {
+          actions.add(
+            FilledButton.icon(
+              onPressed: () => _go(makawAppDir),
+              style: FilledButton.styleFrom(backgroundColor: _kAccent),
+              icon: const Icon(Icons.folder_special_rounded, size: 18),
+              label: const Text('Open Makaw App Data'),
+            ),
+          );
+        }
+        final androidMediaDir = '${PlatformPaths.storageRoot()}/Android/media';
+        if (DeviceFileBrowser.isDirectoryReadable(androidMediaDir)) {
+          actions.add(
+            OutlinedButton.icon(
+              onPressed: () => _jumpToPath(androidMediaDir),
+              icon: const Icon(Icons.perm_media_outlined, size: 18, color: _kAccent),
+              label: const Text('Open Android Media'),
+            ),
+          );
+        }
+        actions.add(
+          OutlinedButton.icon(
+            onPressed: _back,
+            icon: Icon(Icons.arrow_back_rounded, size: 18, color: _c.textSecondary),
+            label: Text('Go Back', style: TextStyle(color: _c.textPrimary)),
+          ),
+        );
+        break;
+      case DirectoryAccessIssue.osProtectedSystemPath:
+        icon = Icons.admin_panel_settings_outlined;
+        iconColor = const Color(0xFFFBBF24);
+        title = '${_displayName(_currentPath)} is restricted';
+        detail =
+            'System locations above Internal Storage are protected by Android on non-rooted devices.';
+        actions.add(
+          FilledButton.icon(
+            onPressed: () => _jumpToPath(PlatformPaths.storageRoot()),
+            style: FilledButton.styleFrom(backgroundColor: _kAccent),
+            icon: const Icon(Icons.smartphone_rounded, size: 18),
+            label: const Text('Open Internal Storage'),
+          ),
+        );
+        actions.add(
+          OutlinedButton.icon(
+            onPressed: _back,
+            icon: Icon(Icons.arrow_back_rounded, size: 18, color: _c.textSecondary),
+            label: Text('Go Back', style: TextStyle(color: _c.textPrimary)),
+          ),
+        );
+        break;
+      case DirectoryAccessIssue.notFound:
+      case DirectoryAccessIssue.ioError:
+      case DirectoryAccessIssue.none:
+        detail = 'Check that the folder still exists or try refreshing.';
+        actions.add(
+          FilledButton.icon(
+            onPressed: () => _load(_currentPath),
+            style: FilledButton.styleFrom(backgroundColor: _kAccent),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Retry'),
+          ),
+        );
+        actions.add(
+          OutlinedButton.icon(
+            onPressed: _back,
+            icon: Icon(Icons.arrow_back_rounded, size: 18, color: _c.textSecondary),
+            label: Text('Go Back', style: TextStyle(color: _c.textPrimary)),
+          ),
+        );
+        break;
+    }
+
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.error_outline, color: Color(0xFFF87171), size: 48),
-          const SizedBox(height: 12),
-          Text(msg, style: TextStyle(color: _c.textMuted, fontSize: 13)),
-          const SizedBox(height: 8),
-          Text('You may need all-files access to read this location.',
-              style: TextStyle(color: _c.textSubtle, fontSize: 12)),
-          const SizedBox(height: 16),
-          FilledButton(onPressed: _ensurePermission, style: FilledButton.styleFrom(backgroundColor: _kAccent), child: const Text('Grant access')),
-        ],
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: iconColor, size: 48),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: _c.textPrimary, fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              detail,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: _c.textMuted, fontSize: 12.5, height: 1.45),
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: actions,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -823,6 +971,8 @@ class _FoldersPageState extends State<FoldersPage> {
       }
     }
 
+    final isRestrictedDir = e.isDirectory && DeviceFileBrowser.isAndroidRestrictedPath(e.path);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),
       child: Material(
@@ -850,17 +1000,23 @@ class _FoldersPageState extends State<FoldersPage> {
                   width: 42,
                   height: 42,
                   decoration: BoxDecoration(
-                    color: _kAccent.withValues(alpha: 0.14),
+                    color: (isRestrictedDir ? const Color(0xFFFBBF24) : _kAccent).withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.folder_rounded, color: _kAccent, size: 24),
+                  child: Icon(
+                    isRestrictedDir ? Icons.folder_off_outlined : Icons.folder_rounded,
+                    color: isRestrictedDir ? const Color(0xFFFBBF24) : _kAccent,
+                    size: 24,
+                  ),
                 )
               : _buildLeading(e),
           title: Text(e.name, style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
           subtitle: Text(
             showParentPath
                 ? '${e.isDirectory ? 'Folder' : e.sizeLabel}  \u2022  ${p.dirname(e.path)}'
-                : (e.isDirectory ? 'Folder' : '${e.sizeLabel}  \u2022  ${_fmtDate(e.modified)}'),
+                : (isRestrictedDir
+                    ? 'Restricted by Android 11+'
+                    : (e.isDirectory ? 'Folder' : '${e.sizeLabel}  \u2022  ${_fmtDate(e.modified)}')),
             style: TextStyle(color: _c.textSubtle, fontSize: 11),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -1342,7 +1498,9 @@ class _FoldersPageState extends State<FoldersPage> {
   }
 
   String _displayName(String path) {
-    if (path == '/' || path == r'\') return 'Device root';
+    final norm = path.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    if (norm.isEmpty || path == '/' || path == r'\') return 'Device root';
+    if (norm.toLowerCase() == '/storage/emulated/0') return 'Internal Storage';
     final parts = path.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty).toList();
     return parts.isNotEmpty ? parts.last : path;
   }

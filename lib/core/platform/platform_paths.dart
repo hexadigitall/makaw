@@ -68,20 +68,50 @@ class PlatformPaths {
     ];
   }
 
+  static bool _isReadableDir(String path) {
+    try {
+      final dir = Directory(path);
+      if (!dir.existsSync()) return false;
+      dir.listSync(followLinks: false);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Quick-access roots for the full-device file explorer.
   static List<({String label, String path, String kind})> quickAccessRoots() {
     if (Platform.isAndroid) {
       const base = '/storage/emulated/0';
-      return [
+      final roots = <({String label, String path, String kind})>[
+        (label: 'Internal Storage', path: base, kind: 'home'),
         (label: 'Downloads', path: '$base/Download', kind: 'download'),
         (label: 'Documents', path: '$base/Documents', kind: 'doc'),
         (label: 'Pictures', path: '$base/Pictures', kind: 'picture'),
         (label: 'Music', path: '$base/Music', kind: 'music'),
         (label: 'Movies', path: '$base/Movies', kind: 'video'),
         (label: 'DCIM', path: '$base/DCIM', kind: 'video'),
-        (label: 'Android / data', path: '$base/Android', kind: 'android'),
-        (label: 'Device root', path: '/', kind: 'root'),
+        (label: 'Android Media', path: '$base/Android/media', kind: 'android'),
       ];
+      // Surface mounted removable SD/USB storage volumes if readable.
+      try {
+        final storageDir = Directory('/storage');
+        if (storageDir.existsSync()) {
+          for (final ent in storageDir.listSync(followLinks: false)) {
+            if (ent is! Directory) continue;
+            final name = ent.path.split('/').last;
+            if (name == 'emulated' || name == 'self' || name.startsWith('.')) continue;
+            if (_isReadableDir(ent.path)) {
+              roots.add((label: 'SD / USB ($name)', path: ent.path, kind: 'root'));
+            }
+          }
+        }
+      } catch (_) {}
+      // Only expose POSIX device root (/) when readable (e.g. rooted device).
+      if (_isReadableDir('/')) {
+        roots.add((label: 'Device root', path: '/', kind: 'root'));
+      }
+      return roots;
     }
     if (Platform.isIOS && !kIsWeb) return [];
     if (kIsWeb) return [];

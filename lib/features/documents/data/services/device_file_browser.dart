@@ -48,6 +48,32 @@ class QuickAccessRoot {
 
 enum IconKind { home, download, doc, picture, music, video, android, root }
 
+/// Classifies why a directory could not be listed so File Explorer renders
+/// accurate guidance instead of a misleading `Grant access` dead-end.
+enum DirectoryAccessIssue {
+  none,
+  missingPermission,
+  androidProtectedSandbox,
+  osProtectedSystemPath,
+  notFound,
+  ioError,
+}
+
+/// Structured directory listing + access classification for [DeviceFileBrowser].
+class DirectoryListingResult {
+  final List<DeviceEntry> entries;
+  final DirectoryAccessIssue issue;
+  final String? message;
+
+  const DirectoryListingResult({
+    this.entries = const [],
+    this.issue = DirectoryAccessIssue.none,
+    this.message,
+  });
+
+  bool get isOk => issue == DirectoryAccessIssue.none;
+}
+
 /// Full-device file explorer helper.
 ///
 /// Uses Android's All-Files-Access (MANAGE_EXTERNAL_STORAGE) permission to
@@ -75,15 +101,68 @@ class DeviceFileBrowser {
         .toList();
   }
 
-  /// Whether the device root (/) is reachable for browsing.
-  static bool get canBrowseRoot {
-    if (!Platform.isAndroid) return true;
+  /// Returns `true` when [dirPath] can actually be opened & listed without
+  /// triggering OS/SELinux permission denials (unlike `existsSync()`, which
+  /// returns `true` for `/` and `/storage/emulated/0/Android/data` on Android 11+).
+  static bool isDirectoryReadable(String dirPath) {
     try {
-      return Directory('/').existsSync();
+      final dir = Directory(dirPath);
+      if (!dir.existsSync()) return false;
+      dir.listSync(followLinks: false);
+      return true;
     } catch (_) {
       return false;
     }
   }
+
+  /// Whether [path] targets an Android 11+ scoped app-sandbox directory
+  /// (`Android/data` or `Android/obb`) outside Makaw's own package folder.
+  static bool isAndroidRestrictedPath(String path) {
+    final norm = path.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
+    const restrictedPrefixes = [
+      '/storage/emulated/0/android/data',
+      '/storage/emulated/0/android/obb',
+      '/sdcard/android/data',
+      '/sdcard/android/obb',
+    ];
+    for (final prefix in restrictedPrefixes) {
+      if (norm == prefix) return true;
+      if (norm.startsWith('$prefix/')) {
+        if (norm == '$prefix/com.hexadigitall.makaw' ||
+            norm.startsWith('$prefix/com.hexadigitall.makaw/')) {
+          return false;
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether [path] is an OS/SELinux-protected Android system location that
+  /// non-rooted apps cannot list even with All-Files Access granted.
+  static bool isOsSystemProtectedPath(String path) {
+    final norm = path.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    final lower = norm.isEmpty ? '/' : norm.toLowerCase();
+    const protected = {
+      '/',
+      '/storage',
+      '/storage/emulated',
+      '/data',
+      '/system',
+      '/vendor',
+      '/product',
+      '/cache',
+      '/root',
+      '/proc',
+      '/sys',
+      '/dev',
+      '/mnt',
+    };
+    return protected.contains(lower);
+  }
+
+  /// Whether the device root (/) is reachable for browsing.
+  static bool get canBrowseRoot => isDirectoryReadable('/');
 
   /// Ensures All-Files-Access is granted. Returns `true` if usable.
   static Future<bool> ensureManageStoragePermission() async {
@@ -104,6 +183,48 @@ class DeviceFileBrowser {
       return await Permission.manageExternalStorage.isGranted;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Inspects [dirPath] and classifies any access failure cleanly.
+  static Future<DirectoryListingResult> inspectDirectory(
+    String dirPath, {
+    bool? hasPermissionOverride,
+  }) async {
+    final dir = Directory(dirPath);
+    if (!dir.existsSync()) {
+      return DirectoryListingResult(
+        issue: DirectoryAccessIssue.notFound,
+        message: 'Folder no longer exists: $dirPath',
+      );
+    }
+    try {
+      final entries = listDirectory(dirPath);
+      return DirectoryListingResult(entries: entries);
+    } catch (e) {
+      final hasPerm = hasPermissionOverride ?? await hasManageStoragePermission();
+      if (!hasPerm) {
+        return DirectoryListingResult(
+          issue: DirectoryAccessIssue.missingPermission,
+          message: 'All files access is required to read $dirPath',
+        );
+      }
+      if (isAndroidRestrictedPath(dirPath)) {
+        return DirectoryListingResult(
+          issue: DirectoryAccessIssue.androidProtectedSandbox,
+          message: 'Android 11+ restricts access to other apps\' data folders ($dirPath).',
+        );
+      }
+      if (isOsSystemProtectedPath(dirPath)) {
+        return DirectoryListingResult(
+          issue: DirectoryAccessIssue.osProtectedSystemPath,
+          message: 'System location ($dirPath) is protected on non-rooted Android devices.',
+        );
+      }
+      return DirectoryListingResult(
+        issue: DirectoryAccessIssue.ioError,
+        message: 'Cannot read $dirPath ($e)',
+      );
     }
   }
 

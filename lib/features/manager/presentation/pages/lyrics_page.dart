@@ -395,21 +395,26 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
   Widget _buildEmptyState() {
     final c = MakawColors.of(context);
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.lyrics_outlined, size: 60, color: c.textSubtle),
-          const SizedBox(height: 14),
-          Text(
-            _query.isNotEmpty ? 'No results' : 'No saved library lyrics',
-            style: TextStyle(color: c.textMuted, fontSize: 15),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Synced lyrics fetched or created in Music appear here',
-            style: TextStyle(color: c.textSubtle, fontSize: 12.5),
-          ),
-        ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.lyrics_outlined, size: 60, color: c.textSubtle),
+            const SizedBox(height: 14),
+            Text(
+              _query.isNotEmpty ? 'No results' : 'No saved library lyrics',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: c.textMuted, fontSize: 15),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Synced lyrics fetched or created in Music appear here',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: c.textSubtle, fontSize: 12.5),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -576,12 +581,13 @@ class _LyricsPageState extends State<LyricsPage> with SingleTickerProviderStateM
       context: context,
       builder: (ctx) {
         final c = MakawColors.of(ctx);
+        final editorHeight = (MediaQuery.of(ctx).size.height * 0.42).clamp(160.0, 360.0);
         return AlertDialog(
           backgroundColor: c.surface,
           title: Text('Edit ${p.basename(file.path)}', style: TextStyle(color: c.textPrimary, fontSize: 15)),
           content: SizedBox(
             width: double.maxFinite,
-            height: 360,
+            height: editorHeight,
             child: TextField(
               controller: ctrl,
               maxLines: null,

@@ -1600,6 +1600,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       builder: (ctx) {
         final dc = MakawColors.of(ctx);
         return DraggableScrollableSheet(
+          expand: false,
           initialChildSize: 0.75, maxChildSize: 0.95, minChildSize: 0.5,
           builder: (_, scrollCtrl) => CustomScrollView(
             controller: scrollCtrl,
@@ -1861,8 +1862,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         ? (_service.position.inMilliseconds / _service.duration.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
 
+    final mediaSize = MediaQuery.of(context).size;
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
-    final artSize = isLandscape ? 180.0 : 280.0;
+    final artSize = isLandscape ? (mediaSize.height * 0.44).clamp(110.0, 180.0) : 280.0;
 
     return Scaffold(
       body: AnimatedContainer(
@@ -1952,34 +1954,41 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         // ── Album Art ──
         Expanded(
           flex: 4,
-          child: Center(
-            child: Hero(
-              tag: 'album_art_${song.id}',
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 500),
-                width: artSize,
-                height: artSize,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: [
-                    BoxShadow(color: _accentColor.withValues(alpha: 0.38), blurRadius: 42, spreadRadius: 4),
-                  ],
-                  color: _dominantColor.withValues(alpha: 0.6),
+          child: LayoutBuilder(
+            builder: (_, constraints) {
+              final effectiveArt = artSize
+                  .clamp(110.0, (constraints.maxWidth - 32).clamp(110.0, 280.0))
+                  .clamp(110.0, (constraints.maxHeight - 8).clamp(110.0, 280.0));
+              return Center(
+                child: Hero(
+                  tag: 'album_art_${song.id}',
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 500),
+                    width: effectiveArt,
+                    height: effectiveArt,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(color: _accentColor.withValues(alpha: 0.38), blurRadius: 42, spreadRadius: 4),
+                      ],
+                      color: _dominantColor.withValues(alpha: 0.6),
+                    ),
+                    child: _showLyrics
+                        ? ClipRRect(borderRadius: BorderRadius.circular(24), child: _buildLyricsView())
+                        : MediaArtworkWidget(
+                            filePath: song.filePath,
+                            isVideo: false,
+                            width: effectiveArt,
+                            height: effectiveArt,
+                            borderRadius: BorderRadius.circular(24),
+                            fit: BoxFit.cover,
+                            fallbackColor: _dominantColor.withValues(alpha: 0.6),
+                            iconColor: const Color(0xFF818CF8),
+                          ),
+                  ),
                 ),
-                child: _showLyrics
-                    ? ClipRRect(borderRadius: BorderRadius.circular(24), child: _buildLyricsView())
-                    : MediaArtworkWidget(
-                        filePath: song.filePath,
-                        isVideo: false,
-                        width: artSize,
-                        height: artSize,
-                        borderRadius: BorderRadius.circular(24),
-                        fit: BoxFit.cover,
-                        fallbackColor: _dominantColor.withValues(alpha: 0.6),
-                        iconColor: const Color(0xFF818CF8),
-                      ),
-              ),
-            ),
+              );
+            },
           ),
         ),
 
@@ -2467,6 +2476,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       builder: (sheetCtx) {
         final dc = MakawColors.of(sheetCtx);
         return DraggableScrollableSheet(
+          expand: false,
           initialChildSize: 0.5, maxChildSize: 0.8, minChildSize: 0.3,
           builder: (_, scrollCtrl) => CustomScrollView(
             controller: scrollCtrl,
@@ -2606,6 +2616,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       backgroundColor: const Color(0xFF1A1A2E),
       isScrollControlled: true,
       builder: (_) => DraggableScrollableSheet(
+        expand: false,
         initialChildSize: 0.5, maxChildSize: 0.7, minChildSize: 0.3,
         builder: (_, scrollCtrl) => CustomScrollView(
           controller: scrollCtrl,
@@ -2644,6 +2655,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       backgroundColor: const Color(0xFF1A1A2E),
       isScrollControlled: true,
       builder: (_) => DraggableScrollableSheet(
+        expand: false,
         initialChildSize: 0.5, maxChildSize: 0.7, minChildSize: 0.3,
         builder: (_, scrollCtrl) => CustomScrollView(
           controller: scrollCtrl,
@@ -3173,6 +3185,7 @@ class _MusicQueueSheetState extends State<MusicQueueSheet> {
         : <SongInfo>[];
 
     return DraggableScrollableSheet(
+      expand: false,
       initialChildSize: 0.72,
       maxChildSize: 0.94,
       minChildSize: 0.45,
