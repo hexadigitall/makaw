@@ -170,7 +170,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   Future<void> _openLyricsCreator() async {
     final song = _service.currentSong;
     if (song == null) return;
-    await Navigator.of(context).push<bool>(
+    final saved = await Navigator.of(context).push<ResolvedLyrics>(
       MaterialPageRoute(
         builder: (_) => LyricsCreatorPage(
           service: _service,
@@ -180,9 +180,15 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         ),
       ),
     );
-    if (mounted) {
-      await _fetchLyrics(forceOnline: false);
+    if (!mounted) return;
+    if (saved != null) {
+      setState(() {
+        _lrcLines = saved.syncedLines;
+        _lyricsText = saved.plainText;
+        _lyricsSource = saved.sourceLabel;
+      });
     }
+    await _fetchLyrics(forceOnline: false);
   }
 
   Future<void> _importLrcFile() async {

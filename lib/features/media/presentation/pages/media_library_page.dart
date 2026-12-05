@@ -46,11 +46,18 @@ class MediaLibraryPage extends StatefulWidget {
     this.initialCategory = MediaCategory.all,
   });
 
+  @visibleForTesting
+  static void resetMiniPlayerDismissalForTest() {
+    _MediaLibraryPageState._sessionDismissedMiniKey = null;
+  }
+
   @override
   State<MediaLibraryPage> createState() => _MediaLibraryPageState();
 }
 
 class _MediaLibraryPageState extends State<MediaLibraryPage> {
+  static String? _sessionDismissedMiniKey;
+
   late MediaCategory _selectedCategory = widget.initialCategory;
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
@@ -100,8 +107,36 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     super.dispose();
   }
 
+  String? get _activeMiniPlayerKey {
+    final song = widget.musicService.currentSong;
+    if (song != null) return 'song:${song.filePath}';
+    final activeVideo = widget.videoService.activeVideoPath;
+    if (activeVideo != null && activeVideo.isNotEmpty) return 'video:$activeVideo';
+    return null;
+  }
+
   void _onServiceChanged() {
+    if (_sessionDismissedMiniKey != null) {
+      final activeKey = _activeMiniPlayerKey;
+      final isActivelyPlaying =
+          (activeKey != null && activeKey.startsWith('song:') && widget.musicService.isPlaying) ||
+              (activeKey != null && activeKey.startsWith('video:') && widget.videoService.isVideoPlaying);
+      if (activeKey == null || activeKey != _sessionDismissedMiniKey || isActivelyPlaying) {
+        _sessionDismissedMiniKey = null;
+      }
+    }
     if (mounted) setState(() {});
+  }
+
+  void _dismissMiniPlayer(String activeKey) {
+    setState(() => _sessionDismissedMiniKey = activeKey);
+    if (activeKey.startsWith('song:')) {
+      if (widget.musicService.isPlaying) {
+        widget.musicService.togglePlayPause();
+      }
+    } else if (activeKey.startsWith('video:')) {
+      widget.videoService.stopActiveVideo();
+    }
   }
 
   List<SongInfo> get _filteredSongs {
@@ -210,10 +245,9 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
               children: [
                 if (_selectMode) _buildSelectionActionBar() else _buildTopControls(),
                 Expanded(child: _buildContent(isDesktop)),
-                if (widget.musicService.currentSong != null ||
-                    widget.videoService.activeVideoPath != null ||
-                    widget.videoService.lastInProgress != null)
-                  _buildMiniPlayer()
+                if (_activeMiniPlayerKey case final activeMiniKey?
+                    when activeMiniKey != _sessionDismissedMiniKey)
+                  _buildMiniPlayer(activeMiniKey)
                 else
                   const SizedBox(height: 16),
               ],
@@ -327,14 +361,16 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     ]);
   }
 
-  Widget _buildMiniPlayer() {
+  Widget _buildMiniPlayer(String activeKey) {
     final c = MakawColors.of(context);
     final song = widget.musicService.currentSong;
+    Widget? content;
+
     if (song != null) {
       final progress = widget.musicService.duration.inMilliseconds > 0
           ? (widget.musicService.position.inMilliseconds / widget.musicService.duration.inMilliseconds).clamp(0.0, 1.0)
           : 0.0;
-      return Container(
+      content = Container(
         color: c.surface,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -354,19 +390,19 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                 }
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 child: Row(
                   children: [
                     MediaArtworkWidget(
                       filePath: song.filePath,
                       isVideo: false,
-                      width: 44,
-                      height: 44,
+                      width: 40,
+                      height: 40,
                       borderRadius: BorderRadius.circular(8),
                       fallbackColor: c.surfaceHigh,
                       iconColor: c.accentTeal,
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -378,7 +414,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: c.textPrimary,
-                              fontSize: 14,
+                              fontSize: 13.5,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -389,15 +425,15 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: c.textMuted,
-                              fontSize: 12,
+                              fontSize: 11.5,
                             ),
                           ),
                         ],
                       ),
                     ),
                     IconButton(
-                      icon: Icon(Icons.skip_previous_rounded, color: c.textSecondary, size: 24),
-                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                      icon: Icon(Icons.skip_previous_rounded, color: c.textSecondary, size: 22),
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       padding: EdgeInsets.zero,
                       onPressed: () => widget.musicService.previousSong(),
                     ),
@@ -405,107 +441,24 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       icon: Icon(
                         widget.musicService.isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded,
                         color: c.accentTeal,
-                        size: 38,
+                        size: 36,
                       ),
-                      constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+                      constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
                       padding: EdgeInsets.zero,
                       onPressed: () => widget.musicService.togglePlayPause(),
                     ),
                     IconButton(
-                      icon: Icon(Icons.skip_next_rounded, color: c.textSecondary, size: 24),
-                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                      icon: Icon(Icons.skip_next_rounded, color: c.textSecondary, size: 22),
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       padding: EdgeInsets.zero,
                       onPressed: () => widget.musicService.nextSong(),
                     ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final activeVideo = widget.videoService.activeVideoPath ?? widget.videoService.lastInProgress;
-    if (activeVideo != null && activeVideo.isNotEmpty) {
-      final title = activeVideo.split('\\').last.split('/').last;
-      final progress = widget.videoService.resumeProgress(activeVideo);
-      final isPlaying = widget.videoService.isVideoPlaying;
-
-      return Container(
-        color: c.surface,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            LinearProgressIndicator(
-              value: progress,
-              backgroundColor: c.surfaceHigh,
-              valueColor: AlwaysStoppedAnimation<Color>(c.accentIndigo),
-              minHeight: 2,
-            ),
-            InkWell(
-              onTap: () {
-                final video = widget.videoService.allVideos.firstWhere(
-                  (v) => v.filePath == activeVideo,
-                  orElse: () => VideoFileInfo(
-                    id: 0,
-                    filePath: activeVideo,
-                    fileName: title,
-                    folder: '',
-                    fileSize: 0,
-                  ),
-                );
-                widget.onPlayVideo(video);
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  children: [
-                    MediaArtworkWidget(
-                      filePath: activeVideo,
-                      isVideo: true,
-                      width: 44,
-                      height: 44,
-                      borderRadius: BorderRadius.circular(8),
-                      fallbackColor: c.surfaceHigh,
-                      iconColor: c.accentIndigo,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: c.textPrimary,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            isPlaying ? 'Playing video' : 'Paused',
-                            style: TextStyle(
-                              color: c.textMuted,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                     IconButton(
-                      icon: Icon(
-                        isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded,
-                        color: c.accentIndigo,
-                        size: 38,
-                      ),
-                      constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+                      icon: Icon(Icons.close_rounded, color: c.textMuted, size: 20),
+                      tooltip: 'Dismiss mini-player',
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       padding: EdgeInsets.zero,
-                      onPressed: () => widget.videoService.toggleActiveVideoPlayPause(),
+                      onPressed: () => _dismissMiniPlayer(activeKey),
                     ),
                   ],
                 ),
@@ -514,9 +467,124 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           ],
         ),
       );
+    } else {
+      final activeVideo = widget.videoService.activeVideoPath;
+      if (activeVideo != null && activeVideo.isNotEmpty) {
+        final title = widget.videoService.activeVideoTitle ?? activeVideo.split('\\').last.split('/').last;
+        final progress = widget.videoService.resumeProgress(activeVideo);
+        final isPlaying = widget.videoService.isVideoPlaying;
+
+        content = Container(
+          color: c.surface,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LinearProgressIndicator(
+                value: progress,
+                backgroundColor: c.surfaceHigh,
+                valueColor: AlwaysStoppedAnimation<Color>(c.accentIndigo),
+                minHeight: 2,
+              ),
+              InkWell(
+                onTap: () {
+                  final video = widget.videoService.allVideos.firstWhere(
+                    (v) => v.filePath == activeVideo,
+                    orElse: () => VideoFileInfo(
+                      id: 0,
+                      filePath: activeVideo,
+                      fileName: title,
+                      folder: '',
+                      fileSize: 0,
+                    ),
+                  );
+                  widget.onPlayVideo(video);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  child: Row(
+                    children: [
+                      MediaArtworkWidget(
+                        filePath: activeVideo,
+                        isVideo: true,
+                        width: 40,
+                        height: 40,
+                        borderRadius: BorderRadius.circular(8),
+                        fallbackColor: c.surfaceHigh,
+                        iconColor: c.accentIndigo,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: c.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              isPlaying ? 'Playing video' : 'Paused',
+                              style: TextStyle(
+                                color: c.textMuted,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded,
+                          color: c.accentIndigo,
+                          size: 36,
+                        ),
+                        constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => widget.videoService.toggleActiveVideoPlayPause(),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close_rounded, color: c.textMuted, size: 20),
+                        tooltip: 'Dismiss mini-player',
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => _dismissMiniPlayer(activeKey),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
     }
 
-    return const SizedBox.shrink();
+    if (content == null) return const SizedBox.shrink();
+    return Dismissible(
+      key: ValueKey('media_mini_$activeKey'),
+      direction: DismissDirection.horizontal,
+      onDismissed: (_) => _dismissMiniPlayer(activeKey),
+      background: Container(
+        color: c.surfaceHigh,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Icon(Icons.close_rounded, color: c.textMuted),
+      ),
+      secondaryBackground: Container(
+        color: c.surfaceHigh,
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Icon(Icons.close_rounded, color: c.textMuted),
+      ),
+      child: content,
+    );
   }
 
   Widget _buildTopControls() {
