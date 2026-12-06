@@ -102,6 +102,23 @@ class DownloadsPage extends ConsumerWidget {
     );
   }
 
+  static const List<({int bps, String label})> _speedPresets = [
+    (bps: 0, label: 'Unlimited'),
+    (bps: 512 * 1024, label: '512 KB/s'),
+    (bps: 1024 * 1024, label: '1 MB/s'),
+    (bps: 2 * 1024 * 1024, label: '2 MB/s'),
+    (bps: 5 * 1024 * 1024, label: '5 MB/s'),
+  ];
+
+  static String _formatCapLabel(int bps) {
+    if (bps <= 0) return 'Unlimited';
+    if (bps >= 1024 * 1024) {
+      final mb = bps / (1024 * 1024);
+      return '${mb == mb.roundToDouble() ? mb.toInt() : mb.toStringAsFixed(1)} MB/s';
+    }
+    return '${(bps / 1024).round()} KB/s';
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = MakawColors.of(context);
@@ -137,6 +154,41 @@ class DownloadsPage extends ConsumerWidget {
                         tooltip: 'Resume all downloads',
                         onPressed: () => mgr.resumeAll(),
                       ),
+                    PopupMenuButton<int>(
+                      tooltip: mgr.maxBytesPerSecond > 0
+                          ? 'Speed limit: ${_formatCapLabel(mgr.maxBytesPerSecond)}'
+                          : 'Speed limit: Unlimited',
+                      icon: Icon(
+                        Icons.speed_rounded,
+                        color: mgr.maxBytesPerSecond > 0 ? c.accent : c.textPrimary,
+                      ),
+                      color: c.surface,
+                      onSelected: (bps) => mgr.setMaxBytesPerSecond(bps),
+                      itemBuilder: (_) => [
+                        for (final preset in _speedPresets)
+                          PopupMenuItem<int>(
+                            value: preset.bps,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  mgr.maxBytesPerSecond == preset.bps
+                                      ? Icons.check_rounded
+                                      : Icons.speed_rounded,
+                                  size: 16,
+                                  color: mgr.maxBytesPerSecond == preset.bps
+                                      ? c.accent
+                                      : c.textMuted,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  preset.label,
+                                  style: TextStyle(color: c.textPrimary, fontSize: 13),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               ),

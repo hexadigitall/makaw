@@ -344,26 +344,49 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   }
 
   Widget _buildOffsetBar() {
-    final sec = (widget.offsetMs / 1000).toStringAsFixed(1);
+    final sec = (widget.offsetMs / 1000).toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '');
+    final sign = widget.offsetMs > 0 ? '+' : '';
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.25),
         borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Text('Sync Offset:', style: TextStyle(color: Colors.white54, fontSize: 10.5)),
-          const SizedBox(width: 6),
-          _offsetStep('-0.5s', () => widget.onOffsetChanged!(widget.offsetMs - 500)),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Text('${widget.offsetMs > 0 ? '+' : ''}${sec}s',
-                style: TextStyle(color: widget.accentColor, fontSize: 11, fontWeight: FontWeight.bold)),
+      child: Center(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Sync:', style: TextStyle(color: Colors.white54, fontSize: 10.5)),
+              const SizedBox(width: 6),
+              _offsetStep('-0.5s', () => widget.onOffsetChanged!(widget.offsetMs - 500)),
+              const SizedBox(width: 4),
+              _offsetStep('-0.25s', () => widget.onOffsetChanged!(widget.offsetMs - 250)),
+              const SizedBox(width: 6),
+              InkWell(
+                onTap: widget.offsetMs == 0 ? null : () => widget.onOffsetChanged!(0),
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: Text(
+                    widget.offsetMs == 0 ? '0.0s' : '$sign${sec}s (Reset)',
+                    style: TextStyle(
+                      color: widget.accentColor,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              _offsetStep('+0.25s', () => widget.onOffsetChanged!(widget.offsetMs + 250)),
+              const SizedBox(width: 4),
+              _offsetStep('+0.5s', () => widget.onOffsetChanged!(widget.offsetMs + 500)),
+            ],
           ),
-          _offsetStep('+0.5s', () => widget.onOffsetChanged!(widget.offsetMs + 500)),
-        ],
+        ),
       ),
     );
   }

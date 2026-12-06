@@ -43,6 +43,7 @@ class VideoPlayerService extends ChangeNotifier {
   static const String _durationsCachePrefKey = 'video_durations_cache_v1';
   static const String _categoryOverridesPrefKey = 'video_category_overrides_v1';
   static const String seriesSpeedsPrefKey = 'video_series_speed_v1';
+  static const String seriesIntroMsPrefKey = 'video_series_intro_ms_v1';
   static const MethodChannel _metadataChannel = MethodChannel('com.hexadigitall.makaw/metadata');
 
   final List<String> _videoExts = [
@@ -52,6 +53,7 @@ class VideoPlayerService extends ChangeNotifier {
   final Map<String, int> _mediaStoreDurations = {};
   final Map<String, VideoCategory> _categoryOverrides = {};
   final Map<String, double> _seriesSpeeds = {};
+  final Map<String, int> _seriesIntroMs = {};
   List<VideoFileInfo>? _cachedPublicVideos;
   String? _cachedLastInProgress;
   bool _hasLastInProgressCache = false;
@@ -870,6 +872,7 @@ class VideoPlayerService extends ChangeNotifier {
       }
     }
     await loadSeriesSpeeds();
+    await loadSeriesIntroMarkers();
     _invalidateLastInProgressCache();
     pruneMissingResumeEntries();
   }
@@ -930,6 +933,49 @@ class VideoPlayerService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(seriesSpeedsPrefKey, jsonEncode(_seriesSpeeds));
+    } catch (_) {}
+  }
+
+  /// Returns saved intro end offset in milliseconds for episodic series (`VD3`).
+  int? introSkipMsForVideo(String filePath) {
+    final key = seriesKeyForVideo(filePath);
+    if (key == null) return null;
+    return _seriesIntroMs[key];
+  }
+
+  /// Persists or clears (when [introEndMs] <= 0) per-series intro skip markers.
+  Future<void> setIntroSkipMsForVideo(String filePath, int introEndMs) async {
+    final key = seriesKeyForVideo(filePath);
+    if (key == null) return;
+    if (introEndMs <= 0) {
+      _seriesIntroMs.remove(key);
+    } else {
+      _seriesIntroMs[key] = introEndMs.clamp(0, 600000).toInt();
+    }
+    await _saveSeriesIntroMarkers();
+  }
+
+  Future<void> loadSeriesIntroMarkers() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(seriesIntroMsPrefKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        for (final entry in decoded.entries) {
+          final v = entry.value;
+          if (v is num && v > 0 && v <= 600000) {
+            _seriesIntroMs[entry.key.toString()] = v.toInt();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveSeriesIntroMarkers() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(seriesIntroMsPrefKey, jsonEncode(_seriesIntroMs));
     } catch (_) {}
   }
 

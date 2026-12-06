@@ -1273,7 +1273,18 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           onOpenFileWithPrivacy: (path, {bool isPrivate = false}) => _openFile(path, isPrivate: isPrivate),
         ));
       case 'media': return _buildMediaLibraryPage();
-      case 'player': return VideoPlayerWidget(onOpenMusic: () => _switchToView('music'), onHome: () => Navigator.of(context).pop());
+      case 'player':
+        return VideoPlayerWidget(
+          onOpenMusic: () => _switchToView('music'),
+          onHome: () => Navigator.of(context).pop(),
+          onOpenInBrowser: (url) {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+            setState(() => _currentView = 'browser');
+            _navigateOrOpenNewTab(url, incognito: false);
+          },
+        );
       case 'music': return _buildMusicPlayerPage();
       case 'images': return _buildImagePage();
       case 'documents': return _buildDocumentPage();

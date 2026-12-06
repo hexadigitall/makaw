@@ -112,7 +112,11 @@ private fun extractAudioToM4aSync(
             bufferInfo.offset = 0
             bufferInfo.size = size
             bufferInfo.presentationTimeUs = (pts - basePts).coerceAtLeast(0L)
-            bufferInfo.flags = extractor.sampleFlags
+            bufferInfo.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                MediaCodec.BUFFER_FLAG_KEY_FRAME
+            } else {
+                0
+            }
             muxer.writeSampleData(dstTrack, buffer, bufferInfo)
             samplesWritten++
             extractor.advance()

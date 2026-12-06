@@ -4,6 +4,55 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+/// Rate-limiter enforcing a configurable bytes/sec cap while remaining instant
+/// on pause or cancellation (`MP4`).
+class BandwidthThrottle {
+  BandwidthThrottle({this.bytesPerSecondProvider, this.divisor = 1});
+
+  final int Function()? bytesPerSecondProvider;
+  final int divisor;
+
+  DateTime? _windowStart;
+  int _windowBytes = 0;
+
+  Future<void> consume(int bytes, CancelToken token) async {
+    final rawLimit = bytesPerSecondProvider?.call() ?? 0;
+    if (rawLimit <= 0 || bytes <= 0) {
+      _windowStart = null;
+      _windowBytes = 0;
+      return;
+    }
+    final safeDivisor = divisor < 1 ? 1 : divisor;
+    final cap = (rawLimit / safeDivisor).ceil().clamp(1024, rawLimit);
+    final now = DateTime.now();
+    _windowStart ??= now;
+    _windowBytes += bytes;
+
+    final expectedMs = (_windowBytes * 1000 / cap).round();
+    final elapsedMs = now.difference(_windowStart!).inMilliseconds;
+    var waitMs = expectedMs - elapsedMs;
+    while (waitMs > 0) {
+      if (token.isCancelled) throw token.cancelError!;
+      final slice = waitMs > 50 ? 50 : waitMs;
+      await Future<void>.delayed(Duration(milliseconds: slice));
+      if (token.isCancelled) throw token.cancelError!;
+      final currentLimit = bytesPerSecondProvider?.call() ?? 0;
+      if (currentLimit <= 0) {
+        _windowStart = null;
+        _windowBytes = 0;
+        return;
+      }
+      waitMs =
+          expectedMs - DateTime.now().difference(_windowStart!).inMilliseconds;
+    }
+
+    if (DateTime.now().difference(_windowStart!).inMilliseconds >= 2000) {
+      _windowStart = DateTime.now();
+      _windowBytes = 0;
+    }
+  }
+}
+
 /// One live job's staging area. Never infer ownership from a history row or a
 /// neighbouring .part file: either may belong to another program.
 class DownloadTransfer {
@@ -40,6 +89,7 @@ class DownloadTransfer {
     void Function(String resolvedFilename)? onFilenameUpdated,
     int segmentedSegments = 1,
     int segmentedMinBytes = 4 * 1024 * 1024,
+    int Function()? maxBytesPerSecond,
   }) async {
     if (!validFilename(filename) || !p.isAbsolute(directory.path)) {
       throw const FileSystemException('Invalid download destination');
@@ -81,6 +131,7 @@ class DownloadTransfer {
           strongEtag: probe.etag,
           segCount: segCount,
           progress: progress,
+          maxBytesPerSecond: maxBytesPerSecond,
         );
         if (segOutcome != null) {
           completedBySegments = true;
@@ -150,6 +201,9 @@ class DownloadTransfer {
                 : null;
       }
       progress(received, total);
+      final throttle = BandwidthThrottle(
+        bytesPerSecondProvider: maxBytesPerSecond,
+      );
       final out = await part.open(
         mode: resumed ? FileMode.append : FileMode.write,
       );
@@ -159,6 +213,7 @@ class DownloadTransfer {
           await out.writeFrom(bytes);
           received += bytes.length;
           progress(received, total);
+          await throttle.consume(bytes.length, token);
         }
         if (total >= 0 && received != total) {
           throw const FormatException('Incomplete download');
@@ -264,6 +319,7 @@ class DownloadTransfer {
     required String strongEtag,
     required int segCount,
     required ProgressCallback progress,
+    int Function()? maxBytesPerSecond,
   }) async {
     final stage = _stage!;
     final chunkFiles = <File>[];
@@ -317,6 +373,10 @@ class DownloadTransfer {
             await body.stream.listen(null).cancel();
             throw const FormatException('Segment Content-Range mismatch');
           }
+          final segThrottle = BandwidthThrottle(
+            bytesPerSecondProvider: maxBytesPerSecond,
+            divisor: segCount,
+          );
           final segOut = await chunkFiles[idx].open(mode: FileMode.write);
           try {
             await for (final bytes in body.stream) {
@@ -325,6 +385,7 @@ class DownloadTransfer {
               receivedPerSeg[idx] += bytes.length;
               final sum = receivedPerSeg.fold<int>(0, (a, b) => a + b);
               progress(sum, totalBytes);
+              await segThrottle.consume(bytes.length, token);
             }
             if (receivedPerSeg[idx] != expectedLen) {
               throw const FormatException('Incomplete segment');

@@ -173,6 +173,9 @@ class MusicPlayerService extends ChangeNotifier {
 
   int _bufferMs = 2000;
   int get bufferMs => _bufferMs;
+
+  static const String lyricsOffsetsPrefKey = 'music_lyrics_offset_v1';
+  final Map<String, int> _lyricsOffsets = {};
   void setBufferMs(int ms) {
     _bufferMs = ms;
     _saveSettingsPref();
@@ -1278,6 +1281,65 @@ class MusicPlayerService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     final data = prefs.getString('music_favorites');
     if (data != null) _favoriteIds = (jsonDecode(data) as List).cast<int>();
+    await loadLyricsOffsets();
+  }
+
+  /// Returns saved per-track lyric timing offset in milliseconds (`MP5`).
+  /// Always returns `0` for Private or excluded file paths.
+  int lyricsOffsetForSong(String filePath) {
+    final clean = filePath.trim();
+    if (clean.isEmpty ||
+        FileExclusionFilter.isPrivateManagedPath(clean) ||
+        FileExclusionFilter.shouldExclude(clean)) {
+      return 0;
+    }
+    return _lyricsOffsets[clean] ?? 0;
+  }
+
+  Future<void> setLyricsOffsetForSong(String filePath, int offsetMs) async {
+    final clean = filePath.trim();
+    if (clean.isEmpty ||
+        FileExclusionFilter.isPrivateManagedPath(clean) ||
+        FileExclusionFilter.shouldExclude(clean)) {
+      return;
+    }
+    final clamped = offsetMs.clamp(-30000, 30000).toInt();
+    if (clamped == 0) {
+      _lyricsOffsets.remove(clean);
+    } else {
+      _lyricsOffsets[clean] = clamped;
+    }
+    await _saveLyricsOffsets();
+  }
+
+  Future<void> loadLyricsOffsets() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(lyricsOffsetsPrefKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        for (final entry in decoded.entries) {
+          final key = entry.key.toString();
+          if (FileExclusionFilter.isPrivateManagedPath(key) ||
+              FileExclusionFilter.shouldExclude(key)) {
+            continue;
+          }
+          final v = entry.value;
+          if (v is num) {
+            final clamped = v.toInt().clamp(-30000, 30000);
+            if (clamped != 0) _lyricsOffsets[key] = clamped;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveLyricsOffsets() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(lyricsOffsetsPrefKey, jsonEncode(_lyricsOffsets));
+    } catch (_) {}
   }
 
   Future<void> _saveFavorites() async {

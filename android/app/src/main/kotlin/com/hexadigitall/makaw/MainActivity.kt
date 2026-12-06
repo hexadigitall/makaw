@@ -611,7 +611,8 @@ class MainActivity : FlutterActivity() {
 
     private fun buildIntentMap(intent: Intent?): Map<String, Any?> {
         // ACTION_VIEW belongs to ExternalFileActivity, never the launcher.
-        val action = intent?.action
+        if (intent == null) return mapOf("action" to "")
+        val action = intent.action
         if (action == "com.hexadigitall.makaw.OPEN_PLAYER") {
             return mapOf("action" to "OPEN_PLAYER")
         }

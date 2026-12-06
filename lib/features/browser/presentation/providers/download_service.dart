@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/utils/media_filename_heuristics.dart';
@@ -137,6 +138,21 @@ class DownloadService extends ChangeNotifier {
 
   static const _publicHistoryFilename = 'makaw_downloads.json';
   static const _privateHistoryFilename = '.private_downloads.json';
+  static const String bandwidthCapPrefKey = 'download_bandwidth_cap_bps_v1';
+
+  int _maxBytesPerSecond = 0;
+  int get maxBytesPerSecond => _maxBytesPerSecond;
+
+  Future<void> setMaxBytesPerSecond(int bytesPerSecond) async {
+    final clamped = bytesPerSecond <= 0 ? 0 : bytesPerSecond;
+    if (_maxBytesPerSecond == clamped) return;
+    _maxBytesPerSecond = clamped;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(bandwidthCapPrefKey, clamped);
+    } catch (_) {}
+  }
 
   DownloadService({
     required Dio dio,
@@ -552,6 +568,7 @@ class DownloadService extends ChangeNotifier {
           notifyListeners();
         },
         segmentedSegments: enableSegmentedDownloads ? 3 : 1,
+        maxBytesPerSecond: () => _maxBytesPerSecond,
         resolveFinalFilename: ({
           required finalUrl,
           contentDisposition,
@@ -897,6 +914,13 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<void> _loadAllHistories() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedCap = prefs.getInt(bandwidthCapPrefKey) ?? 0;
+      if (savedCap > 0) {
+        _maxBytesPerSecond = savedCap;
+      }
+    } catch (_) {}
     await _loadHistoryList(isPrivate: false);
     await _loadHistoryList(isPrivate: true);
   }

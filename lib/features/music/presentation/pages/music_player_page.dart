@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -66,6 +67,16 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     super.initState();
     _boundService = ref.read(musicPlayerServiceProvider) ?? MusicPlayerService();
     _service.addListener(_onChange);
+    unawaited(_service.loadLyricsOffsets().then((_) {
+      if (!mounted) return;
+      final cur = _service.currentSong;
+      if (cur != null) {
+        final saved = _service.lyricsOffsetForSong(cur.filePath);
+        if (saved != _lyricsOffsetMs) {
+          setState(() => _lyricsOffsetMs = saved);
+        }
+      }
+    }));
     // Defer the scan past the first build pass — scanAllSongs() fires
     // notifyListeners synchronously, which would setState on the parent
     // (MakawHome) while MusicPlayerWidget's route is still mid-build.
@@ -88,7 +99,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         _lyricsText = '';
         _lrcLines = [];
         _lyricsSource = '';
-        _lyricsOffsetMs = 0;
+        _lyricsOffsetMs = _service.lyricsOffsetForSong(_service.currentSong!.filePath);
         _updateDominantColor();
         if (_showLyrics) {
           _fetchLyrics(forceOnline: true);
@@ -341,6 +352,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       offsetMs: _lyricsOffsetMs,
                       onOffsetChanged: (o) {
                         setState(() => _lyricsOffsetMs = o);
+                        final cur = _service.currentSong;
+                        if (cur != null) {
+                          unawaited(_service.setLyricsOffsetForSong(cur.filePath, o));
+                        }
                         setModalState(() {});
                       },
                       onSeekToLine: (d) => _service.seek(d),
@@ -378,7 +393,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         accentColor: _accentColor,
         isLoading: _lyricsLoading,
         offsetMs: _lyricsOffsetMs,
-        onOffsetChanged: (o) => setState(() => _lyricsOffsetMs = o),
+        onOffsetChanged: (o) {
+          setState(() => _lyricsOffsetMs = o);
+          final cur = _service.currentSong;
+          if (cur != null) {
+            unawaited(_service.setLyricsOffsetForSong(cur.filePath, o));
+          }
+        },
         onSeekToLine: (d) => _service.seek(d),
         onOpenCreator: _openLyricsCreator,
         onSearchOnline: () => _fetchLyrics(forceOnline: true),

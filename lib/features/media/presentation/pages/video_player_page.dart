@@ -152,6 +152,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   int _nextEpCountdown = 0;
   int? _pendingNextIndex;
   String _pendingNextTitle = '';
+  int? _seriesIntroSkipMs;
 
   // Resume/watch-progress persistence
   final VideoPlayerService _resumeService =
@@ -190,6 +191,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
         _dimensionMode = savedDim;
       }
       await _resumeService.loadSeriesSpeeds();
+      await _resumeService.loadSeriesIntroMarkers();
     } catch (_) {}
   }
 
@@ -253,7 +255,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _controller!.setLooping(_loopVideo);
       _controller!.addListener(_onVideoEvent);
       _restoreResume();
-      _restoreSeriesSpeed();
+      _restoreSeriesPreferences();
       _controller!.play();
       _setKeepScreenOn(true);
       final cur = _currentFile();
@@ -1145,6 +1147,39 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
               ),
             ),
           ],
+          if (!_inPiPMode &&
+              !_locked &&
+              _seriesIntroSkipMs != null &&
+              _controller != null)
+            ValueListenableBuilder<VideoPlayerValue>(
+              valueListenable: _controller!,
+              builder: (_, val, __) {
+                final targetMs = _seriesIntroSkipMs!;
+                final posMs = val.position.inMilliseconds;
+                if (posMs < 1000 || posMs >= targetMs - 1000) {
+                  return const SizedBox.shrink();
+                }
+                return Positioned(
+                  left: 16,
+                  bottom: (_showControls && !_locked) ? bottomPad + 146 : bottomPad + 24,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xEE1E293B),
+                      foregroundColor: Colors.white,
+                      side: BorderSide(
+                        color: const Color(0xFF38BDF8).withValues(alpha: 0.75),
+                      ),
+                    ),
+                    icon: const Icon(Icons.fast_forward_rounded, size: 18),
+                    label: const Text('Skip Intro'),
+                    onPressed: () {
+                      _controller?.seekTo(Duration(milliseconds: targetMs));
+                      _toast('Skipped intro');
+                    },
+                  ),
+                );
+              },
+            ),
           if (!_inPiPMode && _pendingNextIndex != null && _nextEpCountdown > 0)
             Positioned(
               right: 16,
@@ -1541,6 +1576,46 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                 ),
                 onTap: () { Navigator.pop(ctx); _extractAudioFromCurrent(useAbRange: hasAb); },
               ),
+            if (widget.attachmentUri == null &&
+                _currentFile() != null &&
+                _resumeService.seriesKeyForVideo(_currentFile()!) != null) ...[
+              ListTile(
+                leading: const Icon(Icons.fast_forward_rounded, color: Color(0xFF38BDF8)),
+                title: const Text('Mark Intro End Here', style: TextStyle(color: Colors.white)),
+                subtitle: Text(
+                  _seriesIntroSkipMs != null
+                      ? 'Current intro skip: ${_fmt(Duration(milliseconds: _seriesIntroSkipMs!))}'
+                      : 'Show a Skip Intro pill at this timestamp across this series',
+                  style: const TextStyle(color: Colors.white54, fontSize: 11.5),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  final path = _currentFile();
+                  final pos = _controller?.value.position ?? Duration.zero;
+                  if (path == null || pos.inMilliseconds < 5000 || pos.inMilliseconds > 600000) {
+                    _toast('Seek between 0:05 and 10:00 to mark intro end');
+                    return;
+                  }
+                  unawaited(_resumeService.setIntroSkipMsForVideo(path, pos.inMilliseconds));
+                  setState(() => _seriesIntroSkipMs = pos.inMilliseconds);
+                  _toast('Saved intro skip at ${_fmt(pos)} for this series');
+                },
+              ),
+              if (_seriesIntroSkipMs != null)
+                ListTile(
+                  leading: const Icon(Icons.clear_rounded, color: Colors.white70),
+                  title: const Text('Clear Intro Skip Marker', style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    final path = _currentFile();
+                    if (path != null) {
+                      unawaited(_resumeService.setIntroSkipMsForVideo(path, 0));
+                    }
+                    setState(() => _seriesIntroSkipMs = null);
+                    _toast('Cleared intro skip marker');
+                  },
+                ),
+            ],
             ListTile(
               leading: const Icon(Icons.info_outline_rounded, color: Color(0xFF38BDF8)),
               title: const Text('Video Information', style: TextStyle(color: Colors.white)),
@@ -1692,13 +1767,25 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     );
   }
 
-  void _restoreSeriesSpeed() {
-    if (widget.attachmentUri != null) return;
+  void _restoreSeriesPreferences() {
+    if (widget.attachmentUri != null) {
+      _seriesIntroSkipMs = null;
+      return;
+    }
     final path = _currentFile();
-    if (path == null || path.isEmpty) return;
+    if (path == null || path.isEmpty) {
+      _seriesIntroSkipMs = null;
+      return;
+    }
     final savedSpeed = _resumeService.preferredSpeedForVideo(path);
     if (savedSpeed != null && (savedSpeed - 1.0).abs() >= 0.01) {
       _controller?.setPlaybackSpeed(savedSpeed);
+    }
+    final savedIntro = _resumeService.introSkipMsForVideo(path);
+    if (mounted) {
+      setState(() => _seriesIntroSkipMs = savedIntro);
+    } else {
+      _seriesIntroSkipMs = savedIntro;
     }
   }
 
@@ -3249,7 +3336,27 @@ class _SubtitleCustomizationPageState extends State<SubtitleCustomizationPage> {
 class VideoPlayerWidget extends ConsumerStatefulWidget {
   final void Function()? onOpenMusic;
   final void Function()? onHome;
-  const VideoPlayerWidget({super.key, this.onOpenMusic, this.onHome});
+  final void Function(String url)? onOpenInBrowser;
+  const VideoPlayerWidget({
+    super.key,
+    this.onOpenMusic,
+    this.onHome,
+    this.onOpenInBrowser,
+  });
+
+  /// Builds a clean search URL for Watchlist guided Browser intake (`VD2`),
+  /// returning empty string when [title] is Private / Incognito / excluded.
+  static String buildGuidedBrowserSearchUrl(
+    String title, {
+    String? episodeCode,
+  }) {
+    final clean = title.trim();
+    if (clean.isEmpty || TvMazeCatalogService.isBlockedQuery(clean)) return '';
+    final ep = episodeCode?.trim() ?? '';
+    final query = ep.isNotEmpty ? '$clean $ep' : clean;
+    return Uri.https('www.google.com', '/search', {'q': query}).toString();
+  }
+
   @override
   ConsumerState<VideoPlayerWidget> createState() => _VideoPlayerWidgetState();
 }
@@ -5310,6 +5417,22 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               if (series.missingEpisodeCodes.isNotEmpty &&
+                                  widget.onOpenInBrowser != null)
+                                IconButton(
+                                  icon: const Icon(Icons.travel_explore_rounded,
+                                      color: Color(0xFF34D399), size: 19),
+                                  tooltip: 'Find ${series.missingEpisodeCodes.first} in Browser',
+                                  onPressed: () {
+                                    final url = VideoPlayerWidget.buildGuidedBrowserSearchUrl(
+                                      series.displayName,
+                                      episodeCode: series.missingEpisodeCodes.first,
+                                    );
+                                    if (url.isEmpty) return;
+                                    Navigator.pop(sheetCtx);
+                                    widget.onOpenInBrowser!(url);
+                                  },
+                                ),
+                              if (series.missingEpisodeCodes.isNotEmpty &&
                                   !wl.containsTitle(series.displayName))
                                 IconButton(
                                   icon: const Icon(Icons.bookmark_add_outlined,
@@ -5386,6 +5509,22 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (widget.onOpenInBrowser != null &&
+                              !TvMazeCatalogService.isBlockedQuery(entry.title))
+                            IconButton(
+                              icon: const Icon(Icons.travel_explore_rounded,
+                                  color: Color(0xFF34D399), size: 19),
+                              tooltip: 'Find in Browser',
+                              onPressed: () {
+                                final url = VideoPlayerWidget.buildGuidedBrowserSearchUrl(
+                                  entry.title,
+                                  episodeCode: entry.nextExpectedEpisode,
+                                );
+                                if (url.isEmpty) return;
+                                Navigator.pop(sheetCtx);
+                                widget.onOpenInBrowser!(url);
+                              },
+                            ),
                           if (entry.kind == WatchlistItemKind.series)
                             IconButton(
                               icon: const Icon(Icons.live_tv_rounded,
@@ -5513,22 +5652,39 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       '${item.sourceName} • ${item.licenseLabel}${item.year != null ? ' • ${item.year}' : ''}',
                       style: TextStyle(color: _c.textMuted, fontSize: 11.5),
                     ),
-                    trailing: IconButton(
-                      icon: Icon(
-                        wl.containsTitle(item.title)
-                            ? Icons.bookmark_added_rounded
-                            : Icons.bookmark_add_outlined,
-                        color: const Color(0xFF38BDF8),
-                        size: 20,
-                      ),
-                      onPressed: () async {
-                        await wl.addEntry(
-                          title: item.title,
-                          kind: item.kind,
-                          sourceHint: item.url,
-                        );
-                        if (sheetCtx.mounted) setSheetState(() {});
-                      },
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.onOpenInBrowser != null &&
+                            (item.url.startsWith('https://') ||
+                                item.url.startsWith('http://')))
+                          IconButton(
+                            icon: const Icon(Icons.open_in_browser_rounded,
+                                color: Color(0xFF34D399), size: 19),
+                            tooltip: 'Open in Browser',
+                            onPressed: () {
+                              Navigator.pop(sheetCtx);
+                              widget.onOpenInBrowser!(item.url);
+                            },
+                          ),
+                        IconButton(
+                          icon: Icon(
+                            wl.containsTitle(item.title)
+                                ? Icons.bookmark_added_rounded
+                                : Icons.bookmark_add_outlined,
+                            color: const Color(0xFF38BDF8),
+                            size: 20,
+                          ),
+                          onPressed: () async {
+                            await wl.addEntry(
+                              title: item.title,
+                              kind: item.kind,
+                              sourceHint: item.url,
+                            );
+                            if (sheetCtx.mounted) setSheetState(() {});
+                          },
+                        ),
+                      ],
                     ),
                   ),
                 for (final feedUrl in feedReg.feedUrls)
