@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0F172A">
   <title>Makaw — Download</title>
   <link rel="icon" type="image/webp" href="makaw_logo.webp">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=20261206">
 </head>
 <body>
   <header>
@@ -32,28 +32,38 @@
         <p class="tagline">Browser, code studio &amp; creative tools — one app for Android, Windows, macOS and Linux.</p>
 
         <div class="cta-row">
-          <a class="btn-primary" id="smart-dl" href="#" onclick="return smartDownload(event)">&#11015; Download for my device</a>
+          <a class="btn-primary" id="smart-dl" href="https://github.com/hexadigitall/makaw/releases/latest/download/app-arm64-v8a-release.apk">&#11015; Download for my device</a>
           <span class="plat-sub" id="plat-sub">Detecting your OS&hellip;</span>
         </div>
+        <p class="release-meta" id="release-meta">Latest Android: v1.0.15 &middot; Direct signed GitHub Release</p>
 
         <div class="dl-grid">
-          <a class="dl-card" data-asset="apk" data-label="Android APK">
+          <a class="dl-card" data-asset="apk" data-label="Android APK (ARM64)" href="https://github.com/hexadigitall/makaw/releases/latest/download/app-arm64-v8a-release.apk">
             <span class="ic">&#129302;</span>
-            <span><b>Android</b><em>APK</em></span>
+            <span><b>Android</b><em>v1.0.15 &middot; APK</em></span>
           </a>
-          <a class="dl-card" data-asset="win" data-label="Windows ZIP">
+          <a class="dl-card" data-asset="win" data-label="Windows ZIP" href="https://github.com/hexadigitall/makaw/releases/download/v1.0.2.0/makaw-windows-x64.zip">
             <span class="ic">&#128421;</span>
-            <span><b>Windows</b><em>ZIP</em></span>
+            <span><b>Windows</b><em>v1.0.2.0 &middot; ZIP</em></span>
           </a>
-          <a class="dl-card" data-asset="mac" data-label="macOS ZIP">
+          <a class="dl-card" data-asset="mac" data-label="macOS ZIP" href="https://github.com/hexadigitall/makaw/releases/download/v1.0.2.0/makaw-macos.zip">
             <span class="ic">&#128187;</span>
-            <span><b>macOS</b><em>ZIP</em></span>
+            <span><b>macOS</b><em>v1.0.2.0 &middot; ZIP</em></span>
           </a>
-          <a class="dl-card" data-asset="linux" data-label="Linux tarball">
-            <span class="ic">&#128241;</span>
-            <span><b>Linux</b><em>tar.gz</em></span>
+          <a class="dl-card" data-asset="linux" data-label="Linux tarball" href="https://github.com/hexadigitall/makaw/releases" target="_blank" rel="noopener">
+            <span class="ic">&#128421;</span>
+            <span><b>Linux</b><em>View Releases</em></span>
           </a>
         </div>
+
+        <div class="alt-links" aria-label="Alternate Android builds and verification">
+          <a id="dl-apk-v7a" href="https://github.com/hexadigitall/makaw/releases/latest/download/app-armeabi-v7a-release.apk">Android 32-bit (ARMv7)</a>
+          <span aria-hidden="true">&middot;</span>
+          <a id="dl-apk-x86" href="https://github.com/hexadigitall/makaw/releases/latest/download/app-x86_64-release.apk">Android x86_64</a>
+          <span aria-hidden="true">&middot;</span>
+          <a id="dl-sha256" href="https://github.com/hexadigitall/makaw/releases/latest/download/SHA256.txt" target="_blank" rel="noopener">SHA-256 Checksums</a>
+        </div>
+        <p class="install-tip">On Android: open the downloaded <code>.apk</code> file and allow installs from your browser if prompted.</p>
       </div>
     </section>
 
@@ -76,7 +86,6 @@
     </div>
   </footer>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=20261206"></script>
 </body>
 </html>
-
