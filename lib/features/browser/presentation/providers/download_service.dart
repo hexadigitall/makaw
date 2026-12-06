@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/utils/media_filename_heuristics.dart';
+import '../../application/download_naming_resolver.dart';
 import '../../data/services/download_transfer.dart';
 
 enum DownloadState { queued, downloading, paused, completed, failed }
@@ -17,6 +18,7 @@ class DownloadItem {
   final String id;
   final String url;
   String filename;
+  String? displayTitle;
   final bool isPrivate;
   DownloadState state;
   double progress;
@@ -37,6 +39,7 @@ class DownloadItem {
     required this.id,
     required this.url,
     required this.filename,
+    this.displayTitle,
     this.isPrivate = false,
     this.state = DownloadState.queued,
     this.progress = 0,
@@ -73,6 +76,7 @@ class DownloadItem {
     'id': id,
     'url': url,
     'filename': filename,
+    if (displayTitle != null) 'displayTitle': displayTitle,
     'isPrivate': isPrivate,
     'state': state.name,
     'progress': progress,
@@ -119,11 +123,14 @@ class DownloadService extends ChangeNotifier {
         DownloadItem,
         ({
           String? suggestedFilename,
+          String? explicitUserName,
+          String? variantLabel,
           String? linkText,
           String? pageTitle,
           String? pageUrl,
           String? originPageTitle,
           String? originPageUrl,
+          bool isBatch,
         })
       >{};
 
@@ -285,11 +292,14 @@ class DownloadService extends ChangeNotifier {
     return '$filename.bin';
   }
 
-  /// Resolves the final safe filename with proper extension using URL,
-  /// server headers, link text, and origin page context.
-  String resolveFilename(
+  /// Resolves a clean display title and safe physical filename with verified
+  /// extension using URL, server headers, link text, and origin page context.
+  DownloadNamingResult resolveNaming(
     String url, {
+    String? finalUrl,
     String? filename,
+    String? explicitUserName,
+    String? variantLabel,
     String? contentDisposition,
     String? linkText,
     String? pageTitle,
@@ -297,27 +307,67 @@ class DownloadService extends ChangeNotifier {
     String? originPageTitle,
     String? originPageUrl,
     String? contentType,
-  }) {
-    final resolved = MediaFilenameHeuristics.resolveSmartDownloadFilename(
-      url: url,
-      suggestedFilename: filename,
-      contentDisposition: contentDisposition,
-      linkText: linkText,
-      pageTitle: pageTitle,
-      pageUrl: pageUrl,
-      originPageTitle: originPageTitle,
-      originPageUrl: originPageUrl,
-      contentType: contentType,
-    );
-    final withExt = ensureExtension(url, resolved);
-    return DownloadTransfer.validFilename(withExt) ? withExt : 'download.bin';
-  }
+    List<int>? headBytes,
+    bool isBatch = false,
+  }) => DownloadNamingResolver.resolve(
+    url: url,
+    finalUrl: finalUrl,
+    suggestedFilename: filename,
+    explicitUserName: explicitUserName,
+    variantLabel: variantLabel,
+    contentDisposition: contentDisposition,
+    contentType: contentType,
+    headBytes: headBytes,
+    linkText: linkText,
+    pageTitle: pageTitle,
+    pageUrl: pageUrl,
+    originPageTitle: originPageTitle,
+    originPageUrl: originPageUrl,
+    isBatch: isBatch,
+  );
+
+  /// Resolves the final safe filename with proper extension using URL,
+  /// server headers, link text, and origin page context.
+  String resolveFilename(
+    String url, {
+    String? finalUrl,
+    String? filename,
+    String? explicitUserName,
+    String? variantLabel,
+    String? contentDisposition,
+    String? linkText,
+    String? pageTitle,
+    String? pageUrl,
+    String? originPageTitle,
+    String? originPageUrl,
+    String? contentType,
+    List<int>? headBytes,
+    bool isBatch = false,
+  }) => resolveNaming(
+    url,
+    finalUrl: finalUrl,
+    filename: filename,
+    explicitUserName: explicitUserName,
+    variantLabel: variantLabel,
+    contentDisposition: contentDisposition,
+    linkText: linkText,
+    pageTitle: pageTitle,
+    pageUrl: pageUrl,
+    originPageTitle: originPageTitle,
+    originPageUrl: originPageUrl,
+    contentType: contentType,
+    headBytes: headBytes,
+    isBatch: isBatch,
+  ).filename;
 
   /// Checks whether a download for the given URL or resolved filename already exists
   /// within the same profile ([isPrivate] vs public).
   bool isDuplicate(
     String url, {
     String? filename,
+    String? explicitUserName,
+    String? variantLabel,
+    bool isBatch = false,
     bool isPrivate = false,
     String? contentDisposition,
     String? linkText,
@@ -330,6 +380,8 @@ class DownloadService extends ChangeNotifier {
     final resolvedName = resolveFilename(
       url,
       filename: filename,
+      explicitUserName: explicitUserName,
+      variantLabel: variantLabel,
       contentDisposition: contentDisposition,
       linkText: linkText,
       pageTitle: pageTitle,
@@ -337,6 +389,7 @@ class DownloadService extends ChangeNotifier {
       originPageTitle: originPageTitle,
       originPageUrl: originPageUrl,
       contentType: contentType,
+      isBatch: isBatch,
     );
     final dirPath = isPrivate ? _resolvedPrivateDir?.path : _getDownloadDir();
     if (dirPath != null && dirPath.isNotEmpty) {
@@ -385,6 +438,9 @@ class DownloadService extends ChangeNotifier {
   Future<DownloadItem> enqueue(
     String url, {
     String? filename,
+    String? explicitUserName,
+    String? variantLabel,
+    bool isBatch = false,
     bool forceNew = false,
     bool isPrivate = false,
     String? contentDisposition,
@@ -398,9 +454,11 @@ class DownloadService extends ChangeNotifier {
     await ready;
     if (_isDisposed) throw StateError('Download manager is closed');
     final id = DateTime.now().microsecondsSinceEpoch.toString();
-    var safeName = resolveFilename(
+    final initialNaming = resolveNaming(
       url,
       filename: filename,
+      explicitUserName: explicitUserName,
+      variantLabel: variantLabel,
       contentDisposition: contentDisposition,
       linkText: linkText,
       pageTitle: pageTitle,
@@ -408,7 +466,9 @@ class DownloadService extends ChangeNotifier {
       originPageTitle: originPageTitle,
       originPageUrl: originPageUrl,
       contentType: contentType,
+      isBatch: isBatch,
     );
+    var safeName = initialNaming.filename;
     if (isPrivate) {
       final privDir = await ensurePrivateDownloadDir();
       if (forceNew) {
@@ -425,15 +485,19 @@ class DownloadService extends ChangeNotifier {
       id: id,
       url: url,
       filename: safeName,
+      displayTitle: initialNaming.displayTitle,
       isPrivate: isPrivate,
     );
     _pendingContext[item] = (
       suggestedFilename: filename,
+      explicitUserName: explicitUserName,
+      variantLabel: variantLabel,
       linkText: linkText,
       pageTitle: pageTitle,
       pageUrl: pageUrl,
       originPageTitle: originPageTitle,
       originPageUrl: originPageUrl,
+      isBatch: isBatch,
     );
     _listFor(isPrivate).insert(0, item);
     notifyListeners();
@@ -485,27 +549,43 @@ class DownloadService extends ChangeNotifier {
           item.progress = total > 0 ? received / total : 0;
           notifyListeners();
         },
-        resolveResponseFilename: (cd, ctype) {
+        resolveFinalFilename: ({
+          required finalUrl,
+          contentDisposition,
+          contentType,
+          required headBytes,
+        }) {
           final currentStem = MediaFilenameHeuristics.stripExtension(item.filename);
           final currentIsOpaqueOrBin =
               MediaFilenameHeuristics.isOpaqueOrGenericFilename(currentStem) ||
               item.filename.toLowerCase().endsWith('.bin');
-          if (!currentIsOpaqueOrBin && (cd == null || cd.isEmpty)) {
-            return null;
-          }
-          final candidate = resolveFilename(
+          final next = resolveNaming(
             item.url,
+            finalUrl: finalUrl,
             filename: ctx?.suggestedFilename,
-            contentDisposition: cd,
+            explicitUserName: ctx?.explicitUserName,
+            variantLabel: ctx?.variantLabel,
+            contentDisposition: contentDisposition,
             linkText: ctx?.linkText,
             pageTitle: ctx?.pageTitle,
             pageUrl: ctx?.pageUrl,
             originPageTitle: ctx?.originPageTitle,
             originPageUrl: ctx?.originPageUrl,
-            contentType: ctype,
+            contentType: contentType,
+            headBytes: headBytes,
+            isBatch: ctx?.isBatch ?? false,
           );
-          if (currentIsOpaqueOrBin || !MediaFilenameHeuristics.isOpaqueOrGenericFilename(candidate)) {
-            return candidate;
+          final nextExt = p.extension(next.filename).toLowerCase();
+          final oldExt = p.extension(item.filename).toLowerCase();
+          final extImproved = nextExt != oldExt && nextExt != '.bin';
+          final hasCd = contentDisposition != null && contentDisposition.trim().isNotEmpty;
+          final stemImproved =
+              ctx?.explicitUserName == null &&
+              (currentIsOpaqueOrBin || hasCd) &&
+              !MediaFilenameHeuristics.isOpaqueOrGenericFilename(next.filename);
+          if (extImproved || stemImproved) {
+            item.displayTitle = next.displayTitle;
+            return next.filename;
           }
           return null;
         },
@@ -784,6 +864,7 @@ class DownloadService extends ChangeNotifier {
           id: d['id'],
           url: d['url'],
           filename: d['filename'],
+          displayTitle: d['displayTitle'] as String?,
           isPrivate: isPrivate || (d['isPrivate'] as bool? ?? false),
           state: switch (d['state']) {
             'completed' => DownloadState.completed,

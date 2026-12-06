@@ -8,12 +8,20 @@ class MediaItem {
   /// parsing), used for direct downloading / ffmpeg stitching.
   final List<String>? segments;
 
+  /// Optional quality/format qualifier (e.g. `720p`, `MP3`) preserved by DN1.
+  final String? variantLabel;
+
+  /// True when the user explicitly renamed this item inside Media Sniffer.
+  final bool userRenamed;
+
   MediaItem({
     required this.url,
     required this.type,
     this.title = '',
     this.formats = const [],
     this.segments,
+    this.variantLabel,
+    this.userRenamed = false,
   });
 
   MediaItem copyWith({
@@ -21,12 +29,18 @@ class MediaItem {
     String? type,
     String? title,
     List<MediaFormat>? formats,
+    List<String>? segments,
+    String? variantLabel,
+    bool? userRenamed,
   }) {
     return MediaItem(
       url: url ?? this.url,
       type: type ?? this.type,
       title: title ?? this.title,
       formats: formats ?? this.formats,
+      segments: segments ?? this.segments,
+      variantLabel: variantLabel ?? this.variantLabel,
+      userRenamed: userRenamed ?? this.userRenamed,
     );
   }
 

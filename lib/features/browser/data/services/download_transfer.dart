@@ -28,6 +28,12 @@ class DownloadTransfer {
     ProgressCallback progress, {
     String? Function(String? contentDisposition, String? contentType)?
         resolveResponseFilename,
+    String? Function({
+      required String finalUrl,
+      String? contentDisposition,
+      String? contentType,
+      required List<int> headBytes,
+    })? resolveFinalFilename,
     void Function(String resolvedFilename)? onFilenameUpdated,
   }) async {
     if (!validFilename(filename) || !p.isAbsolute(directory.path)) {
@@ -116,11 +122,22 @@ class DownloadTransfer {
     }
     if (token.isCancelled) throw token.cancelError!;
     var effectiveTarget = target;
-    if (!resumed && resolveResponseFilename != null) {
-      final improved = resolveResponseFilename(
-        headers.value('content-disposition'),
-        headers.value('content-type'),
-      );
+    if (!resumed && (resolveFinalFilename != null || resolveResponseFilename != null)) {
+      String? improved;
+      if (resolveFinalFilename != null) {
+        final headBytes = await _readHeadBytes(part, 64);
+        improved = resolveFinalFilename(
+          finalUrl: response.realUri.toString(),
+          contentDisposition: headers.value('content-disposition'),
+          contentType: headers.value('content-type'),
+          headBytes: headBytes,
+        );
+      } else {
+        improved = resolveResponseFilename?.call(
+          headers.value('content-disposition'),
+          headers.value('content-type'),
+        );
+      }
       if (improved != null &&
           improved.isNotEmpty &&
           improved != filename &&
@@ -142,16 +159,36 @@ class DownloadTransfer {
     return effectiveTarget;
   }
 
+  static Future<List<int>> _readHeadBytes(File file, int maxBytes) async {
+    try {
+      final raf = await file.open();
+      try {
+        return await raf.read(maxBytes);
+      } finally {
+        await raf.close();
+      }
+    } catch (_) {
+      return const [];
+    }
+  }
+
   static File _uniqueFileInDir(Directory dir, String preferredName) {
     final ext = p.extension(preferredName);
     final base = p.basenameWithoutExtension(preferredName);
+    final lowerExisting = <String>{};
+    try {
+      for (final entity in dir.listSync(followLinks: false)) {
+        lowerExisting.add(p.basename(entity.path).toLowerCase());
+      }
+    } catch (_) {}
     var candidate = preferredName;
     var counter = 1;
-    while (FileSystemEntity.typeSync(
-          p.join(dir.path, candidate),
-          followLinks: false,
-        ) !=
-        FileSystemEntityType.notFound) {
+    while (lowerExisting.contains(candidate.toLowerCase()) ||
+        FileSystemEntity.typeSync(
+              p.join(dir.path, candidate),
+              followLinks: false,
+            ) !=
+            FileSystemEntityType.notFound) {
       candidate = '$base ($counter)$ext';
       counter++;
     }

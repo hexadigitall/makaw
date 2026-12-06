@@ -304,7 +304,14 @@ class _MediaSnifferPageState extends State<MediaSnifferPage> {
                       children: item.formats.map((f) {
                         return GestureDetector(
                           onTap: () {
-                            widget.onDownload(MediaItem(url: f.url, type: item.type, title: item.title));
+                            widget.onDownload(MediaItem(
+                              url: f.url,
+                              type: item.type,
+                              title: item.title,
+                              segments: f.segments,
+                              variantLabel: f.label,
+                              userRenamed: item.userRenamed,
+                            ));
                             widget.showToast('Downloading ${f.label}');
                           },
                           child: Container(
@@ -352,7 +359,17 @@ class _MediaSnifferPageState extends State<MediaSnifferPage> {
                 widget.onRename(item, newName);
                 setState(() {
                   final idx = _items.indexOf(item);
-                  if (idx >= 0) _items[idx] = MediaItem(url: item.url, type: item.type, title: newName, formats: item.formats, segments: item.segments);
+                  if (idx >= 0) {
+                    _items[idx] = MediaItem(
+                      url: item.url,
+                      type: item.type,
+                      title: newName,
+                      formats: item.formats,
+                      segments: item.segments,
+                      variantLabel: item.variantLabel,
+                      userRenamed: true,
+                    );
+                  }
                 });
               }
               Navigator.of(ctx).pop();

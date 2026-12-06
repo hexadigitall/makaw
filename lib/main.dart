@@ -2460,6 +2460,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     String url, {
     required BrowserTab source,
     String? filename,
+    String? explicitUserName,
+    String? variantLabel,
+    bool isBatch = false,
     String? contentDisposition,
     String? linkText,
     String? pageTitle,
@@ -2483,6 +2486,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     final resolvedFilename = mgr.resolveFilename(
       url,
       filename: filename,
+      explicitUserName: explicitUserName,
+      variantLabel: variantLabel,
+      isBatch: isBatch,
       contentDisposition: contentDisposition,
       linkText: linkText,
       pageTitle: effectivePageTitle,
@@ -2494,6 +2500,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     final isDup = mgr.isDuplicate(
       url,
       filename: filename,
+      explicitUserName: explicitUserName,
+      variantLabel: variantLabel,
+      isBatch: isBatch,
       isPrivate: isPrivate,
       contentDisposition: contentDisposition,
       linkText: linkText,
@@ -2538,6 +2547,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       await mgr.enqueue(
         url,
         filename: filename,
+        explicitUserName: explicitUserName,
+        variantLabel: variantLabel,
+        isBatch: isBatch,
         forceNew: true,
         isPrivate: isPrivate,
         contentDisposition: contentDisposition,
@@ -2554,6 +2566,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     await mgr.enqueue(
       url,
       filename: filename,
+      explicitUserName: explicitUserName,
+      variantLabel: variantLabel,
+      isBatch: isBatch,
       isPrivate: isPrivate,
       contentDisposition: contentDisposition,
       linkText: linkText,
@@ -2797,17 +2812,23 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           _handleDownloadRequest(
             item.url,
             source: source,
-            filename: item.title.isNotEmpty ? item.title : null,
+            filename: !item.userRenamed && item.title.isNotEmpty ? item.title : null,
+            explicitUserName: item.userRenamed && item.title.isNotEmpty ? item.title : null,
+            variantLabel: item.variantLabel,
           );
           setState(() {});
         },
         onDownloadAll: (items) async {
+          final isBatch = items.length > 1;
           for (final item in items) {
             if (!_isLiveBrowserTab(source)) return;
             await _handleDownloadRequest(
               item.url,
               source: source,
-              filename: item.title.isNotEmpty ? item.title : null,
+              filename: !item.userRenamed && item.title.isNotEmpty ? item.title : null,
+              explicitUserName: item.userRenamed && item.title.isNotEmpty ? item.title : null,
+              variantLabel: item.variantLabel,
+              isBatch: isBatch,
             );
             sourceMedia.removeWhere((m) => m.url == item.url);
           }

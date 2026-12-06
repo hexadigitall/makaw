@@ -15,6 +15,7 @@ import 'package:xterm/xterm.dart';
 
 import '../../../../core/ui/makaw_folder_picker.dart';
 
+import '../../application/studio_workspace_index.dart';
 import '../../data/code_studio_service.dart';
 import '../../data/git_diff_service.dart';
 import '../../data/github_service.dart';
@@ -123,6 +124,8 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
   // Workspace Data
   late StudioProject _project;
   List<File> _projectFiles = [];
+  StudioWorkspaceIndex? _workspaceIndex;
+  final List<String> _recentOpenedPaths = [];
   final Map<String, _StudioBuffer> _buffers = {};
   _StudioBuffer? _activeBuffer;
   bool _handlingEdits = false;
@@ -401,6 +404,8 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     setState(() {
       _project = StudioProject(dir);
       _projectFiles = [];
+      _workspaceIndex = null;
+      _recentOpenedPaths.clear();
       _buffers.clear();
       _activeBuffer = null;
       _activeDiff = null;
@@ -455,9 +460,13 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
   Future<void> _loadProjectFiles({bool openFirst = false}) async {
     // Capture the project before walking its tree on a background isolate.
     final project = _project;
-    final files = await CodeStudioService.listFilesAsync(project.directory);
+    final index = await StudioWorkspaceIndex.scanAsync(project.directory);
+    final files = index.fileObjects;
     if (!mounted || !identical(project, _project)) return;
-    setState(() => _projectFiles = files);
+    setState(() {
+      _workspaceIndex = index;
+      _projectFiles = files;
+    });
     if (openFirst && _buffers.isEmpty && files.isNotEmpty) {
       _activateFile(files.firstWhere(
         (file) => file.path.endsWith('App.jsx'),
@@ -473,6 +482,11 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
 
   void _activateFile(File file) {
     final buffer = _buffers.putIfAbsent(file.path, () => _readBuffer(file));
+    _recentOpenedPaths.remove(file.path);
+    _recentOpenedPaths.insert(0, file.path);
+    if (_recentOpenedPaths.length > 30) {
+      _recentOpenedPaths.removeLast();
+    }
     setState(() {
       _activeBuffer = buffer;
       _activeDiff = null;
@@ -606,6 +620,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
         final clean = name.trim();
         final boilerplate = _boilerplateFor(clean);
         final newFile = await CodeStudioService.createFile(_project.directory, clean, content: boilerplate);
+        _workspaceIndex?.upsertFile(newFile);
         _refreshAfterFsChanged();
         if (mounted) _openFileInTab(newFile);
       }
@@ -647,6 +662,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
           return;
         }
         if (!mounted) return;
+        _workspaceIndex?.removePath(entity.path);
         _removeTab(entity.path);
         _refreshAfterFsChanged();
       });
@@ -806,7 +822,12 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
               style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
             ),
           ),
-          if (!isDesktop)
+          if (!isDesktop) ...[
+            IconButton(
+              icon: const Icon(Icons.search, color: Colors.white),
+              tooltip: 'Quick Open',
+              onPressed: () => _showCommandPalette(goToFile: true),
+            ),
             IconButton(
               icon: const Icon(Icons.save_outlined),
               tooltip: 'Save file',
@@ -814,6 +835,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                   ? _saveActiveFile
                   : null,
             ),
+          ],
           if (isDesktop)
             Row(
               mainAxisSize: MainAxisSize.min,
@@ -1856,30 +1878,90 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     _openFileInTab(_buffers[paths[(index + direction) % paths.length]]!.file);
   }
 
-  /// VS Code-style Command Palette. In [goToFile] mode the tree is searched by
-  /// name; otherwise a static command list (VS Code familiar commands) is shown.
+  /// VS Code-style Command Palette. In [goToFile] mode the filtered workspace
+  /// index is fuzzy-searched by relative path and basename; otherwise a static
+  /// command list (VS Code familiar commands) is shown.
   void _showCommandPalette({bool goToFile = false}) {
     final controller = TextEditingController();
     showDialog<void>(
       context: context,
       builder: (ctx) {
         List<Widget> results = [];
+        VoidCallback? topAction;
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
-            final query = controller.text.trim().toLowerCase();
+            final query = controller.text.trim();
+            topAction = null;
             if (goToFile) {
-              results = _projectFiles
-                  .where((f) => query.isEmpty || f.path.toLowerCase().contains(query))
-                      .take(50)
-                      .map((f) => ListTile(
-                            dense: true,
-                            leading: Icon(_getFileIcon(f.path.split(Platform.pathSeparator).last), size: 15, color: Colors.white70),
-                            title: Text(f.path.split(Platform.pathSeparator).last, style: const TextStyle(color: Colors.white, fontSize: 13)),
-                            subtitle: Text(f.path, style: const TextStyle(color: Colors.white38, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
-                            onTap: () { Navigator.pop(ctx); _openFileInTab(f); },
-                          ))
-                  .toList();
+              final activeIndex = _workspaceIndex ??
+                  StudioWorkspaceIndex.fromFiles(_project.directory, _projectFiles);
+              final matches = activeIndex.search(
+                query,
+                limit: 50,
+                openPaths: _buffers.keys,
+                recentPaths: _recentOpenedPaths,
+              );
+              if (matches.isNotEmpty) {
+                final topFile = matches.first.file.toFile();
+                topAction = () {
+                  Navigator.pop(ctx);
+                  _openFileInTab(topFile);
+                };
+              }
+              results = matches.map((m) {
+                final entry = m.file;
+                final f = entry.toFile();
+                final buf = _buffers[entry.path];
+                return ListTile(
+                  dense: true,
+                  leading: Icon(_getFileIcon(entry.fileName), size: 15, color: Colors.white70),
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          entry.fileName,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white, fontSize: 13),
+                        ),
+                      ),
+                      if (buf != null) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: buf.isDirty
+                                ? const Color(0x33F59E0B)
+                                : const Color(0x333B82F6),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            buf.isDirty ? 'Modified' : 'Open',
+                            style: TextStyle(
+                              color: buf.isDirty
+                                  ? const Color(0xFFFBBF24)
+                                  : const Color(0xFF93C5FD),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  subtitle: Text(
+                    entry.relativePath,
+                    style: const TextStyle(color: Colors.white38, fontSize: 11),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openFileInTab(f);
+                  },
+                );
+              }).toList();
             } else {
+              final qLower = query.toLowerCase();
               final cmds = <(String, IconData, VoidCallback)>[
                 ('Open Folder…', Icons.folder_open, () { Navigator.pop(ctx); _openFolderFromPicker(); }),
                 ('Open Recent', Icons.history, () { Navigator.pop(ctx); _openRecentMenu(); }),
@@ -1895,8 +1977,13 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                 ('Source Control', Icons.source_outlined, () { Navigator.pop(ctx); setState(() => _leftPanelMode = _LeftPanelMode.sourceControl); }),
                 ('Explorer', Icons.folder_outlined, () { Navigator.pop(ctx); setState(() => _leftPanelMode = _LeftPanelMode.explorer); }),
               ];
-              results = cmds
-                  .where((c) => query.isEmpty || c.$1.toLowerCase().contains(query))
+              final filtered = cmds
+                  .where((c) => qLower.isEmpty || c.$1.toLowerCase().contains(qLower))
+                  .toList();
+              if (filtered.isNotEmpty) {
+                topAction = filtered.first.$3;
+              }
+              results = filtered
                   .map((c) => ListTile(
                         dense: true,
                         leading: Icon(c.$2, size: 15, color: Colors.white70),
@@ -1907,7 +1994,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
             }
             return AlertDialog(
               backgroundColor: const Color(0xFF16263F),
-              insetPadding: const EdgeInsets.symmetric(horizontal: 80, vertical: 60),
+              insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
               contentPadding: const EdgeInsets.all(0),
               content: SizedBox(
                 width: 520,
@@ -1928,12 +2015,18 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                           prefixIcon: const Icon(Icons.arrow_right, color: Colors.white54),
                         ),
                         onChanged: (_) => setDialogState(() {}),
+                        onSubmitted: (_) => topAction?.call(),
                       ),
                     ),
                     const Divider(height: 1, color: Colors.white12),
                     Expanded(
                       child: results.isEmpty
-                          ? const Center(child: Text('No matching commands', style: TextStyle(color: Colors.white38, fontSize: 13)))
+                          ? Center(
+                              child: Text(
+                                goToFile ? 'No matching files' : 'No matching commands',
+                                style: const TextStyle(color: Colors.white38, fontSize: 13),
+                              ),
+                            )
                           : ListView(shrinkWrap: true, children: results),
                     ),
                   ],
