@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../application/media_continuity_handoff.dart';
 import '../../application/media_freshness_tracker.dart';
 import '../../application/video_library_organizer.dart';
 import '../../domain/entities/video_file_info.dart';
@@ -412,6 +413,72 @@ class VideoPlayerService extends ChangeNotifier {
     _invalidateLastInProgressCache();
     unawaited(_saveResumePositions());
     notifyListeners();
+  }
+
+  /// Exports non-private video resume & completion progress for LAN sync (`CN0`).
+  MediaProgressSyncPayload exportContinuityPayload({String? deviceName}) {
+    final entries = <String, MediaProgressRecord>{};
+    var latestTs = 0;
+    for (final entry in _resumeData.entries) {
+      final path = entry.key;
+      if (MediaProgressMerger.isPrivateOrExcludedKey(path)) continue;
+      final matchedVideo = _allVideos.where((v) => v.filePath == path).firstOrNull;
+      if (matchedVideo != null && isPrivateVideo(matchedVideo)) continue;
+      final pos = entry.value['pos'] ?? 0;
+      final dur = entry.value['dur'] ?? 0;
+      final ts = entry.value['ts'] ?? 0;
+      if (pos <= 0) continue;
+      final key = p.basename(path);
+      if (MediaProgressMerger.isPrivateOrExcludedKey(key)) continue;
+      if (ts > latestTs) latestTs = ts;
+      entries[key] = MediaProgressRecord(
+        mediaKey: key,
+        kind: 'video',
+        positionMs: pos,
+        durationMs: dur,
+        completed: isCompleted(path),
+        updatedAtMs: ts,
+      );
+    }
+    return MediaProgressSyncPayload(
+      deviceName: deviceName ?? Platform.localHostname,
+      updatedAtMs: latestTs,
+      entries: Map.unmodifiable(entries),
+    );
+  }
+
+  /// Applies newer non-private video watch progress received from a paired peer (`CN0`).
+  int applyContinuityPayload(MediaProgressSyncPayload payload) {
+    final byBasename = <String, VideoFileInfo>{};
+    for (final v in publicVideos) {
+      byBasename[p.basename(v.filePath).toLowerCase()] = v;
+    }
+    var updated = 0;
+    for (final rec in payload.entries.values) {
+      if (rec.kind != 'video' ||
+          rec.positionMs <= 0 ||
+          MediaProgressMerger.isPrivateOrExcludedKey(rec.mediaKey)) {
+        continue;
+      }
+      final localVideo =
+          byBasename[p.basename(rec.mediaKey).toLowerCase()];
+      if (localVideo == null) continue;
+      final localTs = _resumeData[localVideo.filePath]?['ts'] ?? 0;
+      if (rec.updatedAtMs > localTs) {
+        _resumeData[localVideo.filePath] = {
+          'pos': rec.positionMs,
+          'dur': rec.durationMs,
+          'ts': rec.updatedAtMs,
+        };
+        updated++;
+      }
+    }
+    if (updated > 0) {
+      _invalidateLastInProgressCache();
+      unawaited(_saveResumePositions());
+      notifyListeners();
+    }
+    return updated;
   }
 
   @override

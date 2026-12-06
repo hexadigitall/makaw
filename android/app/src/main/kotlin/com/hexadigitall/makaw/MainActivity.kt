@@ -124,6 +124,7 @@ class MainActivity : FlutterActivity() {
         }
 
         videoControlChannelRef = bindVideoControls(flutterEngine)
+        bindMediaExtractChannel(flutterEngine, metadataExecutor, mainHandler)
 
         val mediaChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
         mediaChannel.setMethodCallHandler { call, result ->

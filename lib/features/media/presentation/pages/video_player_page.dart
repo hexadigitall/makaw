@@ -16,9 +16,11 @@ import '../../../../core/platform/session_paths.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../application/media_extraction_service.dart';
 import '../../application/subtitle_cue_index.dart';
 import '../../application/video_library_organizer.dart';
 import '../../application/video_series_continuity.dart';
+import '../../application/video_source_adapter.dart';
 import '../../application/video_watchlist_service.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
@@ -449,6 +451,28 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       }
     } else {
       _toast('Could not switch to audio playback');
+    }
+  }
+
+  Future<void> _extractAudioFromCurrent({bool useAbRange = false}) async {
+    final path = _currentFile();
+    if (path == null || path.isEmpty || widget.attachmentUri != null) return;
+    final start = useAbRange ? _abPointA : null;
+    final end = useAbRange ? _abPointB : null;
+    final outDir = Directory(p.dirname(path));
+    _toast(useAbRange ? 'Saving A-B audio clip…' : 'Extracting lossless audio (.m4a)…');
+    final res = await MediaExtractionService.extractAudio(
+      sourcePath: path,
+      destinationDir: outDir,
+      start: start,
+      end: end,
+    );
+    if (!mounted) return;
+    if (res.ok && res.outputPath != null) {
+      _toast('Saved audio: ${p.basename(res.outputPath!)}');
+      unawaited(MusicPlayerService.shared?.scanAllSongs(force: true));
+    } else {
+      _toast(res.error ?? 'Audio extraction failed');
     }
   }
 
@@ -1473,6 +1497,8 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   }
 
   void _showPlayerMoreSheet() {
+    final hasAb =
+        _abPointA != null && _abPointB != null && _abPointB! > _abPointA!;
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF141826),
@@ -1496,6 +1522,21 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                   style: TextStyle(color: Colors.white54, fontSize: 11.5),
                 ),
                 onTap: () { Navigator.pop(ctx); _playCurrentAsAudio(); },
+              ),
+            if (widget.attachmentUri == null && _currentFile() != null)
+              ListTile(
+                leading: const Icon(Icons.music_note_rounded, color: Color(0xFFF59E0B)),
+                title: Text(
+                  hasAb ? 'Save A-B Audio Clip (.m4a)' : 'Extract Audio (.m4a)',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                subtitle: Text(
+                  hasAb
+                      ? 'Lossless clip ${_fmt(_abPointA!)} → ${_fmt(_abPointB!)}'
+                      : 'Lossless local .m4a without altering video',
+                  style: const TextStyle(color: Colors.white54, fontSize: 11.5),
+                ),
+                onTap: () { Navigator.pop(ctx); _extractAudioFromCurrent(useAbRange: hasAb); },
               ),
             ListTile(
               leading: const Icon(Icons.info_outline_rounded, color: Color(0xFF38BDF8)),
@@ -5030,7 +5071,9 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
 
   Future<void> _openWatchlistSheet() async {
     final wl = VideoWatchlistService.instance;
-    await wl.load();
+    final feedReg = VideoFeedRegistryService.instance;
+    await Future.wait([wl.load(), feedReg.load()]);
+    final openCatalog = await OpenCinemaCatalogAdapter().fetchCatalog();
     if (!mounted) return;
 
     final profile = VideoTasteProfile.build(
@@ -5285,12 +5328,125 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     ),
                   ],
                 ),
+                const Divider(height: 24),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Open Cinema & RSS Feeds',
+                        style: TextStyle(
+                          color: _c.textSecondary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        await _promptAddRssFeed(sheetCtx, feedReg);
+                        if (sheetCtx.mounted) setSheetState(() {});
+                      },
+                      icon: const Icon(Icons.rss_feed_rounded, size: 16),
+                      label: const Text('Add RSS'),
+                    ),
+                  ],
+                ),
+                for (final item in openCatalog.take(4))
+                  ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(Icons.public_rounded, color: Color(0xFF10B981), size: 19),
+                    title: Text(
+                      item.title,
+                      style: TextStyle(color: _c.textPrimary, fontSize: 13),
+                    ),
+                    subtitle: Text(
+                      '${item.sourceName} • ${item.licenseLabel}${item.year != null ? ' • ${item.year}' : ''}',
+                      style: TextStyle(color: _c.textMuted, fontSize: 11.5),
+                    ),
+                    trailing: IconButton(
+                      icon: Icon(
+                        wl.containsTitle(item.title)
+                            ? Icons.bookmark_added_rounded
+                            : Icons.bookmark_add_outlined,
+                        color: const Color(0xFF38BDF8),
+                        size: 20,
+                      ),
+                      onPressed: () async {
+                        await wl.addEntry(
+                          title: item.title,
+                          kind: item.kind,
+                          sourceHint: item.url,
+                        );
+                        if (sheetCtx.mounted) setSheetState(() {});
+                      },
+                    ),
+                  ),
+                for (final feedUrl in feedReg.feedUrls)
+                  ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(Icons.rss_feed_rounded, color: Color(0xFFF59E0B), size: 18),
+                    title: Text(
+                      feedUrl,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: _c.textPrimary, fontSize: 12.5),
+                    ),
+                    trailing: IconButton(
+                      icon: Icon(Icons.close_rounded, color: _c.textMuted, size: 18),
+                      onPressed: () async {
+                        await feedReg.removeFeedUrl(feedUrl);
+                        if (sheetCtx.mounted) setSheetState(() {});
+                      },
+                    ),
+                  ),
               ],
             ),
           );
         },
       ),
     );
+  }
+
+  Future<void> _promptAddRssFeed(
+    BuildContext parentCtx,
+    VideoFeedRegistryService feedReg,
+  ) async {
+    final urlCtrl = TextEditingController();
+    await showDialog<void>(
+      context: parentCtx,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: _kCard,
+        title: Text('Add Video RSS / Atom Feed',
+            style: TextStyle(color: _c.textPrimary, fontSize: 15.5)),
+        content: TextField(
+          controller: urlCtrl,
+          autofocus: true,
+          style: TextStyle(color: _c.textPrimary),
+          decoration: const InputDecoration(
+            labelText: 'Feed URL (https://...)',
+            hintText: 'https://example.org/feed.xml',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final ok = await feedReg.addFeedUrl(urlCtrl.text);
+              if (!dCtx.mounted) return;
+              Navigator.pop(dCtx);
+              if (!ok && mounted) _toast('Enter a valid http:// or https:// feed URL');
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    urlCtrl.dispose();
   }
 
   Future<void> _promptAddWatchlistItem(

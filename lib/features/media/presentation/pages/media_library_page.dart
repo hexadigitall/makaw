@@ -11,6 +11,7 @@ import '../../../documents/data/services/archive_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
 import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../music/data/services/music_player_service.dart';
+import '../../../terminal/data/workstation_companion_service.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/image_viewer_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
@@ -214,13 +215,25 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
             icon: Icon(Icons.more_vert_rounded, color: c.textSecondary),
             tooltip: 'Library options',
             onSelected: (value) {
-              if (value == 'refresh') {
+              if (value == 'lan_sync') {
+                _openLanShareSheet();
+              } else if (value == 'refresh') {
                 widget.musicService.scanAllSongs(force: true);
                 widget.videoService.scanAllVideos(force: true);
                 widget.imageService.scanAllImages();
               }
             },
             itemBuilder: (_) => const [
+              PopupMenuItem<String>(
+                value: 'lan_sync',
+                child: Row(
+                  children: [
+                    Icon(Icons.devices_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('LAN Share & Sync'),
+                  ],
+                ),
+              ),
               PopupMenuItem<String>(
                 value: 'refresh',
                 child: Row(
@@ -1343,6 +1356,262 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         const SizedBox(height: 16),
         ...songs.map((s) => _buildSongTile(s, songs)),
       ],
+    );
+  }
+
+  Future<void> _openLanShareSheet() async {
+    var pairings = await WorkstationCompanionClient.loadSaved();
+    if (!mounted) return;
+    final pairCtrl = TextEditingController();
+    var busy = false;
+    String? statusMsg;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: MakawColors.of(context).surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) {
+          final c = MakawColors.of(sheetCtx);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              MediaQuery.viewInsetsOf(sheetCtx).bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.devices_rounded, color: Color(0xFF38BDF8), size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'LAN Share & Sync',
+                          style: TextStyle(
+                            color: c.textPrimary,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Pair with a local Makaw Workstation Companion over Wi-Fi to sync watch progress and pull media with SHA-256 verification.',
+                    style: TextStyle(color: c.textMuted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: pairCtrl,
+                          style: TextStyle(color: c.textPrimary, fontSize: 13),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText: 'makaw-pair://192.168.1.10:47791?token=...',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                final parsed = CompanionPairing.parsePairingUri(pairCtrl.text);
+                                if (parsed == null) {
+                                  setSheet(() => statusMsg = 'Invalid makaw-pair:// link');
+                                  return;
+                                }
+                                await WorkstationCompanionClient.savePairing(parsed);
+                                pairings = await WorkstationCompanionClient.loadSaved();
+                                pairCtrl.clear();
+                                if (sheetCtx.mounted) {
+                                  setSheet(() => statusMsg = 'Paired ${parsed.name}');
+                                }
+                              },
+                        child: const Text('Pair'),
+                      ),
+                    ],
+                  ),
+                  if (statusMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(statusMsg!, style: TextStyle(color: c.accent, fontSize: 12)),
+                  ],
+                  const SizedBox(height: 12),
+                  if (pairings.isEmpty)
+                    Text(
+                      'No paired Makaw devices saved yet.',
+                      style: TextStyle(color: c.textMuted, fontSize: 12.5),
+                    )
+                  else
+                    for (final pairing in pairings)
+                      Card(
+                        color: c.surfaceAlt,
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${pairing.name} (${pairing.host}:${pairing.port})',
+                                style: TextStyle(
+                                  color: c.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: busy
+                                        ? null
+                                        : () async {
+                                            setSheet(() {
+                                              busy = true;
+                                              statusMsg = 'Syncing progress with ${pairing.name}...';
+                                            });
+                                            try {
+                                              final merged =
+                                                  await WorkstationCompanionClient.syncMediaProgress(
+                                                pairing,
+                                                widget.videoService.exportContinuityPayload(),
+                                              );
+                                              final updated =
+                                                  widget.videoService.applyContinuityPayload(merged);
+                                              if (sheetCtx.mounted) {
+                                                setSheet(() => statusMsg =
+                                                    'Synced with ${pairing.name}: $updated positions updated');
+                                              }
+                                            } catch (e) {
+                                              if (sheetCtx.mounted) {
+                                                setSheet(() => statusMsg = 'Sync failed: $e');
+                                              }
+                                            } finally {
+                                              if (sheetCtx.mounted) {
+                                                setSheet(() => busy = false);
+                                              }
+                                            }
+                                          },
+                                    icon: const Icon(Icons.sync_rounded, size: 16),
+                                    label: const Text('Sync Progress'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: busy
+                                        ? null
+                                        : () async {
+                                            setSheet(() {
+                                              busy = true;
+                                              statusMsg = 'Listing ${pairing.name}...';
+                                            });
+                                            try {
+                                              final entries =
+                                                  await WorkstationCompanionClient.listRemoteDir(pairing);
+                                              if (!sheetCtx.mounted) return;
+                                              setSheet(() => busy = false);
+                                              await _showRemotePullDialog(sheetCtx, pairing, entries);
+                                            } catch (e) {
+                                              if (sheetCtx.mounted) {
+                                                setSheet(() {
+                                                  busy = false;
+                                                  statusMsg = 'Browse failed: $e';
+                                                });
+                                              }
+                                            }
+                                          },
+                                    icon: const Icon(Icons.download_rounded, size: 16),
+                                    label: const Text('Browse & Pull'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    pairCtrl.dispose();
+  }
+
+  Future<void> _showRemotePullDialog(
+    BuildContext parentCtx,
+    CompanionPairing pairing,
+    List<Map<String, dynamic>> entries,
+  ) async {
+    final files = entries.where((e) => e['isDir'] != true).toList();
+    await showDialog<void>(
+      context: parentCtx,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: MakawColors.of(dCtx).popupBg,
+        title: Text('Pull from ${pairing.name}',
+            style: TextStyle(color: MakawColors.of(dCtx).textPrimary, fontSize: 15.5)),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: files.isEmpty
+              ? const Text('No shared media files in root directory.')
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: files.length,
+                  itemBuilder: (_, i) {
+                    final item = files[i];
+                    final name = (item['name'] as String?) ?? '';
+                    final path = (item['path'] as String?) ?? name;
+                    return ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.insert_drive_file_outlined, size: 18),
+                      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      onTap: () async {
+                        Navigator.pop(dCtx);
+                        try {
+                          final out = await WorkstationCompanionClient.pullMediaFile(
+                            pairing,
+                            remotePath: path,
+                            destinationDir: Directory(PlatformPaths.defaultDownloadsHint()),
+                          );
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Saved ${p.basename(out.file.path)} (${out.verified ? "SHA-256 verified" : "unverified"})',
+                              ),
+                            ),
+                          );
+                          unawaited(widget.videoService.scanAllVideos(force: true));
+                          unawaited(widget.musicService.scanAllSongs(force: true));
+                        } catch (e) {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Pull failed: $e')),
+                          );
+                        }
+                      },
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Close')),
+        ],
+      ),
     );
   }
 
