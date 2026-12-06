@@ -19,6 +19,7 @@ import '../../../../core/ui/makaw_toast.dart';
 import '../../application/subtitle_cue_index.dart';
 import '../../application/video_library_organizer.dart';
 import '../../application/video_series_continuity.dart';
+import '../../application/video_watchlist_service.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
@@ -143,6 +144,11 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   String _aspectBannerLabel = '';
   Timer? _aspectBannerTimer;
   bool _showRemainingTime = false;
+  bool _inPiPMode = false;
+  Timer? _nextEpTimer;
+  int _nextEpCountdown = 0;
+  int? _pendingNextIndex;
+  String _pendingNextTitle = '';
 
   // Resume/watch-progress persistence
   final VideoPlayerService _resumeService =
@@ -153,6 +159,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex;
+    _videoChannel.setMethodCallHandler(_handleVideoChannelCall);
     _loadVideoPrefs().then((_) {
       if (mounted) _initPlayer();
     });
@@ -290,23 +297,21 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       }
     }
 
-    // Auto-advance playlist when video finishes (unless single-video loop is active)
+    // Auto-advance playlist with a cancellable 5s Up Next countdown (`VD3`).
     if (!_loopVideo &&
         !_advancingNext &&
+        _nextEpTimer == null &&
         val.isInitialized &&
         val.duration > Duration.zero &&
         !val.isPlaying &&
         val.position >= val.duration - const Duration(milliseconds: 250)) {
       final list = widget.playlist;
       if (list != null && list.length > 1) {
-        _advancingNext = true;
         final nextIdx = _shufflePlaylist
             ? Random().nextInt(list.length)
             : (_currentIndex + 1);
         if (nextIdx < list.length) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _switchVideo(nextIdx);
-          });
+          _startNextEpisodeCountdown(nextIdx);
         }
       }
     }
@@ -369,6 +374,139 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     return widget.filePath ?? widget.url;
   }
 
+  String _currentTitle() {
+    final path = _currentFile();
+    if (path != null && path.isNotEmpty) {
+      return path.split(RegExp(r'[/\\]')).last;
+    }
+    return widget.title;
+  }
+
+  Future<void> _handleVideoChannelCall(MethodCall call) async {
+    if (call.method == 'onPiPChanged') {
+      final args = call.arguments;
+      final inPiP = args is Map ? (args['inPiP'] as bool? ?? false) : false;
+      if (mounted) {
+        setState(() {
+          _inPiPMode = inPiP;
+          if (inPiP) _showControls = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _enterPictureInPicture() async {
+    if (!Platform.isAndroid) {
+      _toast('Picture-in-Picture is available on Android');
+      return;
+    }
+    final size = _controller?.value.size;
+    final w = (size != null && size.width > 0) ? size.width.round() : 16;
+    final h = (size != null && size.height > 0) ? size.height.round() : 9;
+    try {
+      final ok = await _videoChannel.invokeMethod<bool>('enterPiP', {
+        'aspectW': w,
+        'aspectH': h,
+      });
+      if (!mounted) return;
+      if (ok == true) {
+        setState(() {
+          _inPiPMode = true;
+          _showControls = false;
+        });
+      } else {
+        _toast('Picture-in-Picture not supported on this device');
+      }
+    } catch (_) {
+      if (mounted) _toast('Picture-in-Picture not available');
+    }
+  }
+
+  Future<void> _playCurrentAsAudio() async {
+    final path = _currentFile();
+    if (path == null || path.isEmpty || widget.attachmentUri != null) return;
+    _cancelNextEpisodeCountdown();
+    _persistWatchProgress(flush: true);
+    final pos = _controller?.value.position ?? Duration.zero;
+    final dur = _controller?.value.duration ?? Duration.zero;
+    try {
+      await _controller?.pause();
+    } catch (_) {}
+    final musicSvc = MusicPlayerService.shared ?? MusicPlayerService();
+    final ok = await musicSvc.playVideoAsAudio(
+      filePath: path,
+      title: _currentTitle(),
+      startPosition: pos,
+      duration: dur,
+    );
+    if (!mounted) return;
+    if (ok) {
+      _toast('Playing as audio — controls in Mini-Player & notification');
+      if (widget.onClose != null) {
+        widget.onClose!();
+      } else {
+        Navigator.of(context).maybePop();
+      }
+    } else {
+      _toast('Could not switch to audio playback');
+    }
+  }
+
+  void _startNextEpisodeCountdown(int nextIdx) {
+    final list = widget.playlist;
+    if (list == null || nextIdx < 0 || nextIdx >= list.length) return;
+    _cancelNextEpisodeCountdown(notify: false);
+    final nextPath = list[nextIdx];
+    final nextTitle = nextPath.split(RegExp(r'[/\\]')).last;
+    setState(() {
+      _advancingNext = true;
+      _pendingNextIndex = nextIdx;
+      _pendingNextTitle = nextTitle;
+      _nextEpCountdown = 5;
+    });
+    _nextEpTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_nextEpCountdown <= 1) {
+        final target = _pendingNextIndex;
+        timer.cancel();
+        _nextEpTimer = null;
+        setState(() {
+          _nextEpCountdown = 0;
+          _pendingNextIndex = null;
+          _pendingNextTitle = '';
+        });
+        if (target != null) {
+          _switchVideo(target);
+        }
+      } else {
+        setState(() => _nextEpCountdown--);
+      }
+    });
+  }
+
+  void _cancelNextEpisodeCountdown({bool notify = true}) {
+    _nextEpTimer?.cancel();
+    _nextEpTimer = null;
+    if (!notify || !mounted) {
+      _pendingNextIndex = null;
+      _pendingNextTitle = '';
+      _nextEpCountdown = 0;
+      _advancingNext = false;
+      return;
+    }
+    if (_pendingNextIndex != null || _nextEpCountdown > 0 || _advancingNext) {
+      setState(() {
+        _pendingNextIndex = null;
+        _pendingNextTitle = '';
+        _nextEpCountdown = 0;
+        _advancingNext = false;
+      });
+    }
+  }
+
   void _startAutoHide() {
     _hideTimer?.cancel();
     _hideTimer = Timer(Duration(seconds: _autoHideSeconds), () {
@@ -393,7 +531,9 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
 
   @override
   void dispose() {
+    _videoChannel.setMethodCallHandler(null);
     _setKeepScreenOn(false);
+    _nextEpTimer?.cancel();
     _sleepTimer?.cancel();
     _subtitleTimer?.cancel();
     _overlayTimer?.cancel();
@@ -602,6 +742,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   }
 
   void _switchVideo(int index) {
+    _cancelNextEpisodeCountdown(notify: false);
     _persistWatchProgress(flush: true);
     _subtitleLoadGeneration++;
     _subtitleTimer?.cancel();
@@ -677,7 +818,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       return _buildUnavailableScaffold(context, loading: !_initialized);
     }
     final hasMulti = widget.playlist != null && widget.playlist!.length > 1;
-    final curTitle = _currentFile()?.split('\\').last.split('/').last ?? widget.title;
+    final curTitle = _currentTitle();
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
     final topPad = MediaQuery.of(context).padding.top;
     final bottomPad = MediaQuery.of(context).padding.bottom;
@@ -940,7 +1081,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
               );
             },
           ),
-          if (_showControls && !_locked) ...[
+          if (!_inPiPMode && _showControls && !_locked) ...[
             Positioned(
               top: 0,
               left: 0,
@@ -977,7 +1118,73 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
               ),
             ),
           ],
-          if (_locked)
+          if (!_inPiPMode && _pendingNextIndex != null && _nextEpCountdown > 0)
+            Positioned(
+              right: 16,
+              bottom: (_showControls && !_locked) ? bottomPad + 146 : bottomPad + 24,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 270),
+                padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xEE141826),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFF818CF8).withValues(alpha: 0.65)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Up Next in ${_nextEpCountdown}s',
+                      style: const TextStyle(
+                        color: Color(0xFF38BDF8),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _pendingNextTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          onPressed: () => _cancelNextEpisodeCountdown(),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: Colors.white70,
+                          ),
+                          child: const Text('Cancel'),
+                        ),
+                        const SizedBox(width: 6),
+                        FilledButton(
+                          onPressed: () {
+                            final idx = _pendingNextIndex;
+                            _cancelNextEpisodeCountdown();
+                            if (idx != null) _switchVideo(idx);
+                          },
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor: const Color(0xFF6366F1),
+                          ),
+                          child: const Text('Play Now'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (!_inPiPMode && _locked)
             Positioned(
               left: 20,
               bottom: bottomPad + 28,
@@ -1051,6 +1258,12 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
           tooltip: _isMuted ? 'Unmute' : 'Mute',
           onPressed: _toastMute,
         ),
+        if (widget.attachmentUri == null && Platform.isAndroid)
+          IconButton(
+            icon: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white, size: 20),
+            tooltip: 'Picture-in-Picture',
+            onPressed: _enterPictureInPicture,
+          ),
         IconButton(
           icon: const Icon(Icons.screen_rotation_rounded, color: Colors.white, size: 20),
           tooltip: 'Rotate',
@@ -1114,6 +1327,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                       max: dur.inMilliseconds.toDouble().clamp(1.0, double.infinity),
                       onChangeStart: (v) {
                         _hideTimer?.cancel();
+                        _cancelNextEpisodeCountdown();
                         setState(() {
                           _isScrubbing = true;
                           _scrubMs = v;
@@ -1267,6 +1481,22 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (widget.attachmentUri == null && Platform.isAndroid)
+              ListTile(
+                leading: const Icon(Icons.picture_in_picture_alt_rounded, color: Color(0xFF38BDF8)),
+                title: const Text('Picture-in-Picture', style: TextStyle(color: Colors.white)),
+                onTap: () { Navigator.pop(ctx); _enterPictureInPicture(); },
+              ),
+            if (widget.attachmentUri == null && _currentFile() != null)
+              ListTile(
+                leading: const Icon(Icons.headphones_rounded, color: Color(0xFF10B981)),
+                title: const Text('Play as Audio (Background)', style: TextStyle(color: Colors.white)),
+                subtitle: const Text(
+                  'Keep listening screen-off in Mini-Player',
+                  style: TextStyle(color: Colors.white54, fontSize: 11.5),
+                ),
+                onTap: () { Navigator.pop(ctx); _playCurrentAsAudio(); },
+              ),
             ListTile(
               leading: const Icon(Icons.info_outline_rounded, color: Color(0xFF38BDF8)),
               title: const Text('Video Information', style: TextStyle(color: Colors.white)),
@@ -3422,7 +3652,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         ? (_resolveOpenFolder()?.videos.length ?? _service.allVideos.length)
         : _service.allVideos.length;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: Row(
         children: [
           PopupMenuButton<_VideoDisplayMode>(
@@ -3448,12 +3678,33 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 ),
             ],
           ),
-          IconButton(icon: Icon(Icons.sort, color: _c.textPrimary, size: 20), tooltip: 'Sort videos', onPressed: _showSortMenu),
-          const SizedBox(width: 4),
-          Text('$visibleCount videos', style: TextStyle(color: _c.textSubtle, fontSize: 12)),
-          const Spacer(),
           IconButton(
-            icon: Icon(Icons.search, color: _c.textPrimary),
+            icon: Icon(Icons.sort, color: _c.textPrimary, size: 20),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            padding: EdgeInsets.zero,
+            tooltip: 'Sort videos',
+            onPressed: _showSortMenu,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              '$visibleCount videos',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: _c.textSubtle, fontSize: 12),
+            ),
+          ),
+          IconButton(
+            icon: Icon(Icons.bookmarks_outlined, color: _c.textPrimary, size: 20),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            padding: EdgeInsets.zero,
+            tooltip: 'Watchlist & Continuity',
+            onPressed: _openWatchlistSheet,
+          ),
+          IconButton(
+            icon: Icon(Icons.search, color: _c.textPrimary, size: 21),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            padding: EdgeInsets.zero,
             tooltip: 'Search videos',
             onPressed: () => setState(() { _page = 'search'; _searchCtrl.clear(); _searchQuery = ''; }),
           ),
@@ -4775,6 +5026,342 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         );
       },
     );
+  }
+
+  Future<void> _openWatchlistSheet() async {
+    final wl = VideoWatchlistService.instance;
+    await wl.load();
+    if (!mounted) return;
+
+    final profile = VideoTasteProfile.build(
+      _service.publicVideos,
+      isCompleted: _service.isCompleted,
+      hasResume: _service.hasResume,
+      resumePositionMs: _service.resumePosition,
+      favoritePaths: _service.favorites.map((v) => v.filePath).toSet(),
+    );
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _kCard,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final guard = wl.guardrails;
+          final entries = wl.entries;
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.72,
+            minChildSize: 0.45,
+            maxChildSize: 0.92,
+            builder: (_, scrollCtrl) => ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.bookmarks_rounded, color: Color(0xFF38BDF8), size: 22),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Watchlist & Series Continuity',
+                        style: TextStyle(
+                          color: _c.textPrimary,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        await _promptAddWatchlistItem(sheetCtx, wl);
+                        if (sheetCtx.mounted) setSheetState(() {});
+                      },
+                      icon: const Icon(Icons.add_rounded, size: 16),
+                      label: const Text('Track'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: _kAccent,
+                      ),
+                    ),
+                  ],
+                ),
+                if (profile.activeSeries.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    'Continue & Gaps (${profile.activeSeries.length} series)',
+                    style: TextStyle(
+                      color: _c.textSecondary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final series in profile.activeSeries.take(8))
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      decoration: BoxDecoration(
+                        color: _c.surfaceAlt,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: _c.divider, width: 0.7),
+                      ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        borderRadius: BorderRadius.circular(12),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          dense: true,
+                          title: Text(
+                            series.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: _c.textPrimary,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          subtitle: Text(
+                            series.statusBadge.isNotEmpty
+                                ? series.statusBadge
+                                : '${series.totalEpisodes} episodes',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: _c.textMuted, fontSize: 11.5),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (series.missingEpisodeCodes.isNotEmpty &&
+                                  !wl.containsTitle(series.displayName))
+                                IconButton(
+                                  icon: const Icon(Icons.bookmark_add_outlined,
+                                      color: Color(0xFF38BDF8), size: 20),
+                                  tooltip: 'Track ${series.missingEpisodeCodes.first}',
+                                  onPressed: () async {
+                                    await wl.addEntry(
+                                      title: series.displayName,
+                                      kind: WatchlistItemKind.series,
+                                      nextExpectedEpisode: series.missingEpisodeCodes.first,
+                                    );
+                                    if (sheetCtx.mounted) setSheetState(() {});
+                                  },
+                                ),
+                              if (series.upNext != null)
+                                IconButton(
+                                  icon: Icon(Icons.play_circle_fill_rounded,
+                                      color: _kAccent, size: 24),
+                                  tooltip: 'Play ${series.upNext!.episodeCode}',
+                                  onPressed: () {
+                                    Navigator.pop(sheetCtx);
+                                    final eps = series.seasons
+                                        .expand((s) => s.episodes.map((e) => e.video))
+                                        .toList();
+                                    final idx = eps.indexWhere(
+                                      (v) => v.filePath == series.upNext!.video.filePath,
+                                    );
+                                    _playVideoFromList(eps, idx >= 0 ? idx : 0);
+                                  },
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  'My Watchlist (${entries.length})',
+                  style: TextStyle(
+                    color: _c.textSecondary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (entries.isEmpty)
+                  Text(
+                    'No tracked series, movies, or anthologies yet. Tap Track to add one or bookmark missing episodes above.',
+                    style: TextStyle(color: _c.textMuted, fontSize: 12),
+                  )
+                else
+                  for (final entry in entries)
+                    ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      leading: Icon(
+                        entry.kind == WatchlistItemKind.movie
+                            ? Icons.movie_outlined
+                            : (entry.kind == WatchlistItemKind.anthology
+                                ? Icons.collections_bookmark_outlined
+                                : Icons.tv_rounded),
+                        color: const Color(0xFF38BDF8),
+                        size: 20,
+                      ),
+                      title: Text(
+                        entry.title,
+                        style: TextStyle(color: _c.textPrimary, fontSize: 13.5),
+                      ),
+                      subtitle: Text(
+                        '${entry.kind.label}${entry.nextExpectedEpisode != null ? ' • Next: ${entry.nextExpectedEpisode}' : ''}',
+                        style: TextStyle(color: _c.textMuted, fontSize: 11.5),
+                      ),
+                      trailing: IconButton(
+                        icon: Icon(Icons.delete_outline_rounded,
+                            color: _c.textMuted, size: 19),
+                        onPressed: () async {
+                          await wl.removeEntry(entry.id);
+                          if (sheetCtx.mounted) setSheetState(() {});
+                        },
+                      ),
+                    ),
+                const Divider(height: 24),
+                Text(
+                  'Auto-Download Guardrails',
+                  style: TextStyle(
+                    color: _c.textSecondary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Wi-Fi only', style: TextStyle(color: _c.textPrimary, fontSize: 13)),
+                  value: guard.wifiOnly,
+                  activeColor: _kAccent,
+                  onChanged: (v) async {
+                    await wl.updateGuardrails(guard.copyWith(wifiOnly: v));
+                    if (sheetCtx.mounted) setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Charging only', style: TextStyle(color: _c.textPrimary, fontSize: 13)),
+                  value: guard.chargingOnly,
+                  activeColor: _kAccent,
+                  onChanged: (v) async {
+                    await wl.updateGuardrails(guard.copyWith(chargingOnly: v));
+                    if (sheetCtx.mounted) setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Auto-archive watched → Trash',
+                      style: TextStyle(color: _c.textPrimary, fontSize: 13)),
+                  value: guard.autoArchiveWatchedToTrash,
+                  activeColor: _kAccent,
+                  onChanged: (v) async {
+                    await wl.updateGuardrails(guard.copyWith(autoArchiveWatchedToTrash: v));
+                    if (sheetCtx.mounted) setSheetState(() {});
+                  },
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Rolling buffer (${guard.keepNextUnwatched} unwatched)',
+                        style: TextStyle(color: _c.textPrimary, fontSize: 13),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      children: [1, 3, 5].map((n) {
+                        final selected = guard.keepNextUnwatched == n;
+                        return ChoiceChip(
+                          label: Text('$n'),
+                          selected: selected,
+                          onSelected: (_) async {
+                            await wl.updateGuardrails(guard.copyWith(keepNextUnwatched: n));
+                            if (sheetCtx.mounted) setSheetState(() {});
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _promptAddWatchlistItem(
+    BuildContext parentCtx,
+    VideoWatchlistService wl,
+  ) async {
+    final titleCtrl = TextEditingController();
+    final epCtrl = TextEditingController();
+    var kind = WatchlistItemKind.series;
+    await showDialog<void>(
+      context: parentCtx,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setDlg) => AlertDialog(
+          backgroundColor: _kCard,
+          title: Text('Track Title', style: TextStyle(color: _c.textPrimary, fontSize: 15.5)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                autofocus: true,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: const InputDecoration(
+                  labelText: 'Series / Movie / Anthology',
+                  hintText: 'e.g. Severance',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: epCtrl,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: const InputDecoration(
+                  labelText: 'Next episode / part (optional)',
+                  hintText: 'e.g. S03E01',
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                children: WatchlistItemKind.values.map((k) {
+                  return ChoiceChip(
+                    label: Text(k.label),
+                    selected: kind == k,
+                    onSelected: (_) => setDlg(() => kind = k),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await wl.addEntry(
+                  title: titleCtrl.text,
+                  kind: kind,
+                  nextExpectedEpisode: epCtrl.text,
+                );
+                if (dCtx.mounted) Navigator.pop(dCtx);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    titleCtrl.dispose();
+    epCtrl.dispose();
   }
 
   Future<void> _confirmCleanWatchedSeries(

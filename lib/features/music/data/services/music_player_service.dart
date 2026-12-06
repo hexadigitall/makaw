@@ -124,6 +124,15 @@ class MusicPlayerService extends ChangeNotifier {
   }
 
   final AudioPlayer player = AudioPlayer();
+  final List<StreamSubscription<dynamic>> _playerSubs = [];
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) {
+      super.notifyListeners();
+    }
+  }
 
   VoidCallback? onNowPlaying;
 
@@ -223,6 +232,8 @@ class MusicPlayerService extends ChangeNotifier {
   static const _audioFxChannel = MethodChannel('com.hexadigitall.makaw/audio_fx');
   @visibleForTesting
   bool debugForceAndroidAudioFx = false;
+  @visibleForTesting
+  bool debugSkipAudioPlayerPlayback = false;
   bool _eqEnabled = false;
   bool get eqEnabled => _eqEnabled;
   String _eqPreset = 'Flat';
@@ -519,43 +530,57 @@ class MusicPlayerService extends ChangeNotifier {
   }
 
   void _setupPlayer() {
-    player.positionStream.listen((p) {
-      _position = p;
-      if (_crossfadeEnabled && _duration.inMilliseconds > _crossfadeSec * 1500) {
-        final remainingMs = _duration.inMilliseconds - p.inMilliseconds;
-        final fadeWindowMs = _crossfadeSec * 1000;
-        if (remainingMs > 0 && remainingMs <= fadeWindowMs && player.playing) {
-          final targetVol = (remainingMs / fadeWindowMs).clamp(0.15, 1.0);
-          player.setVolume(targetVol);
+    _playerSubs.add(
+      player.positionStream.listen((p) {
+        if (_disposed) return;
+        if (!debugSkipAudioPlayerPlayback && (p > Duration.zero || player.playing)) {
+          _position = p;
         }
-      }
-      notifyListeners();
-    });
+        if (_crossfadeEnabled && _duration.inMilliseconds > _crossfadeSec * 1500) {
+          final remainingMs = _duration.inMilliseconds - p.inMilliseconds;
+          final fadeWindowMs = _crossfadeSec * 1000;
+          if (remainingMs > 0 && remainingMs <= fadeWindowMs && player.playing) {
+            final targetVol = (remainingMs / fadeWindowMs).clamp(0.15, 1.0);
+            player.setVolume(targetVol);
+          }
+        }
+        notifyListeners();
+      }),
+    );
     if (Platform.isAndroid) {
-      player.androidAudioSessionIdStream.listen((sessionId) {
-        if (sessionId != null && sessionId > 0) {
-          _attachAudioFx(sessionId);
-        }
-      });
+      _playerSubs.add(
+        player.androidAudioSessionIdStream.listen((sessionId) {
+          if (_disposed) return;
+          if (sessionId != null && sessionId > 0) {
+            _attachAudioFx(sessionId);
+          }
+        }),
+      );
     }
-    player.durationStream.listen((d) {
-      _duration = d ?? Duration.zero;
-      notifyListeners();
-    });
-    player.playerStateStream.listen((s) {
-      _isPlaying = s.playing;
-      if (s.processingState == ProcessingState.completed) {
-        if (_loopMode == LoopMode.one) {
-          player.seek(Duration.zero);
-          _isPlaying = true;
-          player.play();
-          notifyNowPlaying();
-        } else {
-          _nextSong();
+    _playerSubs.add(
+      player.durationStream.listen((d) {
+        if (_disposed) return;
+        _duration = d ?? Duration.zero;
+        notifyListeners();
+      }),
+    );
+    _playerSubs.add(
+      player.playerStateStream.listen((s) {
+        if (_disposed) return;
+        _isPlaying = s.playing;
+        if (s.processingState == ProcessingState.completed) {
+          if (_loopMode == LoopMode.one) {
+            player.seek(Duration.zero);
+            _isPlaying = true;
+            player.play();
+            notifyNowPlaying();
+          } else {
+            _nextSong();
+          }
         }
-      }
-      notifyListeners();
-    });
+        notifyListeners();
+      }),
+    );
   }
 
   void _startPositionTimer() {
@@ -820,6 +845,68 @@ class MusicPlayerService extends ChangeNotifier {
     _isPlaying = true;
     player.play();
     notifyNowPlaying();
+  }
+
+  /// Hands off a local video file to background audio playback via `just_audio`
+  /// and foreground `MediaSessionService` (`MP2` "Play as Audio"), preserving timestamp.
+  Future<bool> playVideoAsAudio({
+    required String filePath,
+    required String title,
+    Duration startPosition = Duration.zero,
+    Duration duration = Duration.zero,
+  }) async {
+    if (filePath.trim().isEmpty) return false;
+    final file = File(filePath);
+    if (!debugSkipAudioPlayerPlayback && !file.existsSync()) {
+      return false;
+    }
+    final cleanTitle = title.trim().isNotEmpty
+        ? title.trim()
+        : filePath.split(RegExp(r'[/\\]')).last;
+    final size = file.existsSync() ? file.lengthSync() : 0;
+    final track = SongInfo(
+      id: filePath.hashCode.abs(),
+      title: cleanTitle,
+      artist: 'Video Audio',
+      album: 'Play as Audio',
+      filePath: filePath,
+      duration: duration.inMilliseconds,
+      size: size,
+    );
+    _queue = [track];
+    _currentIndex = 0;
+    _duration = duration;
+    _position = startPosition;
+    _isPlaying = true;
+    MediaFreshnessTracker.instance.markOpened(filePath);
+
+    if (!debugSkipAudioPlayerPlayback) {
+      try {
+        await player.setVolume(1.0);
+        await player.setAudioSource(AudioSource.file(filePath));
+        if (startPosition > Duration.zero) {
+          await player.seek(startPosition);
+        }
+        unawaited(player.play());
+      } catch (_) {
+        _isPlaying = false;
+        notifyListeners();
+        return false;
+      }
+    }
+
+    unawaited(
+      MediaNotificationService.instance.show(
+        title: cleanTitle,
+        artist: 'Video Audio',
+        filePath: filePath,
+        isPlaying: true,
+        position: startPosition,
+        duration: duration,
+      ),
+    );
+    notifyNowPlaying();
+    return true;
   }
 
   void _ensureQueued() {
@@ -1200,6 +1287,11 @@ class MusicPlayerService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    for (final sub in _playerSubs) {
+      unawaited(sub.cancel());
+    }
+    _playerSubs.clear();
     _positionTimer?.cancel();
     _sleepTimer?.cancel();
     _sleepFadeTimer?.cancel();

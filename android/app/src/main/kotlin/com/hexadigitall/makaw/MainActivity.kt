@@ -1,6 +1,7 @@
 package com.hexadigitall.makaw
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -27,6 +28,7 @@ class MainActivity : FlutterActivity() {
     private val metadataExecutor = Executors.newFixedThreadPool(3)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var metadataChannelRef: MethodChannel? = null
+    private var videoControlChannelRef: MethodChannel? = null
     private val dirtyMediaKinds = mutableSetOf<String>()
     private var mediaNotifyRunnable: Runnable? = null
     private val mediaObservers = mutableListOf<ContentObserver>()
@@ -121,7 +123,7 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        bindVideoControls(flutterEngine)
+        videoControlChannelRef = bindVideoControls(flutterEngine)
 
         val mediaChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
         mediaChannel.setMethodCallHandler { call, result ->
@@ -295,12 +297,26 @@ class MainActivity : FlutterActivity() {
         channel.invokeMethod("onNewIntent", buildIntentMap(intent))
     }
 
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        try {
+            videoControlChannelRef?.invokeMethod(
+                "onPiPChanged",
+                mapOf("inPiP" to isInPictureInPictureMode),
+            )
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
         try {
             mediaNotifyRunnable?.let { mainHandler.removeCallbacks(it) }
             mediaNotifyRunnable = null
             unregisterMediaStoreObservers()
             metadataChannelRef = null
+            videoControlChannelRef = null
             metadataExecutor.shutdown()
             eq?.release()
             bassBoost?.release()
