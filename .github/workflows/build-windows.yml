@@ -34,8 +34,15 @@ jobs:
           CL: "/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"
 
       - name: Zip Windows release
+        shell: pwsh
         working-directory: build/windows/x64/runner/Release
-        run: Compress-Archive -Path * -DestinationPath ${{ github.workspace }}/makaw-windows-x64.zip
+        run: |
+          $verLine = (Select-String -Path "${{ github.workspace }}/pubspec.yaml" -Pattern '^version:\s*([^\s+]+)').Matches.Groups[1].Value
+          $zipName = "makaw-v$verLine-windows-x64.zip"
+          Compress-Archive -Path * -DestinationPath "${{ github.workspace }}/$zipName"
+          "MAKAW_WIN_VER=$verLine" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MAKAW_WIN_ZIP=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MAKAW_WIN_MSIX=makaw-v$verLine.msix" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Install msix for packaging
         run: dart pub add dev:msix --no-example
@@ -62,22 +69,22 @@ jobs:
             --capabilities "internetClient" `
             --certificate-path "$env:USERPROFILE\makaw-cert.pfx" `
             --certificate-password "$env:MSIX_CERT_PASSWORD" `
-            --output "makaw.msix"
+            --output "${{ env.MAKAW_WIN_MSIX }}"
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: makaw-windows
           path: |
-            makaw-windows-x64.zip
-            makaw.msix
+            ${{ env.MAKAW_WIN_ZIP }}
+            ${{ env.MAKAW_WIN_MSIX }}
 
       - name: Upload to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            makaw-windows-x64.zip
-            makaw.msix
+            ${{ env.MAKAW_WIN_ZIP }}
+            ${{ env.MAKAW_WIN_MSIX }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -44,6 +44,45 @@ class UpdateService {
     Dio? dio,
   }) : _dio = dio ?? Dio();
 
+  /// Strips channel prefixes (`android-v`, `v`, `V`) and build metadata (`+115`)
+  /// so comparisons compare clean numeric semver (`1.0.15`, `1.0.2.0`).
+  static String normalizeVersionTag(String tag) {
+    var clean = tag.trim();
+    clean = clean.replaceFirst(RegExp(r'^android[-_]?v?', caseSensitive: false), '');
+    clean = clean.replaceFirst(RegExp(r'^v', caseSensitive: false), '');
+    final plusIdx = clean.indexOf('+');
+    if (plusIdx >= 0) {
+      clean = clean.substring(0, plusIdx);
+    }
+    return clean;
+  }
+
+  /// Compares two dot-separated numeric version strings segment by segment.
+  /// Returns `> 0` when [remote] is newer than [current].
+  static int compareSemver(String remote, String current) {
+    final a = normalizeVersionTag(remote)
+        .split('.')
+        .map((s) => int.tryParse(RegExp(r'^\d+').stringMatch(s) ?? '') ?? 0)
+        .toList();
+    final b = normalizeVersionTag(current)
+        .split('.')
+        .map((s) => int.tryParse(RegExp(r'^\d+').stringMatch(s) ?? '') ?? 0)
+        .toList();
+    final maxLen = a.length > b.length ? a.length : b.length;
+    for (var i = 0; i < maxLen; i++) {
+      final av = i < a.length ? a[i] : 0;
+      final bv = i < b.length ? b[i] : 0;
+      if (av != bv) return av.compareTo(bv);
+    }
+    return 0;
+  }
+
+  /// Returns `true` when [remoteTag] represents a strictly newer version than [currentVersion].
+  static bool isNewerVersion(String remoteTag, String currentVersion) {
+    if (normalizeVersionTag(remoteTag).isEmpty) return false;
+    return compareSemver(remoteTag, currentVersion) > 0;
+  }
+
   String get _apiUrl =>
       'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
 
@@ -145,24 +184,24 @@ class UpdateService {
         );
       }
 
-      final remoteVersion = tag.replaceFirst(RegExp(r'^v'), '');
+      final remoteVersion = normalizeVersionTag(tag);
       final remoteParts = remoteVersion.split('.');
       final remoteBuild = remoteParts.length >= 3
           ? (int.tryParse(remoteParts[2]) ?? 0)
           : 0;
 
-      if (remoteBuild <= currentBuild) {
+      if (!isNewerVersion(tag, currentVersion)) {
         return UpdateCheckResponse(result: UpdateCheckResult.upToDate);
       }
 
-      // Deterministic asset URL — the release APK names are fixed.
+      // Deterministic branded versioned APK fallback URL matching build-android.yml.
       final apkUrl =
-          'https://github.com/$repoOwner/$repoName/releases/download/$tag/app-arm64-v8a-release.apk';
+          'https://github.com/$repoOwner/$repoName/releases/download/$tag/makaw-v$remoteVersion-arm64-v8a.apk';
 
       return UpdateCheckResponse(
         result: UpdateCheckResult.available,
         info: UpdateInfo(
-          versionCode: remoteBuild,
+          versionCode: remoteBuild > 0 ? remoteBuild : currentBuild + 1,
           versionName: remoteVersion,
           apkUrl: apkUrl,
           releaseNotes: 'Makaw v$remoteVersion is available.',
@@ -182,20 +221,32 @@ class UpdateService {
   }
 
   /// Extracts the most recent release tag from a GitHub Atom feed.
+  @visibleForTesting
+  String? latestTagFromAtomForTest(String xml) => _latestTagFromAtom(xml);
+
   String? _latestTagFromAtom(String xml) {
-    // Example entry title: "Release Makaw v1.0.45" or the link contains the tag.
+    // Example entry title: "Release Makaw v1.0.15" or link /releases/tag/android-v1.0.15.
     final linkMatch =
         RegExp(r'<entry>[\s\S]*?<link[^>]*href="[^"]*/releases/tag/([^"]+)"')
             .firstMatch(xml);
     if (linkMatch != null) {
       return linkMatch.group(1)?.split('?').first;
     }
-    final titleMatch = RegExp(r'Makaw\s+v?(\d+\.\d+\.\d+)').firstMatch(xml);
+    final titleMatch = RegExp(r'Makaw\s+(android-)?v?(\d+\.\d+(?:\.\d+)?)').firstMatch(xml);
     if (titleMatch != null) {
-      return 'v${titleMatch.group(1)}';
+      final prefix = titleMatch.group(1) ?? '';
+      return '${prefix}v${titleMatch.group(2)}';
     }
     return null;
   }
+
+  @visibleForTesting
+  UpdateCheckResponse parseGitHubReleaseForTest(
+    Map<String, dynamic> data,
+    String currentVersion,
+    int currentBuild,
+  ) =>
+      _parseGitHubRelease(data, currentVersion, currentBuild);
 
   UpdateCheckResponse _parseGitHubRelease(
     Map<String, dynamic> data,
@@ -206,35 +257,40 @@ class UpdateService {
     final body = data['body'] as String? ?? '';
     final assets = data['assets'] as List<dynamic>? ?? [];
 
-    final remoteVersion = tagName.replaceFirst(RegExp(r'^v'), '');
+    final remoteVersion = normalizeVersionTag(tagName);
     final remoteParts = remoteVersion.split('.');
     final remoteBuild = remoteParts.length >= 3
         ? (int.tryParse(remoteParts[2]) ?? 0)
         : 0;
 
-    if (remoteBuild <= currentBuild) {
+    if (!isNewerVersion(tagName, currentVersion)) {
       return UpdateCheckResponse(result: UpdateCheckResult.upToDate);
     }
 
     String? apkUrl;
+    String? fallbackUniversalUrl;
+    String? fallbackAnyApkUrl;
     for (final asset in assets) {
+      if (asset is! Map) continue;
       final name = asset['name'] as String? ?? '';
-      if (name.endsWith('.apk') &&
-          (name.contains('arm64') || name.contains('universal'))) {
-        apkUrl = asset['browser_download_url'] as String?;
-        if (name.contains('arm64')) break;
-      }
-    }
+      if (!name.toLowerCase().endsWith('.apk')) continue;
+      final url = asset['browser_download_url'] as String?;
+      if (url == null || url.isEmpty) continue;
 
-    if (apkUrl == null && assets.isNotEmpty) {
-      for (final asset in assets) {
-        final name = asset['name'] as String? ?? '';
-        if (name.endsWith('.apk')) {
-          apkUrl = asset['browser_download_url'] as String?;
-          break;
-        }
+      final lower = name.toLowerCase();
+      if (lower.startsWith('makaw-') && lower.contains('arm64')) {
+        apkUrl = url;
+        break;
+      }
+      if (lower.contains('arm64')) {
+        apkUrl ??= url;
+      } else if (lower.contains('universal')) {
+        fallbackUniversalUrl ??= url;
+      } else {
+        fallbackAnyApkUrl ??= url;
       }
     }
+    apkUrl ??= fallbackUniversalUrl ?? fallbackAnyApkUrl;
 
     if (apkUrl == null) {
       return UpdateCheckResponse(
@@ -264,7 +320,10 @@ class UpdateService {
       final downloadDir = Directory(p.join(dir.path, 'makaw_updates'));
       await downloadDir.create(recursive: true);
 
-      final filename = 'makaw-${info.versionName}.apk';
+      await cleanOldApks();
+
+      final safeVersion = normalizeVersionTag(info.versionName);
+      final filename = 'makaw-v$safeVersion-arm64-v8a.apk';
       final savePath = p.join(downloadDir.path, filename);
 
       final existing = File(savePath);
