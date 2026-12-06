@@ -12,6 +12,7 @@ import 'package:xml/xml.dart';
 import '../../../../core/services/text_action_service.dart';
 import '../../../../core/ui/in_app_browser_sheet.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../../documents/application/document_narration_extractor.dart';
 import '../../../documents/data/services/document_state_service.dart';
 import '../../../documents/domain/document_reader_contract.dart';
 
@@ -1854,10 +1855,17 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                         ),
                         IconButton(
                           icon: Icon(Icons.record_voice_over_rounded, color: headerFg.withValues(alpha: 0.8), size: 19),
-                          tooltip: 'Read Aloud',
+                          tooltip: 'Listen to main text',
                           onPressed: () {
-                            final text = _htmlToPlainText(chapters[_chapterIdx].html);
-                            if (text.isNotEmpty) showReadAloudDialog(context, text);
+                            final chapterHtml = chapters[_chapterIdx].html;
+                            showStructuredReadAloudDialog(
+                              context,
+                              planBuilder: (mode) =>
+                                  DocumentNarrationExtractor.extractFromXhtml(
+                                chapterHtml,
+                                mode: mode,
+                              ),
+                            );
                           },
                         ),
                       ],

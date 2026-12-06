@@ -7,6 +7,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../../core/platform/session_paths.dart';
+import '../../features/documents/application/document_narration_extractor.dart';
 import '../ui/makaw_toast.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -56,6 +57,9 @@ class TextActionService {
   static bool _isPaused = false;
   static String _currentText = '';
   static List<String> _chunks = const [];
+  static List<NarrationSpeechChunk> _structuredChunks = const [];
+  static NarrationPlan? _activePlan;
+  static NarrationPlan Function(NarrationMode mode)? _activePlanBuilder;
   static int _chunkIndex = 0;
   static double _speechMultiplier = 1.0;
   static int _sessionToken = 0;
@@ -194,6 +198,9 @@ class TextActionService {
     _isSpeaking = false;
     _isPaused = false;
     _chunks = const [];
+    _structuredChunks = const [];
+    _activePlan = null;
+    _activePlanBuilder = null;
     _chunkIndex = 0;
     _dismissListenOverlay();
     _notifySpeechChanged();
@@ -287,6 +294,9 @@ class TextActionService {
     try {
       await _tts.stop();
     } catch (_) {}
+    _activePlan = null;
+    _activePlanBuilder = null;
+    _structuredChunks = const [];
     _currentText = clean;
     _chunks = chunkSpeechText(clean);
     if (_chunks.isEmpty) return;
@@ -297,12 +307,69 @@ class TextActionService {
     await _speakCurrentChunk(token);
   }
 
+  /// Play a structured [NarrationPlan] (`mainText` or `verbatim`), keeping
+  /// headings, paragraphs, and tables as separate utterances anchored to source IDs.
+  static Future<bool> playNarrationPlan(
+    NarrationPlan plan, {
+    NarrationPlan Function(NarrationMode mode)? planBuilder,
+  }) async {
+    await ensureInit();
+    var effectivePlan = plan;
+    var structured = DocumentNarrationExtractor.toSpeechChunks(effectivePlan);
+    if (structured.isEmpty &&
+        effectivePlan.mode == NarrationMode.mainText &&
+        planBuilder != null) {
+      effectivePlan = planBuilder(NarrationMode.verbatim);
+      structured = DocumentNarrationExtractor.toSpeechChunks(effectivePlan);
+    }
+    if (structured.isEmpty) return false;
+
+    final token = ++_sessionToken;
+    try {
+      await _tts.stop();
+    } catch (_) {}
+
+    _activePlan = effectivePlan;
+    _activePlanBuilder = planBuilder;
+    _structuredChunks = structured;
+    _currentText = effectivePlan.fullTranscript;
+    _chunks = [for (final c in structured) c.text];
+    _chunkIndex = 0;
+    _isSpeaking = true;
+    _isPaused = false;
+    _notifySpeechChanged();
+    await _speakCurrentChunk(token);
+    return true;
+  }
+
+  /// Switch an active structured Listen session between `mainText` and `verbatim`.
+  static Future<void> switchNarrationMode(NarrationMode nextMode) async {
+    final builder = _activePlanBuilder;
+    if (builder == null) return;
+    final nextPlan = builder(nextMode);
+    await playNarrationPlan(nextPlan, planBuilder: builder);
+  }
+
   static bool get isSpeaking => _isSpeaking;
   static bool get isPaused => _isPaused;
   static String get currentText => _currentText;
   static int get currentChunkIndex => _chunkIndex;
   static int get totalChunks => _chunks.length;
   static double get speechMultiplier => _speechMultiplier;
+  static NarrationPlan? get activePlan => _activePlan;
+  static NarrationMode? get activeNarrationMode => _activePlan?.mode;
+  static int get omittedBlockCount => _activePlan?.omittedBlocks.length ?? 0;
+  static String get omittedSummary => _activePlan?.omittedSummary ?? '';
+  static bool get canSwitchNarrationMode =>
+      _activePlan != null && _activePlanBuilder != null;
+  static NarrationBlockKind? get currentBlockKind =>
+      (_chunkIndex >= 0 && _chunkIndex < _structuredChunks.length)
+          ? _structuredChunks[_chunkIndex].kind
+          : null;
+  static String? get currentSourceId =>
+      (_chunkIndex >= 0 && _chunkIndex < _structuredChunks.length)
+          ? _structuredChunks[_chunkIndex].sourceId
+          : null;
   static String get currentChunkText =>
       (_chunkIndex >= 0 && _chunkIndex < _chunks.length) ? _chunks[_chunkIndex] : _currentText;
 
@@ -784,7 +851,26 @@ Future<void> showReadAloudDialog(BuildContext context, String text) async {
 
   await TextActionService.playFromBeginning(trimmed);
   if (!context.mounted) return;
+  await _presentListenUi(context);
+}
 
+/// Start structured Listen narration (`Listen to main text` with disclosure
+/// and optional `Read verbatim` switch) from [planBuilder].
+Future<void> showStructuredReadAloudDialog(
+  BuildContext context, {
+  required NarrationPlan Function(NarrationMode mode) planBuilder,
+  NarrationMode initialMode = NarrationMode.mainText,
+}) async {
+  final plan = planBuilder(initialMode);
+  final started = await TextActionService.playNarrationPlan(
+    plan,
+    planBuilder: planBuilder,
+  );
+  if (!started || !context.mounted) return;
+  await _presentListenUi(context);
+}
+
+Future<void> _presentListenUi(BuildContext context) async {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay != null) {
     TextActionService._dismissListenOverlay();
@@ -859,6 +945,14 @@ class _MakawListenCardBody extends StatelessWidget {
         final speed = TextActionService.speechMultiplier;
         final progress = total > 0 ? ((idx + 1) / total).clamp(0.0, 1.0) : 0.0;
         final preview = TextActionService.currentChunkText;
+        final mode = TextActionService.activeNarrationMode;
+        final omittedSummary = TextActionService.omittedSummary;
+        final canSwitchMode = TextActionService.canSwitchNarrationMode;
+        final titlePrefix = mode == null
+            ? 'Listening'
+            : (mode == NarrationMode.verbatim
+                ? 'Read verbatim'
+                : 'Listen to main text');
 
         return Container(
           clipBehavior: Clip.antiAlias,
@@ -890,7 +984,7 @@ class _MakawListenCardBody extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Listening · ${total > 0 ? "${idx + 1}/$total" : "Ready"}',
+                            '$titlePrefix · ${total > 0 ? "${idx + 1}/$total" : "Ready"}',
                             style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
                           ),
                           if (preview.isNotEmpty)
@@ -899,6 +993,54 @@ class _MakawListenCardBody extends StatelessWidget {
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5, height: 1.3),
+                            ),
+                          if (omittedSummary.isNotEmpty || canSwitchMode)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (omittedSummary.isNotEmpty)
+                                    Text(
+                                      omittedSummary,
+                                      style: const TextStyle(
+                                        color: Color(0xFF94A3B8),
+                                        fontSize: 10.5,
+                                      ),
+                                    ),
+                                  if (canSwitchMode)
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: () {
+                                        final next = mode == NarrationMode.verbatim
+                                            ? NarrationMode.mainText
+                                            : NarrationMode.verbatim;
+                                        TextActionService.switchNarrationMode(next);
+                                      },
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF1E293B),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          mode == NarrationMode.verbatim
+                                              ? 'Main text'
+                                              : 'Read verbatim',
+                                          style: const TextStyle(
+                                            color: Color(0xFFA78BFA),
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                         ],
                       ),

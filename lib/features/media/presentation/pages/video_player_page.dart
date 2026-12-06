@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
-import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +16,7 @@ import '../../../../core/platform/session_paths.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../application/subtitle_cue_index.dart';
 import '../../application/video_library_organizer.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
@@ -27,165 +27,10 @@ import '../../../../core/storage/subtitle_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/utils/natural_sort.dart';
 
-// ─── Subtitle data & Multi-Format Parser ──────────────────────────────────────
-class SubtitleLine {
-  final Duration start;
-  final Duration end;
-  final String text;
-  const SubtitleLine(this.start, this.end, this.text);
-}
+export '../../application/subtitle_cue_index.dart'
+    show SubtitleLine, decodeSubtitleBytes, parseSubtitleContent;
 
 typedef _SubtitleEntry = SubtitleLine;
-
-String decodeSubtitleBytes(List<int> bytes) {
-  var payload = bytes;
-  // Auto-decompress gzip-encoded subtitle downloads (common on OpenSubtitles).
-  if (bytes.length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B) {
-    try {
-      payload = GZipDecoder().decodeBytes(bytes);
-    } catch (_) {}
-  }
-  if (payload.length >= 2 && payload[0] == 0xFF && payload[1] == 0xFE) {
-    final u = <int>[];
-    for (var i = 2; i + 1 < payload.length; i += 2) {
-      u.add(payload[i] | (payload[i + 1] << 8));
-    }
-    return String.fromCharCodes(u);
-  }
-  if (payload.length >= 2 && payload[0] == 0xFE && payload[1] == 0xFF) {
-    final u = <int>[];
-    for (var i = 2; i + 1 < payload.length; i += 2) {
-      u.add((payload[i] << 8) | payload[i + 1]);
-    }
-    return String.fromCharCodes(u);
-  }
-  return utf8.decode(payload, allowMalformed: true);
-}
-
-Duration _parseSubTimestamp(String raw) {
-  final clean = raw.trim().split(RegExp(r'\s+')).first.replaceAll(',', '.');
-  final parts = clean.split(':');
-  if (parts.length == 3) {
-    final h = int.tryParse(parts[0]) ?? 0;
-    final m = int.tryParse(parts[1]) ?? 0;
-    final secDouble = double.tryParse(parts[2]) ?? 0.0;
-    final msTotal = (secDouble * 1000).round();
-    return Duration(hours: h, minutes: m, milliseconds: msTotal);
-  }
-  if (parts.length == 2) {
-    final m = int.tryParse(parts[0]) ?? 0;
-    final secDouble = double.tryParse(parts[1]) ?? 0.0;
-    return Duration(minutes: m, milliseconds: (secDouble * 1000).round());
-  }
-  return Duration.zero;
-}
-
-String _cleanSubtitleText(String s) => s
-    .replaceAll(r'\N', '\n')
-    .replaceAll(r'\n', '\n')
-    .replaceAll(RegExp(r'\{[^}]*\}'), '')
-    .replaceAll(RegExp(r'<[^>]+>'), '')
-    .replaceAll('&nbsp;', ' ')
-    .replaceAll('&amp;', '&')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .trim();
-
-/// Parses SRT, WebVTT, ASS/SSA, and MicroDVD (.sub) subtitle payloads cleanly.
-List<SubtitleLine> parseSubtitleContent(String raw, {String? filePath}) {
-  var data = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-  if (data.startsWith('\uFEFF')) data = data.substring(1);
-  final lowerPath = (filePath ?? '').toLowerCase();
-  final entries = <SubtitleLine>[];
-
-  // 1. ASS / SSA format
-  if (lowerPath.endsWith('.ass') ||
-      lowerPath.endsWith('.ssa') ||
-      data.contains('[Events]') ||
-      data.contains('Dialogue:')) {
-    var startIdx = 1;
-    var endIdx = 2;
-    var textIdx = 9;
-    for (final line in data.split('\n')) {
-      final t = line.trim();
-      if (t.startsWith('Format:')) {
-        final cols = t.substring(7).split(',').map((c) => c.trim().toLowerCase()).toList();
-        final sI = cols.indexOf('start');
-        final eI = cols.indexOf('end');
-        final tI = cols.indexOf('text');
-        if (sI >= 0) startIdx = sI;
-        if (eI >= 0) endIdx = eI;
-        if (tI >= 0) textIdx = tI;
-      } else if (t.startsWith('Dialogue:')) {
-        final rest = t.substring(9).trimLeft();
-        final parts = <String>[];
-        var pos = 0;
-        for (var k = 0; k < textIdx; k++) {
-          final comma = rest.indexOf(',', pos);
-          if (comma == -1) break;
-          parts.add(rest.substring(pos, comma).trim());
-          pos = comma + 1;
-        }
-        parts.add(pos <= rest.length ? rest.substring(pos) : '');
-        if (parts.length > textIdx) {
-          final start = _parseSubTimestamp(parts[startIdx]);
-          final end = _parseSubTimestamp(parts[endIdx]);
-          final txt = _cleanSubtitleText(parts[textIdx]);
-          if (txt.isNotEmpty && end > start) {
-            entries.add(SubtitleLine(start, end, txt));
-          }
-        }
-      }
-    }
-    if (entries.isNotEmpty) {
-      entries.sort((a, b) => a.start.compareTo(b.start));
-      return entries;
-    }
-  }
-
-  // 2. MicroDVD .sub ({startFrame}{endFrame}Text)
-  if (lowerPath.endsWith('.sub') || RegExp(r'^\{\d+\}\{\d+\}', multiLine: true).hasMatch(data)) {
-    const fps = 23.976;
-    for (final line in data.split('\n')) {
-      final m = RegExp(r'^\{(\d+)\}\{(\d+)\}(.+)$').firstMatch(line.trim());
-      if (m != null) {
-        final f1 = int.tryParse(m.group(1)!) ?? 0;
-        final f2 = int.tryParse(m.group(2)!) ?? 0;
-        final start = Duration(milliseconds: ((f1 / fps) * 1000).round());
-        final end = Duration(milliseconds: ((f2 / fps) * 1000).round());
-        final txt = _cleanSubtitleText(m.group(3)!.replaceAll('|', '\n'));
-        if (txt.isNotEmpty && end > start) entries.add(SubtitleLine(start, end, txt));
-      }
-    }
-    if (entries.isNotEmpty) {
-      entries.sort((a, b) => a.start.compareTo(b.start));
-      return entries;
-    }
-  }
-
-  // 3. SRT & WebVTT blocks (tolerates optional cue IDs, MM:SS.mmm, and settings)
-  final blocks = data.trim().split(RegExp(r'\n\s*\n'));
-  for (final block in blocks) {
-    final lines = block.trim().split('\n');
-    if (lines.isEmpty) continue;
-    final firstUpper = lines.first.trim().toUpperCase();
-    if (firstUpper.startsWith('WEBVTT') || firstUpper.startsWith('NOTE') || firstUpper.startsWith('STYLE')) {
-      continue;
-    }
-    final timeIdx = lines.indexWhere((l) => l.contains('-->'));
-    if (timeIdx == -1 || timeIdx + 1 >= lines.length) continue;
-    final times = lines[timeIdx].trim().split(RegExp(r'\s*-->\s*'));
-    if (times.length != 2) continue;
-    final start = _parseSubTimestamp(times[0]);
-    final end = _parseSubTimestamp(times[1]);
-    final text = _cleanSubtitleText(lines.sublist(timeIdx + 1).join('\n'));
-    if (text.isNotEmpty && end >= start) {
-      entries.add(SubtitleLine(start, end, text));
-    }
-  }
-  entries.sort((a, b) => a.start.compareTo(b.start));
-  return entries;
-}
 
 List<_SubtitleEntry> _parseSrt(String data, {String? filePath}) =>
     parseSubtitleContent(data, filePath: filePath);
@@ -239,6 +84,9 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   bool _subtitleOn = false;
   bool _locked = false;
   List<_SubtitleEntry> _subtitles = [];
+  SubtitleCueIndex _subtitleIndex = const SubtitleCueIndex.empty();
+  int _subtitleLoadGeneration = 0;
+  final ValueNotifier<String> _activeSubtitleNotifier = ValueNotifier<String>('');
   String _subtitlePath = '';
   String _subtitleFileLabel = '';
   Duration _subtitleOffset = Duration.zero;
@@ -260,8 +108,8 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   double _volume = 1.0;
   int _maxVolume = 15;
   double _brightness = 0.5;
-  bool _showVolumeOverlay = false;
-  bool _showBrightnessOverlay = false;
+  final ValueNotifier<double?> _volumeOverlayNotifier = ValueNotifier<double?>(null);
+  final ValueNotifier<double?> _brightnessOverlayNotifier = ValueNotifier<double?>(null);
   bool _showSeekPreview = false;
   int _seekPreviewDelta = 0;
   Timer? _overlayTimer;
@@ -281,7 +129,6 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   bool _mirrorVideo = false;
   bool _loopVideo = false;
   bool _shufflePlaylist = false;
-  bool _hwDecoder = true;
   int _autoHideSeconds = 4;
   int _sleepTimerMinutes = 0;
   Timer? _sleepTimer;
@@ -325,7 +172,6 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _mirrorVideo = prefs.getBool('video_mirror') ?? false;
       _loopVideo = prefs.getBool('video_loop') ?? false;
       _shufflePlaylist = prefs.getBool('video_shuffle') ?? false;
-      _hwDecoder = prefs.getBool('video_hw_decoder') ?? true;
       _skipSeconds = prefs.getInt('video_skip_seconds') ?? 10;
       _autoHideSeconds = prefs.getInt('video_auto_hide_sec') ?? 4;
       final savedDim = prefs.getString('video_dimension_mode');
@@ -430,8 +276,11 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     if (_isPlaying != isPlayingNow) {
       _isPlaying = isPlayingNow;
       _setKeepScreenOn(isPlayingNow);
+      _syncSubtitleTimer();
       setState(() {});
     }
+
+    _refreshActiveSubtitle();
 
     // AB Repeat loop
     if (_abPointA != null && _abPointB != null && _abPointB! > _abPointA!) {
@@ -461,10 +310,12 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       }
     }
 
-    final now = DateTime.now();
-    if (now.difference(_lastResumeSave).inSeconds >= 5) {
-      _lastResumeSave = now;
-      _persistWatchProgress();
+    if (isPlayingNow) {
+      final now = DateTime.now();
+      if (now.difference(_lastResumeSave).inSeconds >= 10) {
+        _lastResumeSave = now;
+        _persistWatchProgress(flush: false);
+      }
     }
   }
 
@@ -496,7 +347,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     });
   }
 
-  void _persistWatchProgress() {
+  void _persistWatchProgress({bool flush = true}) {
     final c = _controller;
     final path = _currentFile();
     if (c == null || path == null || path.isEmpty) return;
@@ -509,7 +360,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _resumeService.clearResume(path);
       return;
     }
-    _resumeService.saveResume(path, pos, dur);
+    _resumeService.saveResume(path, pos, dur, flush: flush, notify: flush);
   }
 
   String? _currentFile() {
@@ -549,7 +400,10 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     _hideTimer?.cancel();
     _resumeBannerTimer?.cancel();
     _aspectBannerTimer?.cancel();
-    _persistWatchProgress();
+    _persistWatchProgress(flush: true);
+    _activeSubtitleNotifier.dispose();
+    _volumeOverlayNotifier.dispose();
+    _brightnessOverlayNotifier.dispose();
     if (widget.attachmentUri == null) _resumeService.stopActiveVideo(deferNotify: true);
     _controller?.removeListener(_onVideoEvent);
     _controller?.dispose();
@@ -568,7 +422,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     if (_controller!.value.isPlaying) {
       _controller!.pause();
       _setKeepScreenOn(false);
-      _persistWatchProgress();
+      _persistWatchProgress(flush: true);
     } else {
       _controller!.play();
       _setKeepScreenOn(true);
@@ -615,11 +469,11 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     _dragStartY = details.globalPosition.dy;
     _draggingVertical = true;
     if (_dragSide == 'volume') {
-      _showVolumeOverlay = true;
-      _showBrightnessOverlay = false;
+      _brightnessOverlayNotifier.value = null;
+      _volumeOverlayNotifier.value = _volume;
     } else {
-      _showBrightnessOverlay = true;
-      _showVolumeOverlay = false;
+      _volumeOverlayNotifier.value = null;
+      _brightnessOverlayNotifier.value = _brightness;
     }
     _overlayTimer?.cancel();
   }
@@ -634,6 +488,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
 
     if (_dragSide == 'volume') {
       _volume = (_volume + delta).clamp(0.0, 1.0);
+      _volumeOverlayNotifier.value = _volume;
       if (canInvokeChannel) {
         _lastChannelAdjust = now;
         final vol = (_volume * _maxVolume).round();
@@ -641,28 +496,36 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       }
     } else {
       _brightness = (_brightness + delta).clamp(0.01, 1.0);
+      _brightnessOverlayNotifier.value = _brightness;
       if (canInvokeChannel) {
         _lastChannelAdjust = now;
         _videoChannel.invokeMethod('setScreenBrightness', {'brightness': _brightness});
       }
     }
     _dragStartY = details.globalPosition.dy;
-    setState(() {});
   }
 
   void _onVerticalDragEnd(DragEndDetails details) {
+    if (_draggingVertical) {
+      if (_dragSide == 'volume') {
+        final vol = (_volume * _maxVolume).round();
+        _videoChannel.invokeMethod('setVolume', {'volume': vol});
+      } else if (_dragSide == 'brightness') {
+        _videoChannel.invokeMethod('setScreenBrightness', {'brightness': _brightness});
+      }
+    }
     _draggingVertical = false;
     _overlayTimer?.cancel();
     _overlayTimer = Timer(const Duration(milliseconds: 800), () {
-      if (mounted) setState(() {
-        _showVolumeOverlay = false;
-        _showBrightnessOverlay = false;
-      });
+      if (mounted) {
+        _volumeOverlayNotifier.value = null;
+        _brightnessOverlayNotifier.value = null;
+      }
     });
   }
 
-  Widget _buildVolumeOverlay() {
-    final pct = (_volume * 100).round();
+  Widget _buildVolumeOverlay(double volume) {
+    final pct = (volume * 100).round();
     return Container(
       width: 52, height: 140,
       decoration: BoxDecoration(
@@ -673,14 +536,14 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(_volume > 0 ? Icons.volume_up : Icons.volume_off, color: Colors.white, size: 18),
+          Icon(volume > 0 ? Icons.volume_up : Icons.volume_off, color: Colors.white, size: 18),
           const SizedBox(height: 6),
           Expanded(
             child: RotatedBox(
               quarterTurns: -1,
               child: SliderTheme(
                 data: const SliderThemeData(trackHeight: 3, thumbShape: RoundSliderThumbShape(enabledThumbRadius: 5), activeTrackColor: Color(0xFF818CF8), inactiveTrackColor: Colors.white24, thumbColor: Color(0xFF818CF8)),
-                child: Slider(value: _volume, min: 0, max: 1, onChanged: null),
+                child: Slider(value: volume, min: 0, max: 1, onChanged: null),
               ),
             ),
           ),
@@ -690,8 +553,8 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     );
   }
 
-  Widget _buildBrightnessOverlay() {
-    final pct = (_brightness * 100).round();
+  Widget _buildBrightnessOverlay(double brightness) {
+    final pct = (brightness * 100).round();
     return Container(
       width: 52, height: 140,
       decoration: BoxDecoration(
@@ -702,14 +565,14 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(_brightness > 0.5 ? Icons.brightness_high : Icons.brightness_low, color: Colors.white, size: 18),
+          Icon(brightness > 0.5 ? Icons.brightness_high : Icons.brightness_low, color: Colors.white, size: 18),
           const SizedBox(height: 6),
           Expanded(
             child: RotatedBox(
               quarterTurns: -1,
               child: SliderTheme(
                 data: const SliderThemeData(trackHeight: 3, thumbShape: RoundSliderThumbShape(enabledThumbRadius: 5), activeTrackColor: Color(0xFFFFC107), inactiveTrackColor: Colors.white24, thumbColor: Color(0xFFFFC107)),
-                child: Slider(value: _brightness, min: 0.01, max: 1, onChanged: null),
+                child: Slider(value: brightness, min: 0.01, max: 1, onChanged: null),
               ),
             ),
           ),
@@ -738,7 +601,11 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   }
 
   void _switchVideo(int index) {
-    _persistWatchProgress();
+    _persistWatchProgress(flush: true);
+    _subtitleLoadGeneration++;
+    _subtitleTimer?.cancel();
+    _subtitleTimer = null;
+    _activeSubtitleNotifier.value = '';
     _controller?.removeListener(_onVideoEvent);
     _controller?.pause();
     _controller?.dispose();
@@ -979,10 +846,26 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                 ),
               ),
             ),
-          if (_showVolumeOverlay)
-            Positioned(right: 20, top: MediaQuery.of(context).size.height * 0.25, child: _buildVolumeOverlay()),
-          if (_showBrightnessOverlay)
-            Positioned(left: 20, top: MediaQuery.of(context).size.height * 0.25, child: _buildBrightnessOverlay()),
+          ValueListenableBuilder<double?>(
+            valueListenable: _volumeOverlayNotifier,
+            builder: (_, vol, __) => vol == null
+                ? const SizedBox.shrink()
+                : Positioned(
+                    right: 20,
+                    top: MediaQuery.of(context).size.height * 0.25,
+                    child: _buildVolumeOverlay(vol),
+                  ),
+          ),
+          ValueListenableBuilder<double?>(
+            valueListenable: _brightnessOverlayNotifier,
+            builder: (_, bright, __) => bright == null
+                ? const SizedBox.shrink()
+                : Positioned(
+                    left: 20,
+                    top: MediaQuery.of(context).size.height * 0.25,
+                    child: _buildBrightnessOverlay(bright),
+                  ),
+          ),
           if (_showResumeBanner)
             Positioned(
               left: 20,
@@ -1040,15 +923,22 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                 ),
               ),
             ),
-          if (_subtitleOn && _subtitles.isNotEmpty && _activeSubtitle.isNotEmpty)
-            Positioned(
-              left: 24,
-              right: 24,
-              bottom: (_showControls && !_locked) ? bottomPad + 168 : bottomPad + 28,
-              child: IgnorePointer(
-                child: _buildStyledSubtitle(),
-              ),
-            ),
+          ValueListenableBuilder<String>(
+            valueListenable: _activeSubtitleNotifier,
+            builder: (_, activeText, __) {
+              if (!_subtitleOn || activeText.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              return Positioned(
+                left: 24,
+                right: 24,
+                bottom: (_showControls && !_locked) ? bottomPad + 168 : bottomPad + 28,
+                child: IgnorePointer(
+                  child: _buildStyledSubtitle(activeText),
+                ),
+              );
+            },
+          ),
           if (_showControls && !_locked) ...[
             Positioned(
               top: 0,
@@ -1701,15 +1591,31 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   }
 
   // ─── Subtitles ─────────────────────────────────────────────────────────────
+  void _syncSubtitleTimer() {
+    _subtitleTimer?.cancel();
+    _subtitleTimer = null;
+    if (_isPlaying && _subtitleOn && _subtitles.isNotEmpty) {
+      _subtitleTimer = Timer.periodic(const Duration(milliseconds: 120), (_) {
+        _refreshActiveSubtitle();
+      });
+    }
+  }
+
+  void _refreshActiveSubtitle() {
+    final next = _activeSubtitle;
+    if (_activeSubtitleNotifier.value != next) {
+      _activeSubtitleNotifier.value = next;
+    }
+  }
+
   void _activateSubtitles(List<_SubtitleEntry> parsed, String subPath, {bool showNotice = false}) {
     _subtitles = parsed;
+    _subtitleIndex = SubtitleCueIndex.fromLines(parsed);
     _subtitlePath = subPath;
     _subtitleFileLabel = subPath.split('\\').last.split('/').last;
     _subtitleOn = true;
-    _subtitleTimer?.cancel();
-    _subtitleTimer = Timer.periodic(const Duration(milliseconds: 180), (_) {
-      if (mounted && _subtitleOn) setState(() {});
-    });
+    _refreshActiveSubtitle();
+    _syncSubtitleTimer();
     if (mounted) setState(() {});
     _persistSubtitles();
     if (showNotice && mounted) {
@@ -1718,64 +1624,31 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   }
 
   Future<void> _loadSubtitlesForFile() async {
+    final gen = ++_subtitleLoadGeneration;
     _subtitles = [];
+    _subtitleIndex = const SubtitleCueIndex.empty();
+    _activeSubtitleNotifier.value = '';
     _subtitlePath = '';
     _subtitleFileLabel = '';
     _subtitleOffset = Duration.zero;
     _subtitleTimer?.cancel();
+    _subtitleTimer = null;
     final path = _currentFile();
     if (path == null) return;
     final base = path.replaceAll(RegExp(r'\.[^.]+$'), '');
-    final baseName = base.split('\\').last.split('/').last.toLowerCase();
-    final cleanStem = baseName.replaceAll(RegExp(r'[\.\-_]+'), ' ').trim();
-    const exts = ['.srt', '.vtt', '.ass', '.ssa', '.sub'];
 
-    // 1. Exact sidecar paths first
-    final candidates = <File>[
-      for (final ext in exts) File('$base$ext'),
-    ];
-
-    // 2. Scan same folder + Subs/Subtitles subfolders for language-tagged or case-variant sidecars
-    try {
-      final parentDir = File(path).parent;
-      final scanDirs = <Directory>[
-        parentDir,
-        Directory('${parentDir.path}${Platform.pathSeparator}Subs'),
-        Directory('${parentDir.path}${Platform.pathSeparator}Subtitles'),
-        Directory('${parentDir.path}${Platform.pathSeparator}subs'),
-      ];
-      for (final dir in scanDirs) {
-        if (!dir.existsSync()) continue;
-        for (final entity in dir.listSync(followLinks: false)) {
-          if (entity is! File) continue;
-          final fLower = entity.path.toLowerCase();
-          if (!exts.any((e) => fLower.endsWith(e))) continue;
-          final fStem = fLower.split('\\').last.split('/').last.replaceAll(RegExp(r'\.[^.]+$'), '');
-          final fClean = fStem.replaceAll(RegExp(r'[\.\-_]+'), ' ').trim();
-          if (fStem.startsWith(baseName) || fClean.startsWith(cleanStem) || dir != parentDir) {
-            if (!candidates.any((c) => c.path == entity.path)) {
-              candidates.add(entity);
-            }
-          }
-        }
-      }
-    } catch (_) {}
-
-    for (final f in candidates) {
-      if (!f.existsSync()) continue;
-      try {
-        final raw = decodeSubtitleBytes(f.readAsBytesSync());
-        final parsed = parseSubtitleContent(raw, filePath: f.path);
-        if (parsed.isNotEmpty) {
-          _activateSubtitles(parsed, f.path);
-          return;
-        }
-      } catch (_) {}
+    // 1. Async sidecar discovery + parsing off the UI sync thread.
+    final localMatch = await SubtitleCueIndex.loadSidecarAsync(path);
+    if (!mounted || gen != _subtitleLoadGeneration) return;
+    if (localMatch != null) {
+      _activateSubtitles(localMatch.lines, localMatch.path);
+      return;
     }
 
-    // 3. Fallback to persisted cues in SubtitleService (if user previously synced/loaded one)
+    // 2. Fallback to persisted cues in SubtitleService (if user previously synced/loaded one)
     try {
       final savedCues = await SubtitleService.cuesForMedia(path);
+      if (!mounted || gen != _subtitleLoadGeneration) return;
       if (savedCues.isNotEmpty) {
         final parsed = savedCues
             .map((c) => _SubtitleEntry(
@@ -1790,29 +1663,29 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       }
     } catch (_) {}
 
-    // 4. Auto-search online if no local subtitle found
-    _autoSearchSubtitle(path, base);
+    // 3. Auto-search online if no local subtitle found
+    await _autoSearchSubtitle(path, base, gen);
   }
 
-  Future<void> _autoSearchSubtitle(String videoPath, String basePath) async {
+  Future<void> _autoSearchSubtitle(String videoPath, String basePath, int generation) async {
     final query = videoPath.split('\\').last.split('/').last.replaceAll(RegExp(r'\.[^.]+$'), '');
     if (query.isEmpty) return;
     try {
       final results = await _fetchOpenSubtitles(query);
-      if (results.isEmpty) return;
+      if (!mounted || generation != _subtitleLoadGeneration || results.isEmpty) return;
       final top = results.first;
       final url = top['url'];
       if (url == null || url.isEmpty) return;
       final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
-      if (res.statusCode != 200) return;
+      if (!mounted || generation != _subtitleLoadGeneration || res.statusCode != 200) return;
       final raw = decodeSubtitleBytes(res.bodyBytes);
       final parsed = parseSubtitleContent(raw, filePath: '$basePath.srt');
       if (parsed.isEmpty) return;
       final srtPath = '$basePath.srt';
       try {
-        File(srtPath).writeAsStringSync(raw);
+        await File(srtPath).writeAsString(raw);
       } catch (_) {}
-      if (!mounted) return;
+      if (!mounted || generation != _subtitleLoadGeneration) return;
       _activateSubtitles(parsed, srtPath);
     } catch (_) {}
   }
@@ -1841,13 +1714,10 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   }
 
   String get _activeSubtitle {
+    if (!_subtitleOn || _subtitleIndex.isEmpty) return '';
     final rawPos = _controller?.value.position;
     if (rawPos == null) return '';
-    final pos = rawPos - _subtitleOffset;
-    for (final s in _subtitles) {
-      if (pos >= s.start && pos <= s.end) return s.text;
-    }
-    return '';
+    return _subtitleIndex.activeTextAt(rawPos, offset: _subtitleOffset);
   }
 
   void _showSubtitleSyncSheet() {
@@ -1860,14 +1730,14 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
         builder: (ctx, setDlg) => SubtitleSyncControlsSheet(
           offset: _subtitleOffset,
           onNudge: (deltaSec) {
-            setState(() {
-              final nextMs = (_subtitleOffset.inMilliseconds + (deltaSec * 1000).round()).clamp(-15000, 15000);
-              _subtitleOffset = Duration(milliseconds: nextMs);
-            });
+            final nextMs = (_subtitleOffset.inMilliseconds + (deltaSec * 1000).round()).clamp(-15000, 15000);
+            _subtitleOffset = Duration(milliseconds: nextMs);
+            _refreshActiveSubtitle();
             setDlg(() {});
           },
           onReset: () {
-            setState(() => _subtitleOffset = Duration.zero);
+            _subtitleOffset = Duration.zero;
+            _refreshActiveSubtitle();
             setDlg(() {});
           },
         ),
@@ -1928,6 +1798,8 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                 activeColor: const Color(0xFF818CF8),
                 onChanged: (v) {
                   setState(() => _subtitleOn = v ?? false);
+                  _refreshActiveSubtitle();
+                  _syncSubtitleTimer();
                   setDlg(() {});
                 },
               ),
@@ -1940,6 +1812,8 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                   activeColor: const Color(0xFF818CF8),
                   onChanged: (v) {
                     setState(() => _subtitleOn = v ?? false);
+                    _refreshActiveSubtitle();
+                    _syncSubtitleTimer();
                     setDlg(() {});
                   },
                 ),
@@ -2261,7 +2135,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
         final base = _currentFile()?.replaceAll(RegExp(r'\.[^.]+$'), '.srt') ?? '';
         if (base.isNotEmpty) {
           try {
-            File(base).writeAsStringSync(raw);
+            await File(base).writeAsString(raw);
           } catch (_) {}
           _activateSubtitles(parsed, base);
         } else {
@@ -2345,7 +2219,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
 
   Paint? _subBgPaint() => _subBg ? (Paint()..color = Colors.black54) : null;
 
-  Widget _buildStyledSubtitle() {
+  Widget _buildStyledSubtitle(String text) {
     final textStyle = TextStyle(
       color: _subColor,
       fontSize: _subFontSize,
@@ -2356,7 +2230,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       background: _subBgPaint(),
     );
     return Text(
-      _activeSubtitle,
+      text,
       textAlign: _subAlign,
       style: textStyle,
     );
@@ -2585,16 +2459,6 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                 'Aspect ratio: ${_modeLabels[_modes.indexOf(_dimensionMode)]}',
                 () {
                   _cycleDim();
-                  setDlg(() {});
-                },
-              ),
-              _settingsTile(
-                Icons.memory_rounded,
-                'Video decoder: ${_hwDecoder ? 'Hardware (MediaCodec)' : 'Compatibility Mode'}',
-                () {
-                  setState(() => _hwDecoder = !_hwDecoder);
-                  _saveVideoPref('video_hw_decoder', _hwDecoder);
-                  _toast('Decoder preference updated');
                   setDlg(() {});
                 },
               ),

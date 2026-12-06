@@ -1,0 +1,26 @@
+{
+  "input": "harbour-timetable.xhtml",
+  "language": "en",
+  "scope": "chapter",
+  "modes": {
+    "mainText": {
+      "orderedSourceIds": ["heading", "outbound", "return", "fares"],
+      "omittedSourceIds": ["nav", "related", "footer"],
+      "spokenBlocks": [
+        {"id": "heading", "text": "Harbour timetable"},
+        {"id": "outbound", "text": "The morning ferry leaves from Pier Four."},
+        {"id": "return", "text": "The return ferry arrives at noon."},
+        {"id": "fares", "text": "Fares. Route: Island. Fare: 8 credits."}
+      ]
+    },
+    "verbatim": {
+      "orderedSourceIds": ["nav", "heading", "outbound", "related", "return", "fares", "footer"],
+      "omittedSourceIds": []
+    }
+  },
+  "listenerQuestions": [
+    {"sourceId": "outbound", "question": "Which pier does the morning ferry leave from?", "answer": "Pier Four"},
+    {"sourceId": "return", "question": "When does the return ferry arrive?", "answer": "noon"},
+    {"sourceId": "fares", "question": "What is the fare for the Island route?", "answer": "8 credits"}
+  ]
+}

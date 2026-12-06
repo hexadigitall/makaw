@@ -161,6 +161,8 @@ class VideoPlayerService extends ChangeNotifier {
   }
 
   final Map<String, Map<String, int>> _resumeData = {};
+  bool _resumeDirty = false;
+  Timer? _resumeFlushTimer;
 
   String? _activeVideoPath;
   String? get activeVideoPath => _activeVideoPath;
@@ -232,6 +234,7 @@ class VideoPlayerService extends ChangeNotifier {
         onStopPlayback!();
       } catch (_) {}
     }
+    unawaited(flushPendingResume());
     _activeVideoPath = null;
     _activeVideoTitle = null;
     _isVideoPlaying = false;
@@ -350,25 +353,72 @@ class VideoPlayerService extends ChangeNotifier {
     );
   }
 
-  void saveResume(String filePath, int positionMs, int durationMs) {
+  void saveResume(
+    String filePath,
+    int positionMs,
+    int durationMs, {
+    bool flush = true,
+    bool notify = true,
+  }) {
     if (FileExclusionFilter.isPrivateManagedPath(filePath)) return;
     MediaFreshnessTracker.instance.markOpened(filePath);
     if (positionMs <= 0) return;
+    final existing = _resumeData[filePath];
+    final wasFirst = existing == null;
+    if (!flush &&
+        existing != null &&
+        existing['dur'] == durationMs &&
+        ((existing['pos'] ?? 0) - positionMs).abs() < 1500) {
+      return;
+    }
     _resumeData[filePath] = {
       'pos': positionMs,
       'dur': durationMs,
       'ts': DateTime.now().millisecondsSinceEpoch,
     };
     _invalidateLastInProgressCache();
-    _saveResumePositions();
-    notifyListeners();
+    if (flush) {
+      _resumeFlushTimer?.cancel();
+      _resumeFlushTimer = null;
+      _resumeDirty = false;
+      unawaited(_saveResumePositions());
+    } else {
+      _resumeDirty = true;
+      if (_resumeFlushTimer?.isActive != true) {
+        _resumeFlushTimer = Timer(const Duration(seconds: 15), () {
+          flushPendingResume();
+        });
+      }
+    }
+    if (notify || wasFirst) {
+      notifyListeners();
+    }
+  }
+
+  /// Persists any debounced resume progress updates immediately.
+  Future<void> flushPendingResume() async {
+    _resumeFlushTimer?.cancel();
+    _resumeFlushTimer = null;
+    if (!_resumeDirty) return;
+    _resumeDirty = false;
+    await _saveResumePositions();
   }
 
   void clearResume(String filePath) {
+    _resumeFlushTimer?.cancel();
+    _resumeFlushTimer = null;
+    _resumeDirty = false;
     _resumeData.remove(filePath);
     _invalidateLastInProgressCache();
-    _saveResumePositions();
+    unawaited(_saveResumePositions());
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _resumeFlushTimer?.cancel();
+    _resumeFlushTimer = null;
+    super.dispose();
   }
 
   Future<void> reconcileIfDirty({List<String>? scanRootsOverride}) async {
@@ -729,6 +779,9 @@ class VideoPlayerService extends ChangeNotifier {
   }
 
   Future<void> _saveResumePositions() async {
+    _resumeFlushTimer?.cancel();
+    _resumeFlushTimer = null;
+    _resumeDirty = false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('video_resume', jsonEncode(_resumeData));
   }

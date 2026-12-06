@@ -9,6 +9,7 @@ import '../../../../core/services/text_action_service.dart';
 import '../../../../core/ui/in_app_browser_sheet.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../../ai/presentation/widgets/ai_markdown_view.dart';
+import '../../../documents/application/document_narration_extractor.dart';
 import '../../../documents/data/services/document_state_service.dart';
 import '../../../documents/domain/document_reader_contract.dart';
 
@@ -230,8 +231,18 @@ class _TextViewerPageState extends State<TextViewerPage> {
             icon: const Icon(Icons.headphones_rounded, color: Colors.white, size: 20),
             onPressed: _content == null
                 ? null
-                : () => showReadAloudDialog(context, _content!),
-            tooltip: 'Listen (Read Aloud)',
+                : () {
+                    final doc = _content!;
+                    showStructuredReadAloudDialog(
+                      context,
+                      planBuilder: (mode) =>
+                          DocumentNarrationExtractor.extractFromPlainText(
+                        doc,
+                        mode: mode,
+                      ),
+                    );
+                  },
+            tooltip: 'Listen to main text',
           ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.tune_rounded, color: Colors.white, size: 20),
