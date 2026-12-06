@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -17,6 +16,7 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../application/media_extraction_service.dart';
+import '../../application/online_subtitle_service.dart';
 import '../../application/subtitle_cue_index.dart';
 import '../../application/tvmaze_catalog_service.dart';
 import '../../application/video_library_organizer.dart';
@@ -2160,26 +2160,30 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   }
 
   Future<void> _autoSearchSubtitle(String videoPath, String basePath, int generation) async {
-    final query = videoPath.split('\\').last.split('/').last.replaceAll(RegExp(r'\.[^.]+$'), '');
+    if (OnlineSubtitleService.isBlockedQuery(videoPath)) return;
+    final rawName = videoPath.split('\\').last.split('/').last;
+    final query = OnlineSubtitleService.suggestSearchQuery(rawName);
     if (query.isEmpty) return;
+    final subService = OnlineSubtitleService();
     try {
-      final results = await _fetchOpenSubtitles(query);
+      final results = await subService.search(query);
       if (!mounted || generation != _subtitleLoadGeneration || results.isEmpty) return;
-      final top = results.first;
-      final url = top['url'];
-      if (url == null || url.isEmpty) return;
-      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
-      if (!mounted || generation != _subtitleLoadGeneration || res.statusCode != 200) return;
-      final raw = decodeSubtitleBytes(res.bodyBytes);
-      final parsed = parseSubtitleContent(raw, filePath: '$basePath.srt');
-      if (parsed.isEmpty) return;
-      final srtPath = '$basePath.srt';
-      try {
-        await File(srtPath).writeAsString(raw);
-      } catch (_) {}
-      if (!mounted || generation != _subtitleLoadGeneration) return;
-      _activateSubtitles(parsed, srtPath);
-    } catch (_) {}
+      for (final candidate in results.take(3)) {
+        final dl = await subService.downloadAndParse(candidate.downloadUrl);
+        if (!mounted || generation != _subtitleLoadGeneration) return;
+        if (dl.error != null || dl.cues.isEmpty) continue;
+        final srtPath = '$basePath.srt';
+        try {
+          await File(srtPath).writeAsString(dl.rawText);
+        } catch (_) {}
+        if (!mounted || generation != _subtitleLoadGeneration) return;
+        _activateSubtitles(dl.cues, srtPath);
+        return;
+      }
+    } catch (_) {
+    } finally {
+      subService.close();
+    }
   }
 
   /// Persist the currently-loaded subtitles into the Subtitles manager so they
@@ -2452,12 +2456,13 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   }
 
   void _showDownloadPage() {
-    final defaultQuery = _currentFile()?.split('\\').last.split('/').last.replaceAll(RegExp(r'\.[^.]+$'), '') ?? '';
+    final rawName = _currentFile()?.split('\\').last.split('/').last ?? '';
+    final defaultQuery = OnlineSubtitleService.suggestSearchQuery(rawName);
     final queryCtrl = TextEditingController(text: defaultQuery);
     String selectedLang = 'English';
     final langs = ['English', 'All', 'Arabic', 'Bengali', 'Chinese', 'Dutch', 'French', 'German', 'Greek', 'Hebrew', 'Hindi', 'Indonesian', 'Italian', 'Japanese', 'Korean', 'Persian', 'Polish', 'Portuguese', 'Romanian', 'Russian', 'Spanish', 'Swedish', 'Thai', 'Turkish', 'Ukrainian', 'Vietnamese'];
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF1A1A2E),
       isScrollControlled: true,
@@ -2479,7 +2484,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                   children: [
                     IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(ctx)),
                     const SizedBox(width: 8),
-                    const Expanded(child: Text('Search subtitles from\nopensubtitles.org', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold))),
+                    const Expanded(child: Text('Search Online Subtitles', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold))),
                   ],
                 ),
               ),
@@ -2547,17 +2552,21 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
         ),
       ),
       ),
-    );
+    ).whenComplete(queryCtrl.dispose);
   }
 
-  void _showSearchResults(String query, String lang) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF1A1A2E),
-      isScrollControlled: true,
-      builder: (ctx) {
-        String? selectedUrl;
-        return StatefulBuilder(
+  Future<void> _showSearchResults(String query, String lang) async {
+    final subService = OnlineSubtitleService();
+    final searchFuture = subService.search(query, language: lang);
+    String? selectedUrl;
+    bool isDownloading = false;
+
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: const Color(0xFF1A1A2E),
+        isScrollControlled: true,
+        builder: (ctx) => StatefulBuilder(
           builder: (ctx, setDlg) => DraggableScrollableSheet(
             expand: false,
             initialChildSize: 0.75,
@@ -2569,33 +2578,77 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                   padding: const EdgeInsets.fromLTRB(4, 8, 12, 4),
                   child: Row(
                     children: [
-                      IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(ctx)),
+                      IconButton(
+                        icon: const Icon(Icons.arrow_back, color: Colors.white),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
                       const SizedBox(width: 8),
-                      Expanded(child: Text('Results for "$query"', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis)),
+                      Expanded(
+                        child: Text(
+                          'Results for "$query"',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
                 ),
                 const Divider(color: Color(0xFF2D3748), height: 1),
                 Expanded(
-                  child: FutureBuilder<List<Map<String, String>>>(
-                    future: _fetchOpenSubtitles(query, lang),
+                  child: FutureBuilder<List<OnlineSubtitleCandidate>>(
+                    future: searchFuture,
                     builder: (_, snap) {
                       if (snap.connectionState == ConnectionState.waiting) {
-                        return const Center(child: CircularProgressIndicator(color: Color(0xFF818CF8)));
+                        return const Center(
+                          child: CircularProgressIndicator(color: Color(0xFF818CF8)),
+                        );
                       }
                       if (snap.hasError || snap.data == null || snap.data!.isEmpty) {
-                        return const Center(child: Text('No results found', style: TextStyle(color: Colors.white54)));
+                        return const Center(
+                          child: Text(
+                            'No results found. Try simplifying title or switching Language to All.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white54),
+                          ),
+                        );
                       }
                       return ListView(
                         controller: sc,
-                        children: snap.data!.map((entry) => RadioListTile<String>(
-                          title: Text(entry['lang'] ?? '', style: const TextStyle(color: Colors.white, fontSize: 13)),
-                          subtitle: Text(entry['downloads'] ?? '', style: const TextStyle(color: Colors.white54, fontSize: 11)),
-                          value: entry['url'] ?? '',
-                          groupValue: selectedUrl,
-                          activeColor: const Color(0xFF818CF8),
-                          onChanged: (v) { selectedUrl = v; setDlg(() {}); },
-                        )).toList(),
+                        children: snap.data!
+                            .map(
+                              (entry) => RadioListTile<String>(
+                                title: Text(
+                                  entry.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${entry.languageLabel} • ${entry.source}',
+                                  style: const TextStyle(
+                                    color: Colors.white54,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                                value: entry.downloadUrl,
+                                groupValue: selectedUrl,
+                                activeColor: const Color(0xFF818CF8),
+                                onChanged: isDownloading
+                                    ? null
+                                    : (v) {
+                                        selectedUrl = v;
+                                        setDlg(() {});
+                                      },
+                              ),
+                            )
+                            .toList(),
                       );
                     },
                   ),
@@ -2606,115 +2659,90 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                   child: SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
-                      onPressed: selectedUrl == null ? null : () => _downloadAndApplySubtitle(selectedUrl!, ctx),
-                      icon: const Icon(Icons.download, size: 18),
-                      label: const Text('Download', style: TextStyle(fontSize: 14)),
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF818CF8), foregroundColor: Colors.black),
+                      onPressed: (selectedUrl == null || isDownloading)
+                          ? null
+                          : () {
+                              isDownloading = true;
+                              setDlg(() {});
+                              unawaited(
+                                _downloadAndApplySubtitle(
+                                  subService,
+                                  selectedUrl!,
+                                  ctx,
+                                  onDone: () {
+                                    if (ctx.mounted) {
+                                      setDlg(() => isDownloading = false);
+                                    }
+                                  },
+                                ),
+                              );
+                            },
+                      icon: isDownloading
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.black,
+                              ),
+                            )
+                          : const Icon(Icons.download, size: 18),
+                      label: Text(
+                        isDownloading ? 'Downloading...' : 'Download',
+                        style: const TextStyle(fontSize: 14),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF818CF8),
+                        foregroundColor: Colors.black,
+                      ),
                     ),
                   ),
                 ),
               ],
             ),
           ),
+        ),
+      );
+    } finally {
+      subService.close();
+    }
+  }
+
+  Future<void> _downloadAndApplySubtitle(
+    OnlineSubtitleService subService,
+    String url,
+    BuildContext sheetCtx, {
+    required VoidCallback onDone,
+  }) async {
+    final res = await subService.downloadAndParse(url);
+    if (res.error != null || res.cues.isEmpty) {
+      onDone();
+      if (mounted) {
+        MakawToast.error(
+          context,
+          res.error ?? 'Downloaded file had no readable subtitle cues',
         );
-      },
-    );
-  }
-
-  void _downloadAndApplySubtitle(String url, BuildContext sheetCtx) async {
-    try {
-      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
-      if (res.statusCode == 200) {
-        final raw = decodeSubtitleBytes(res.bodyBytes);
-        final parsed = parseSubtitleContent(raw, filePath: url);
-        if (parsed.isEmpty || !mounted) {
-          if (sheetCtx.mounted) Navigator.pop(sheetCtx);
-          MakawToast.error(context, 'Downloaded file had no readable subtitle cues');
-          return;
-        }
-        final base = _currentFile()?.replaceAll(RegExp(r'\.[^.]+$'), '.srt') ?? '';
-        if (base.isNotEmpty) {
-          try {
-            await File(base).writeAsString(raw);
-          } catch (_) {}
-          _activateSubtitles(parsed, base);
-        } else {
-          _activateSubtitles(parsed, 'Downloaded Subtitle');
-        }
-        if (sheetCtx.mounted) Navigator.pop(sheetCtx);
-        if (mounted) MakawToast.success(context, 'Subtitle downloaded (${parsed.length} lines)', title: 'Subtitles Active');
-      } else {
-        if (sheetCtx.mounted) Navigator.pop(sheetCtx);
-        if (mounted) MakawToast.error(context, 'Subtitle server returned HTTP ${res.statusCode}');
       }
-    } catch (_) {
-      if (sheetCtx.mounted) Navigator.pop(sheetCtx);
-      if (mounted) MakawToast.error(context, 'Could not download subtitle');
+      return;
     }
-  }
 
-  Future<List<Map<String, String>>> _fetchOpenSubtitles(String query, [String lang = 'English']) async {
-    final results = <Map<String, String>>[];
-    final cleanQuery = query
-        .replaceAll(RegExp(r'[\.\-_]+'), ' ')
-        .replaceAll(RegExp(r'\b(1080p|720p|2160p|4k|x264|x265|hevc|bluray|webrip|web-dl|hdrip|brrip|aac)\b', caseSensitive: false), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    try {
-      final encoded = Uri.encodeComponent(cleanQuery.isNotEmpty ? cleanQuery : query);
-      final langSlug = lang == 'All' ? '' : '/sublanguageid-eng';
-      final res = await http.get(
-        Uri.parse('https://rest.opensubtitles.org/search$langSlug/query-$encoded'),
-        headers: {'User-Agent': 'TemporaryUserAgent', 'X-User-Agent': 'TemporaryUserAgent'},
-      ).timeout(const Duration(seconds: 12));
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body) as List;
-        for (final item in data.take(25)) {
-          final subUrl = item['SubDownloadLink'] as String?;
-          if (subUrl == null) continue;
-          final langName = item['LanguageName']?.toString() ?? 'Unknown';
-          if (lang != 'All' && langName.toLowerCase() != lang.toLowerCase()) continue;
-          results.add({
-            'lang': '$langName (${item['SubFormat'] ?? 'srt'}) · ${item['MovieName'] ?? ''}',
-            'downloads': 'Downloads: ${item['SubDownloadsCnt'] ?? '?'}',
-            'url': subUrl,
-          });
-        }
-      }
-    } catch (_) {}
-    if (results.isEmpty) {
+    final base = _currentFile()?.replaceAll(RegExp(r'\.[^.]+$'), '.srt') ?? '';
+    if (base.isNotEmpty) {
       try {
-        final encoded = Uri.encodeComponent(query.replaceAll(RegExp(r'\s*\(\d{4}\).*'), ''));
-        final res = await http.get(
-          Uri.parse('https://yifysubtitles.org/api/search?query=$encoded'),
-        ).timeout(const Duration(seconds: 10));
-        if (res.statusCode == 200) {
-          final data = jsonDecode(res.body);
-          final movies = data['movies'] as List? ?? [];
-          if (movies.isNotEmpty) {
-            final imdb = movies.first['imdb_id'] as String?;
-            if (imdb != null) {
-              final subRes = await http.get(
-                Uri.parse('https://yifysubtitles.org/api/subtitles/$imdb'),
-              ).timeout(const Duration(seconds: 10));
-              if (subRes.statusCode == 200) {
-                final subs = jsonDecode(subRes.body)['subtitles'] as List? ?? [];
-                for (final s in subs.take(20)) {
-                  final url = s['url'] as String?;
-                  if (url == null) continue;
-                  results.add({
-                    'lang': '${s['language'] ?? '?'} (English)',
-                    'downloads': 'Rating: ${s['rating'] ?? '?'}',
-                    'url': 'https://yifysubtitles.org$url',
-                  });
-                }
-              }
-            }
-          }
-        }
+        await File(base).writeAsString(res.rawText);
       } catch (_) {}
+      if (mounted) _activateSubtitles(res.cues, base);
+    } else if (mounted) {
+      _activateSubtitles(res.cues, 'Downloaded Subtitle');
     }
-    return results;
+    if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+    if (mounted) {
+      MakawToast.success(
+        context,
+        'Subtitle downloaded (${res.cues.length} lines)',
+        title: 'Subtitles Active',
+      );
+    }
   }
 
   Paint? _subBgPaint() => _subBg ? (Paint()..color = Colors.black54) : null;

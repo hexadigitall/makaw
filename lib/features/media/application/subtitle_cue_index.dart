@@ -33,6 +33,25 @@ String decodeSubtitleBytes(List<int> bytes) {
     try {
       payload = GZipDecoder().decodeBytes(bytes);
     } catch (_) {}
+  } else if (bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4B) {
+    // Auto-extract .zip archives containing .srt / .vtt / .ass / .ssa / .sub.
+    try {
+      final archive = ZipDecoder().decodeBytes(bytes);
+      const exts = ['.srt', '.vtt', '.ass', '.ssa', '.sub'];
+      ArchiveFile? picked;
+      for (final file in archive.files) {
+        if (!file.isFile) continue;
+        final lower = file.name.toLowerCase();
+        if (exts.any((ext) => lower.endsWith(ext))) {
+          picked = file;
+          break;
+        }
+        picked ??= (file.size > 0 ? file : null);
+      }
+      if (picked != null && picked.size > 0) {
+        payload = picked.content;
+      }
+    } catch (_) {}
   }
   if (payload.length >= 2 && payload[0] == 0xFF && payload[1] == 0xFE) {
     final u = <int>[];

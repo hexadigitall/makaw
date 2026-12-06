@@ -2,9 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:makaw/features/media/application/online_subtitle_service.dart';
+import 'package:makaw/features/media/application/subtitle_cue_index.dart';
 import 'package:makaw/features/media/application/tvmaze_catalog_service.dart';
 import 'package:makaw/features/media/application/video_series_continuity.dart';
 import 'package:makaw/features/media/domain/entities/video_file_info.dart';
@@ -325,6 +328,186 @@ void main() {
       expect(reloaded, hasLength(1));
       expect(reloaded.first.label, 'My Source');
       expect(reloaded.first.urlTemplate, created.urlTemplate);
+    });
+  });
+
+  group('Online Subtitle Search & Download Fix', () {
+    test('parseQuery & suggestSearchQuery clean noisy release filenames cleanly', () {
+      final ep = OnlineSubtitleService.parseQuery(
+        'SWAT.Exiles.S01E03.720p.WEB-DL.x265.(SampleHost.com).mp4',
+      );
+      expect(ep.cleanTitle, 'SWAT Exiles');
+      expect(ep.season, 1);
+      expect(ep.episode, 3);
+      expect(ep.isEpisode, isTrue);
+      expect(
+        OnlineSubtitleService.suggestSearchQuery(
+          'SWAT.Exiles.S01E03.720p.WEB-DL.x265.(SampleHost.com).mp4',
+        ),
+        'SWAT Exiles S01E03',
+      );
+
+      final movie = OnlineSubtitleService.parseQuery(
+        'Inception.2010.1080p.BluRay.(MediaMirror.tv).mkv',
+      );
+      expect(movie.cleanTitle, 'Inception');
+      expect(movie.year, 2010);
+      expect(movie.isEpisode, isFalse);
+      expect(
+        OnlineSubtitleService.suggestSearchQuery(
+          'Inception.2010.1080p.BluRay.(MediaMirror.tv).mkv',
+        ),
+        'Inception 2010',
+      );
+    });
+
+    test('isBlockedQuery rejects Private, Incognito, and credential tokens', () {
+      expect(OnlineSubtitleService.isBlockedQuery(''), isTrue);
+      expect(OnlineSubtitleService.isBlockedQuery('Incognito Clip'), isTrue);
+      expect(OnlineSubtitleService.isBlockedQuery('.makaw_private_downloads video'), isTrue);
+      expect(OnlineSubtitleService.isBlockedQuery('api.env secrets'), isTrue);
+      expect(OnlineSubtitleService.isBlockedQuery('Dark S01E01'), isFalse);
+    });
+
+    test('search resolves IMDb suggest & TVMaze fallback then filters OpenSubtitles v3', () async {
+      final svc = OnlineSubtitleService(
+        client: MockClient((req) async {
+          final url = req.url.toString();
+          if (url.contains('v3.sg.media-imdb.com/suggestion/x/swat')) {
+            return http.Response(
+              jsonEncode({
+                'd': [
+                  {'id': 'tt36984433', 'l': 'S.W.A.T. Exiles', 'qid': 'tvSeries'},
+                ],
+              }),
+              200,
+            );
+          }
+          if (url.contains('v3.sg.media-imdb.com/suggestion/x/dark')) {
+            return http.Response(jsonEncode({'d': []}), 200);
+          }
+          if (url.contains('api.tvmaze.com/singlesearch/shows')) {
+            return http.Response(
+              jsonEncode({
+                'name': 'Dark',
+                'externals': {'imdb': 'tt5753856'},
+              }),
+              200,
+            );
+          }
+          if (url.contains('/subtitles/series/tt36984433:1:3.json')) {
+            return http.Response(
+              jsonEncode({
+                'subtitles': [
+                  {
+                    'id': '1',
+                    'url': 'https://subs5.strem.io/en/file/1',
+                    'lang': 'eng',
+                    'SubEncoding': 'UTF-8',
+                    'subtitleFileName': 'SWAT.Exiles.S01E03.srt',
+                  },
+                  {
+                    'id': '2',
+                    'url': 'https://subs5.strem.io/fr/file/2',
+                    'lang': 'fre',
+                    'SubEncoding': 'UTF-8',
+                    'subtitleFileName': 'SWAT.Exiles.S01E03.fr.srt',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (url.contains('/subtitles/series/tt5753856:1:1.json')) {
+            return http.Response(
+              jsonEncode({
+                'subtitles': [
+                  {
+                    'id': '3',
+                    'url': 'https://subs5.strem.io/en/file/3',
+                    'lang': 'eng',
+                    'SubEncoding': 'UTF-8',
+                    'subtitleFileName': 'Dark.S01E01.srt',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      addTearDown(svc.close);
+
+      final engOnly = await svc.search('SWAT Exiles S01E03', language: 'English');
+      expect(engOnly, hasLength(1));
+      expect(engOnly.first.languageCode, 'eng');
+
+      final allLangs = await svc.search('SWAT Exiles S01E03', language: 'All');
+      expect(allLangs, hasLength(2));
+
+      final tvmazeFallback = await svc.search('Dark S01E01', language: 'English');
+      expect(tvmazeFallback, hasLength(1));
+      expect(tvmazeFallback.first.title, 'Dark.S01E01.srt');
+    });
+
+    test('downloadAndParse supports plain, .gz, and .zip SRTs while rejecting HTML CAPTCHA', () async {
+      const sampleSrt = '1\n00:00:01,000 --> 00:00:03,000\nHello world\n';
+      final gzBytes = GZipEncoder().encode(utf8.encode(sampleSrt));
+      final zipArchive = Archive()
+        ..addFile(ArchiveFile('subtitle.srt', sampleSrt.length, utf8.encode(sampleSrt)));
+      final zipBytes = ZipEncoder().encode(zipArchive);
+
+      final svc = OnlineSubtitleService(
+        client: MockClient((req) async {
+          switch (req.url.path) {
+            case '/plain.srt':
+              return http.Response(sampleSrt, 200);
+            case '/sub.gz':
+              return http.Response.bytes(gzBytes, 200);
+            case '/sub.zip':
+              return http.Response.bytes(zipBytes, 200);
+            case '/captcha':
+              return http.Response(
+                '<!DOCTYPE html><html><body>Verify you are human</body></html>',
+                200,
+                headers: {'content-type': 'text/html; charset=UTF-8'},
+              );
+            default:
+              return http.Response('Not found', 404);
+          }
+        }),
+      );
+      addTearDown(svc.close);
+
+      // Verify decodeSubtitleBytes handles .zip directly.
+      expect(decodeSubtitleBytes(zipBytes), sampleSrt);
+
+      final plain = await svc.downloadAndParse('https://subs.example.org/plain.srt');
+      expect(plain.error, isNull);
+      expect(plain.cues, hasLength(1));
+      expect(plain.cues.first.text, 'Hello world');
+
+      final gz = await svc.downloadAndParse('https://subs.example.org/sub.gz');
+      expect(gz.error, isNull);
+      expect(gz.cues, hasLength(1));
+
+      final zip = await svc.downloadAndParse('https://subs.example.org/sub.zip');
+      expect(zip.error, isNull);
+      expect(zip.cues, hasLength(1));
+
+      final html = await svc.downloadAndParse('https://subs.example.org/captcha');
+      expect(html.cues, isEmpty);
+      expect(html.error, contains('HTML page'));
+    });
+
+    test('video_player_page wires OnlineSubtitleService and removes legacy broken CAPTCHA endpoints', () {
+      final videoPage =
+          File('lib/features/media/presentation/pages/video_player_page.dart')
+              .readAsStringSync();
+      expect(videoPage, contains('OnlineSubtitleService'));
+      expect(videoPage, isNot(contains('rest.opensubtitles.org')));
+      expect(videoPage, isNot(contains('yifysubtitles.org')));
     });
   });
 }
