@@ -203,7 +203,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Raw settings'));
       await tester.pump();
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 40; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          if (find.text('sample.key').evaluate().isNotEmpty) break;
+        }
+      });
       await tester.pumpAndSettle();
 
       expect(find.text('sample.key'), findsOneWidget);
@@ -213,7 +218,16 @@ void main() {
       expect(find.text('Delete setting?'), findsOneWidget);
       await tester.tap(find.text('Delete'));
       await tester.pump();
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 40; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          final current = await SettingsService.getString('sample.key');
+          if (current == null) {
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+            break;
+          }
+        }
+      });
       await tester.pumpAndSettle();
 
       expect(find.text('sample.key'), findsNothing);
