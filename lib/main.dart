@@ -42,6 +42,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
 import 'features/browser/application/browser_navigation_policy.dart';
 import 'features/browser/application/browser_viewport_policy.dart';
+import 'features/browser/application/password_fill_policy.dart';
 import 'features/browser/data/services/content_blocker_service.dart';
 import 'features/browser/presentation/providers/download_service.dart';
 import 'core/services/update_service.dart';
@@ -5421,6 +5422,11 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                       Navigator.of(ctx).pop();
                       _showBookmarksDialog();
                     }),
+                    if (!_isBrowserNewTab)
+                      _ellipsisItem(Icons.key_rounded, 'Fill / Save Password', () {
+                        Navigator.of(ctx).pop();
+                        _showOriginPasswordSheet();
+                      }),
                     _ellipsisItem(Icons.recent_actors, 'Recent Tabs', () { Navigator.of(ctx).pop(); _showRecentTabs(); }),
                     _ellipsisItem(Icons.share, 'Share', () {
                       final url = _activeTab.url;
@@ -5598,6 +5604,232 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         );
       },
     );
+  }
+
+  Future<void> _showOriginPasswordSheet() async {
+    final url = _activeTab.url.trim();
+    final isIncognito = _isIncognitoActive;
+    final eligible = PasswordFillPolicy.isEligibleHttpsOrigin(url);
+    final host = PasswordFillPolicy.canonicalOriginHost(url);
+    final hasPin = await passwordService.hasPin();
+    var neverSave = eligible ? await passwordService.isNeverSaveOrigin(url) : false;
+    var entries = (eligible && passwordService.isUnlocked)
+        ? await passwordService.getForVerifiedHttpsOrigin(url)
+        : <PasswordEntry>[];
+
+    if (!mounted) return;
+    final pinCtrl = TextEditingController();
+    final userCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    var showSaveForm = false;
+    String? errorMsg;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: MakawColors.of(context).surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final c = MakawColors.of(sheetCtx);
+          final bottomInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(16, 14, 16, bottomInset + 16),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.key_rounded, color: c.accent, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            host != null ? 'Passwords for $host' : 'Origin Password Vault',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(builder: (_) => const PasswordsPage()),
+                            );
+                          },
+                          child: const Text('Vault'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (!eligible) ...[
+                      Text(
+                        'Password autofill is only enabled on verified HTTPS sites.',
+                        style: TextStyle(color: c.textMuted, fontSize: 13),
+                      ),
+                    ] else if (passwordService.isLocked) ...[
+                      if (!hasPin) ...[
+                        Text(
+                          'Set a Master PIN in Password Vault before storing or filling logins.',
+                          style: TextStyle(color: c.textMuted, fontSize: 13),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(builder: (_) => const PasswordsPage()),
+                            );
+                          },
+                          child: const Text('Open Password Vault'),
+                        ),
+                      ] else ...[
+                        Text(
+                          'Enter Master PIN to view saved credentials for $host.',
+                          style: TextStyle(color: c.textMuted, fontSize: 13),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: pinCtrl,
+                          obscureText: true,
+                          keyboardType: TextInputType.number,
+                          style: TextStyle(color: c.textPrimary),
+                          decoration: InputDecoration(
+                            labelText: 'Master PIN',
+                            errorText: errorMsg,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton(
+                          onPressed: () async {
+                            final ok = await passwordService.unlockWithPin(pinCtrl.text);
+                            if (!ok) {
+                              setSheetState(() => errorMsg = 'Incorrect PIN');
+                              return;
+                            }
+                            final loaded = await passwordService.getForVerifiedHttpsOrigin(url);
+                            setSheetState(() {
+                              errorMsg = null;
+                              entries = loaded;
+                            });
+                          },
+                          child: const Text('Unlock'),
+                        ),
+                      ],
+                    ] else ...[
+                      if (entries.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            'No saved credentials for $host.',
+                            style: TextStyle(color: c.textMuted, fontSize: 13),
+                          ),
+                        )
+                      else
+                        for (final e in entries)
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.person_outline_rounded, color: c.accent),
+                            title: Text(e.username, style: TextStyle(color: c.textPrimary, fontWeight: FontWeight.w600)),
+                            subtitle: Text('Tap to fill on $host', style: TextStyle(color: c.textMuted, fontSize: 11.5)),
+                            trailing: const Icon(Icons.input_rounded, size: 18),
+                            onTap: () async {
+                              final ctrl = _activeWebview;
+                              Navigator.of(ctx).pop();
+                              if (ctrl != null) {
+                                await ctrl.evaluateJavascript(
+                                  source: PasswordFillPolicy.buildUserInitiatedFillScript(
+                                    username: e.username,
+                                    password: e.password,
+                                  ),
+                                );
+                                _showToast('Filled credentials for $host');
+                              }
+                            },
+                          ),
+                      const Divider(height: 16),
+                      if (isIncognito)
+                        Text(
+                          'Saving passwords is disabled in Incognito',
+                          style: TextStyle(color: c.textMuted, fontSize: 12.5),
+                        )
+                      else ...[
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text('Never save for $host', style: TextStyle(color: c.textPrimary, fontSize: 13.5)),
+                          value: neverSave,
+                          onChanged: (v) async {
+                            if (v) {
+                              await passwordService.addNeverSaveOrigin(url);
+                            } else {
+                              await passwordService.removeNeverSaveOrigin(url);
+                            }
+                            setSheetState(() => neverSave = v);
+                          },
+                        ),
+                        if (!neverSave) ...[
+                          TextButton.icon(
+                            onPressed: () => setSheetState(() => showSaveForm = !showSaveForm),
+                            icon: Icon(showSaveForm ? Icons.expand_less : Icons.add_rounded, size: 18),
+                            label: Text('Save login for $host'),
+                          ),
+                          if (showSaveForm) ...[
+                            TextField(
+                              controller: userCtrl,
+                              style: TextStyle(color: c.textPrimary),
+                              decoration: const InputDecoration(labelText: 'Username / Email', isDense: true),
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: passCtrl,
+                              obscureText: true,
+                              style: TextStyle(color: c.textPrimary),
+                              decoration: const InputDecoration(labelText: 'Password', isDense: true),
+                            ),
+                            const SizedBox(height: 10),
+                            FilledButton(
+                              onPressed: () async {
+                                final u = userCtrl.text.trim();
+                                final pVal = passCtrl.text;
+                                if (u.isEmpty || pVal.isEmpty) {
+                                  setSheetState(() => errorMsg = 'Enter both username and password');
+                                  return;
+                                }
+                                await passwordService.save(url, u, pVal);
+                                final refreshed = await passwordService.getForVerifiedHttpsOrigin(url);
+                                userCtrl.clear();
+                                passCtrl.clear();
+                                setSheetState(() {
+                                  showSaveForm = false;
+                                  errorMsg = null;
+                                  entries = refreshed;
+                                });
+                              },
+                              child: const Text('Save Login'),
+                            ),
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    pinCtrl.dispose();
+    userCtrl.dispose();
+    passCtrl.dispose();
   }
 
   // ─── Browser Content ──────────────────────────────────────────────────────

@@ -1,10 +1,15 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../data/services/image_viewer_service.dart';
+import '../../../documents/data/services/file_action_service.dart';
+import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../../core/ui/makaw_folder_picker.dart';
+import '../../../../core/ui/makaw_toast.dart';
 
 class ImageViewerWidget extends ConsumerStatefulWidget {
   const ImageViewerWidget({super.key});
@@ -61,11 +66,9 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
     final isPhotos = _page == 'photos';
     final isFolders = _page == 'folders' && _selectedFolder == null;
     final isFav = _page == 'favorites';
-    final isTrash = _page == 'trash';
 
     String title;
     if (isFav) title = 'Favourites';
-    else if (isTrash) title = 'Trash';
     else if (_selectedFolder != null) title = _selectedFolder!;
     else title = 'Makaw Photos';
 
@@ -79,27 +82,22 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
         onPressed: () {
           // One-step back: folder contents → folders list, then pop to hub.
           if (_selectedFolder != null) {
-            setState(() => _page = 'folders');
+            setState(() {
+              _selectedFolder = null;
+              _page = 'folders';
+            });
           } else {
             Navigator.of(context).pop();
           }
         },
       ),
       actions: [
-        if (isTrash)
-          IconButton(
-            icon: const Icon(Icons.delete_sweep, color: Colors.redAccent), tooltip: 'Empty Trash',
-            onPressed: () {
-              _service.emptyTrash();
-              setState(() => _page = 'folders');
-            },
-          ),
         if (isPhotos || isFolders)
           PopupMenuButton<String>(
             icon: Icon(Icons.more_vert, color: _c.textPrimary),
             onSelected: (v) {
               if (v == 'select') setState(() => _selectMode = !_selectMode);
-              else if (v == 'trash') setState(() => _page = 'trash');
+              else if (v == 'trash') _openTrashPage();
               else if (v == 'favorites') setState(() => _page = 'favorites');
             },
             itemBuilder: (_) => const [
@@ -108,7 +106,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
               PopupMenuItem(value: 'favorites', child: ListTile(leading: Icon(Icons.star_border), title: Text('Favourites'))),
             ],
           ),
-        if (isFav || isTrash)
+        if (isFav)
           IconButton(
             icon: Icon(Icons.close, color: _c.textPrimary),
             onPressed: () => setState(() => _page = 'photos'),
@@ -117,7 +115,114 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
     );
   }
 
+  Future<void> _reloadImagesAfterMutation() async {
+    _service.markCatalogDirty();
+    await _service.scanAllImages();
+  }
+
+  void _openTrashPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TrashPage(onChanged: _reloadImagesAfterMutation),
+      ),
+    );
+  }
+
+  Future<void> _copyOrMoveImages(List<String> paths, {required bool move}) async {
+    if (paths.isEmpty) return;
+    final dest = await MakawFolderPicker.pickDirectory(
+      context,
+      title: move ? 'Move photos to' : 'Copy photos to',
+      initialPath: p.dirname(paths.first),
+    );
+    if (dest == null || dest.isEmpty || !mounted) return;
+    final res = move
+        ? await FileActionService.moveItems(paths, dest)
+        : await FileActionService.copyItems(paths, dest);
+    if (!mounted) return;
+    setState(() {
+      _selectedIds.clear();
+      _selectMode = false;
+      if (move && _page == 'viewer') {
+        _viewerImage = null;
+        _page = 'photos';
+      }
+    });
+    if (res.hasFailures) {
+      MakawToast.error(context, res.summaryMessage);
+    } else {
+      MakawToast.success(context, res.summaryMessage);
+    }
+    await _reloadImagesAfterMutation();
+  }
+
+  Future<void> _deleteImages(List<String> paths) async {
+    if (paths.isEmpty) return;
+    final c = _c;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.popupBg,
+        title: Text(
+          'Delete ${paths.length == 1 ? p.basename(paths.first) : '${paths.length} photos'}?',
+          style: TextStyle(color: c.textPrimary, fontSize: 15),
+        ),
+        content: Text(
+          'Move to Makaw Trash (recoverable) or delete permanently from device storage.',
+          style: TextStyle(color: c.textMuted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: c.textMuted))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'permanent'),
+            child: const Text('Delete Forever', style: TextStyle(color: Colors.redAccent)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'trash'),
+            child: const Text('Move to Trash'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    final permanent = choice == 'permanent';
+    final res = await FileActionService.deleteItems(
+      paths,
+      permanent: permanent,
+      originWorkspace: 'photos',
+    );
+    if (!mounted) return;
+    setState(() {
+      _selectedIds.clear();
+      _selectMode = false;
+      if (_page == 'viewer') {
+        _viewerImage = null;
+        _page = 'photos';
+      }
+    });
+    if (!permanent && res.succeeded > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.summaryMessage),
+          action: SnackBarAction(
+            label: 'Open Trash',
+            onPressed: _openTrashPage,
+          ),
+        ),
+      );
+    } else if (res.hasFailures) {
+      MakawToast.error(context, res.summaryMessage);
+    } else {
+      MakawToast.success(context, res.summaryMessage);
+    }
+    await _reloadImagesAfterMutation();
+  }
+
   Widget _buildImageSelectBar(List<ImageFileInfo> scope) {
+    final selectedPaths = _service.allImages
+        .where((e) => _selectedIds.contains(e.id))
+        .map((e) => e.filePath)
+        .toList();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       color: _c.surface,
@@ -130,41 +235,39 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
               _selectedIds.clear();
             }),
           ),
-          Text('${_selectedIds.length} selected', style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700, fontSize: 13)),
-          const Spacer(),
+          Expanded(
+            child: Text(
+              '${_selectedIds.length} selected',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700, fontSize: 13),
+            ),
+          ),
           IconButton(
             icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
             tooltip: 'Select All',
             onPressed: () => setState(() => _selectedIds.addAll(scope.map((e) => e.id))),
           ),
           IconButton(
+            icon: Icon(Icons.copy_rounded, color: _c.textSecondary, size: 20),
+            tooltip: 'Copy Selected',
+            onPressed: selectedPaths.isEmpty ? null : () => _copyOrMoveImages(selectedPaths, move: false),
+          ),
+          IconButton(
+            icon: Icon(Icons.drive_file_move_outline, color: _c.textSecondary, size: 20),
+            tooltip: 'Move Selected',
+            onPressed: selectedPaths.isEmpty ? null : () => _copyOrMoveImages(selectedPaths, move: true),
+          ),
+          IconButton(
             icon: const Icon(Icons.share_rounded, color: Color(0xFF38BDF8), size: 20),
             tooltip: 'Share Selected',
-            onPressed: _selectedIds.isEmpty
+            onPressed: selectedPaths.isEmpty
                 ? null
-                : () {
-                    final files = _service.allImages
-                        .where((e) => _selectedIds.contains(e.id))
-                        .map((e) => XFile(e.filePath))
-                        .toList();
-                    if (files.isNotEmpty) Share.shareXFiles(files);
-                  },
+                : () => Share.shareXFiles(selectedPaths.map((e) => XFile(e)).toList()),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
             tooltip: 'Move to Trash',
-            onPressed: _selectedIds.isEmpty
-                ? null
-                : () {
-                    final targets = _service.allImages.where((e) => _selectedIds.contains(e.id)).toList();
-                    for (final img in targets) {
-                      _service.moveToTrash(img);
-                    }
-                    setState(() {
-                      _selectedIds.clear();
-                      _selectMode = false;
-                    });
-                  },
+            onPressed: selectedPaths.isEmpty ? null : () => _deleteImages(selectedPaths),
           ),
         ],
       ),
@@ -174,7 +277,6 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   Widget _buildBody() {
     if (_page == 'viewer' && _viewerImage != null) return _buildViewer();
     if (_page == 'favorites') return _buildFavoritesPage();
-    if (_page == 'trash') return _buildTrashPage();
     final scope = _selectedFolder != null ? (_service.folders[_selectedFolder] ?? <ImageFileInfo>[]) : _service.allImages;
     if (_selectedFolder != null) {
       return Column(
@@ -456,9 +558,10 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 _iconBtn(Icons.share, 'Share', () => _shareSheet(img)),
-                _iconBtn(Icons.auto_fix_high, 'Auto', () => _autoSheet(img)),
-                _iconBtn(Icons.edit, 'Edit', () => _editPage(img)),
-                _iconBtn(Icons.delete_outline, 'Trash', () => _trashDialog(img)),
+                _iconBtn(Icons.copy_rounded, 'Copy', () => _copyOrMoveImages([img.filePath], move: false)),
+                _iconBtn(Icons.drive_file_move_outline, 'Move', () => _copyOrMoveImages([img.filePath], move: true)),
+                _iconBtn(Icons.delete_outline, 'Trash', () => _deleteImages([img.filePath])),
+                _iconBtn(Icons.info_outline, 'Details', () => _showImageDetails(img)),
               ],
             ),
           ),
@@ -541,235 +644,28 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
     );
   }
 
-  // ─── Auto-edit Sheet ──────────────────────────────────────────────────────
-  void _autoSheet(ImageFileInfo img) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.black,
-      isScrollControlled: true,
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.85, maxChildSize: 0.95, minChildSize: 0.5,
-        builder: (_, scrollCtrl) => CustomScrollView(
-          controller: scrollCtrl,
-          slivers: [
-            SliverToBoxAdapter(
-              child: Stack(
-                children: [
-                  SizedBox(
-                    height: MediaQuery.of(context).size.height * 0.55,
-                    child: Center(
-                      child: InteractiveViewer(
-                        minScale: 1.0, maxScale: 3.0,
-                        child: Image.file(File(img.filePath), fit: BoxFit.contain,
-                            errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white54, size: 64)),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: 16, left: 0, right: 0,
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(20)),
-                        child: const Text('Press & hold to compare', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: Container(
-                color: _kDark,
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Cancel', style: TextStyle(color: Colors.white70, fontSize: 16)),
-                    ),
-                    ElevatedButton(
-                      onPressed: () => _confirmReplace(img),
-                      style: ElevatedButton.styleFrom(backgroundColor: _kAccent),
-                      child: const Text('Replace', style: TextStyle(color: Colors.black)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _confirmReplace(ImageFileInfo img) {
-    Navigator.pop(context);
+  void _showImageDetails(ImageFileInfo img) {
+    final sizeStr = img.fileSize >= 1048576
+        ? '${(img.fileSize / 1048576).toStringAsFixed(1)} MB'
+        : '${(img.fileSize / 1024).toStringAsFixed(1)} KB';
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: const Text('Allow Makaw Image Viewer to modify this photo?', style: TextStyle(color: Colors.white, fontSize: 15)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Deny', style: TextStyle(color: Colors.white70))),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _showSaving();
-            },
-            child: const Text('Allow', style: TextStyle(color: Color(0xFF818CF8))),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showSaving() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        backgroundColor: Color(0xFF1A1A2E),
-        content: Row(children: [
-          SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF818CF8))),
-          SizedBox(width: 16),
-          Text('Saving changes', style: TextStyle(color: Colors.white)),
-        ]),
-      ),
-    );
-    Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) Navigator.of(context).pop();
-    });
-  }
-
-  // ─── Edit Page ────────────────────────────────────────────────────────────
-  void _editPage(ImageFileInfo img) {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black87,
-          leading: IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context)),
-          title: const Text('Edit', style: TextStyle(color: Colors.white)),
-        ),
-        body: Column(
+        title: Text(img.fileName, style: TextStyle(color: _c.textPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Center(
-                child: InteractiveViewer(
-                  minScale: 1.0, maxScale: 5.0,
-                  child: Image.file(File(img.filePath), fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white54, size: 64)),
-                ),
-              ),
-            ),
-            // Edit tools
-            Container(
-              color: _kDark,
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _editTool(Icons.rotate_right, 'Rotate'),
-                  _editTool(Icons.crop, 'Crop'),
-                ],
-              ),
-            ),
-            // Presets
-            Container(
-              color: _kCard,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: [
-                    _presetChip('None', true),
-                    _presetChip('Auto', false),
-                    _presetChip('Bright', false),
-                    _presetChip('Contrast', false),
-                    _presetChip('Vivid', false),
-                    _presetChip('Warm', false),
-                    _presetChip('Cool', false),
-                    _presetChip('Mono', false),
-                  ],
-                ),
-              ),
-            ),
+            Text('Folder: ${img.folder}', style: TextStyle(color: _c.textSecondary, fontSize: 13)),
+            const SizedBox(height: 6),
+            Text('Size: $sizeStr', style: TextStyle(color: _c.textSecondary, fontSize: 13)),
+            const SizedBox(height: 6),
+            SelectableText('Path: ${img.filePath}', style: TextStyle(color: _kMuted, fontSize: 12)),
           ],
         ),
-        bottomNavigationBar: Container(
-          color: _kDark,
-          padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 8, top: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel', style: TextStyle(color: Colors.white70, fontSize: 16)),
-              ),
-              ElevatedButton(
-                onPressed: () { _showSaving(); Future.delayed(const Duration(seconds: 2), () { if (mounted) Navigator.pop(context); }); },
-                style: ElevatedButton.styleFrom(backgroundColor: _kAccent),
-                child: const Text('Save copy', style: TextStyle(color: Colors.black)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ));
-  }
-
-  Widget _editTool(IconData icon, String label) {
-    return GestureDetector(
-      onTap: () {},
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
-            child: Icon(icon, color: Colors.white, size: 24),
-          ),
-          const SizedBox(height: 4),
-          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
-        ],
-      ),
-    );
-  }
-
-  Widget _presetChip(String label, bool active) {
-    return Container(
-      margin: const EdgeInsets.only(right: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        color: active ? _kAccent : _kDark,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Text(label, style: TextStyle(color: active ? Colors.black : Colors.white, fontSize: 13)),
-    );
-  }
-
-  // ─── Trash Dialog ─────────────────────────────────────────────────────────
-  void _trashDialog(ImageFileInfo img) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _kCard,
-        title: const Text('Allow Makaw Image Viewer to move this photo to Trash?', style: TextStyle(color: Colors.white, fontSize: 15)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Deny', style: TextStyle(color: Colors.white70))),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _service.addTrashEntry(img);
-              _service.moveToTrash(img);
-              setState(() => _page = 'photos');
-            },
-            child: const Text('Allow', style: TextStyle(color: Color(0xFF818CF8))),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
         ],
       ),
     );
@@ -788,44 +684,6 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
       ),
       itemCount: favs.length,
       itemBuilder: (_, i) => _imageThumb(favs[i]),
-    );
-  }
-
-  // ─── Trash Page ───────────────────────────────────────────────────────────
-  Widget _buildTrashPage() {
-    final items = _service.trashImages;
-    if (items.isEmpty) {
-      return Center(child: Text('Trash is empty', style: TextStyle(color: _kMuted)));
-    }
-    return GridView.builder(
-      padding: const EdgeInsets.all(6),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3, crossAxisSpacing: 3, mainAxisSpacing: 3,
-      ),
-      itemCount: items.length,
-      itemBuilder: (_, i) {
-        final item = items[i];
-        return Stack(
-          children: [
-            _imageThumb(item),
-            Positioned(
-              bottom: 4, right: 4,
-              child: GestureDetector(
-                onTap: () {
-                  _service.restoreFromTrash(item);
-                  _service.removeTrashEntry(item.id);
-                  setState(() {});
-                },
-                child: Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF818CF8)),
-                  child: const Icon(Icons.restore, color: Colors.white, size: 14),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
     );
   }
 }

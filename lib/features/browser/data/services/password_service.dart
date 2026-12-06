@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../application/password_fill_policy.dart';
+
 class PasswordVaultLockedException implements Exception {
   const PasswordVaultLockedException([
     this.message = 'Password vault is locked.',
@@ -70,6 +72,7 @@ class PasswordService {
   Future<void> _serial = Future<void>.value();
 
   static const keyPrefix = 'makaw_pass_';
+  static const neverSavePrefix = 'makaw_never_save_';
   static const pinStorageKey = 'makaw_master_pin';
 
   bool get isUnlocked => _unlocked;
@@ -155,6 +158,44 @@ class PasswordService {
       final domain = _extractDomain(url);
       return _cache.where((e) => e.domain == domain || e.url == url).toList();
     });
+  }
+
+  /// Returns only credentials strictly bound to [pageUrl]'s verified HTTPS origin.
+  Future<List<PasswordEntry>> getForVerifiedHttpsOrigin(String pageUrl) async {
+    _requireUnlocked();
+    if (!PasswordFillPolicy.isEligibleHttpsOrigin(pageUrl)) {
+      return const [];
+    }
+    return _enqueue(() async {
+      _requireUnlocked();
+      if (!_loaded) await _loadAll();
+      return _cache
+          .where((e) => PasswordFillPolicy.matchesVerifiedOrigin(
+                entryUrl: e.url,
+                entryDomain: e.domain,
+                pageUrl: pageUrl,
+              ))
+          .toList();
+    });
+  }
+
+  Future<bool> isNeverSaveOrigin(String pageUrl) async {
+    final host = PasswordFillPolicy.canonicalOriginHost(pageUrl);
+    if (host == null) return false;
+    final val = await _storage.read(key: '$neverSavePrefix$host');
+    return val == '1';
+  }
+
+  Future<void> addNeverSaveOrigin(String pageUrl) async {
+    final host = PasswordFillPolicy.canonicalOriginHost(pageUrl);
+    if (host == null) return;
+    await _storage.write(key: '$neverSavePrefix$host', value: '1');
+  }
+
+  Future<void> removeNeverSaveOrigin(String pageUrl) async {
+    final host = PasswordFillPolicy.canonicalOriginHost(pageUrl);
+    if (host == null) return;
+    await _storage.delete(key: '$neverSavePrefix$host');
   }
 
   Future<PasswordEntry> save(

@@ -9,13 +9,14 @@ import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
-import '../../../pdf/presentation/pages/pdf_merger_page.dart';
 import '../../../pdf/presentation/pages/pdf_organizer_page.dart';
 import '../../data/services/archive_service.dart';
 import '../../data/services/document_service.dart';
 import '../../data/services/document_state_service.dart';
 import '../../data/services/document_thumbnail_service.dart';
+import '../../data/services/file_action_service.dart';
 import '../../domain/document_reader_contract.dart';
+import 'trash_page.dart';
 
 enum _DocSort { recent, name, progress, size, ext }
 
@@ -258,12 +259,98 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  Future<void> _copyOrMoveDocuments(List<String> paths, {required bool move}) async {
+    if (paths.isEmpty) return;
+    final dest = await MakawFolderPicker.pickDirectory(
+      context,
+      title: move ? 'Move documents to' : 'Copy documents to',
+      initialPath: p.dirname(paths.first),
+    );
+    if (dest == null || dest.isEmpty || !mounted) return;
+    final res = move
+        ? await FileActionService.moveItems(paths, dest)
+        : await FileActionService.copyItems(paths, dest);
+    if (!mounted) return;
+    setState(() {
+      _selectMode = false;
+      _selectedPaths.clear();
+    });
+    if (res.hasFailures) {
+      MakawToast.error(context, res.summaryMessage);
+    } else {
+      MakawToast.success(context, res.summaryMessage);
+    }
+    await _service.scanAllDocuments();
+  }
+
+  Future<void> _deleteDocuments(List<String> paths) async {
+    if (paths.isEmpty) return;
+    final sc = _c;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: sc.popupBg,
+        title: Text(
+          'Delete ${paths.length == 1 ? p.basename(paths.first) : '${paths.length} documents'}?',
+          style: TextStyle(color: sc.textPrimary, fontSize: 16),
+        ),
+        content: Text(
+          'Move to Makaw Trash (recoverable) or delete permanently from storage.',
+          style: TextStyle(color: sc.textMuted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: sc.textMuted))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'permanent'),
+            child: const Text('Delete Forever', style: TextStyle(color: Colors.redAccent)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'trash'),
+            child: const Text('Move to Trash'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    final permanent = choice == 'permanent';
+    final res = await FileActionService.deleteItems(
+      paths,
+      permanent: permanent,
+      originWorkspace: 'documents',
+    );
+    if (!mounted) return;
+    setState(() {
+      _selectMode = false;
+      _selectedPaths.clear();
+    });
+    if (!permanent && res.succeeded > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.summaryMessage),
+          action: SnackBarAction(
+            label: 'Open Trash',
+            onPressed: () => _openTrashPage(),
+          ),
+        ),
+      );
+    } else if (res.hasFailures) {
+      MakawToast.error(context, res.summaryMessage);
+    } else {
+      MakawToast.success(context, res.summaryMessage);
+    }
+    await _service.scanAllDocuments();
+  }
+
+  void _openTrashPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TrashPage(onChanged: () => _service.scanAllDocuments()),
+      ),
+    );
+  }
+
   Widget _buildDocSelectionBar(List<DocumentFileInfo> scope) {
     final selectedDocs = scope.where((d) => _selectedPaths.contains(d.filePath)).toList();
-    final pdfPaths = selectedDocs
-        .where((d) => DocumentFormatRegistry.normalizeExtension(d.fileName) == 'pdf')
-        .map((d) => d.filePath)
-        .toList();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       color: _c.surfaceHigh,
@@ -276,25 +363,28 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
               _selectedPaths.clear();
             }),
           ),
-          Text('${_selectedPaths.length} selected', style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w700)),
-          const Spacer(),
+          Expanded(
+            child: Text(
+              '${_selectedPaths.length} selected',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+          ),
           IconButton(
             icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
             tooltip: 'Select All',
             onPressed: () => setState(() => _selectedPaths.addAll(scope.map((d) => d.filePath))),
           ),
-          if (pdfPaths.length >= 2)
-            IconButton(
-              icon: const Icon(Icons.merge_type_rounded, color: Color(0xFFEF4444), size: 20),
-              tooltip: 'Open PDF Merger',
-              onPressed: () {
-                setState(() {
-                  _selectMode = false;
-                  _selectedPaths.clear();
-                });
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PdfMergerPage()));
-              },
-            ),
+          IconButton(
+            icon: Icon(Icons.copy_rounded, color: _c.textSecondary, size: 20),
+            tooltip: 'Copy Selected',
+            onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: false),
+          ),
+          IconButton(
+            icon: Icon(Icons.drive_file_move_outline, color: _c.textSecondary, size: 20),
+            tooltip: 'Move Selected',
+            onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: true),
+          ),
           IconButton(
             icon: const Icon(Icons.star_rounded, color: Colors.amber, size: 20),
             tooltip: 'Pin Selected',
@@ -341,6 +431,11 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             onPressed: _selectedPaths.isEmpty
                 ? null
                 : () => Share.shareXFiles(_selectedPaths.map((e) => XFile(e)).toList()),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
+            tooltip: 'Delete Selected',
+            onPressed: _selectedPaths.isEmpty ? null : () => _deleteDocuments(_selectedPaths.toList()),
           ),
         ],
       ),
@@ -486,6 +581,11 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             ],
           ),
         ],
+        IconButton(
+          icon: Icon(Icons.delete_outline_rounded, color: _c.textPrimary),
+          tooltip: 'Trash',
+          onPressed: _openTrashPage,
+        ),
         IconButton(
           icon: const Icon(Icons.build_circle_outlined, color: _kAccent),
           tooltip: 'Document Tools & Folders',
@@ -1457,6 +1557,15 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         case 'share':
           await Share.shareXFiles([XFile(doc.filePath)]);
           break;
+        case 'copy':
+          await _copyOrMoveDocuments([doc.filePath], move: false);
+          break;
+        case 'move':
+          await _copyOrMoveDocuments([doc.filePath], move: true);
+          break;
+        case 'delete':
+          await _deleteDocuments([doc.filePath]);
+          break;
       }
     }
 
@@ -1508,7 +1617,10 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       PopupMenuItem(value: 'organize', child: Text('Organize PDF Pages', style: TextStyle(color: _c.textPrimary))),
     if (widget.onRevealInExplorer != null)
       PopupMenuItem(value: 'reveal', child: Text('Show in File Explorer', style: TextStyle(color: _c.textPrimary))),
+    PopupMenuItem(value: 'copy', child: Text('Copy to…', style: TextStyle(color: _c.textPrimary))),
+    PopupMenuItem(value: 'move', child: Text('Move to…', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'share', child: Text('Share File', style: TextStyle(color: _c.textPrimary))),
+    const PopupMenuItem(value: 'delete', child: Text('Delete / Move to Trash', style: TextStyle(color: Colors.redAccent))),
   ];
 
   void _openToolsSheet() {
@@ -1528,12 +1640,12 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                 Text('Document Tools & Library', style: TextStyle(color: sc.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 12),
                 ListTile(
-                  leading: const Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFEF4444)),
-                  title: Text('Merge PDFs', style: TextStyle(color: sc.textPrimary)),
-                  subtitle: Text('Combine multiple PDF documents into one file', style: TextStyle(color: sc.textMuted, fontSize: 12)),
+                  leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                  title: Text('Trash', style: TextStyle(color: sc.textPrimary)),
+                  subtitle: Text('Restore or permanently delete removed files', style: TextStyle(color: sc.textMuted, fontSize: 12)),
                   onTap: () {
                     Navigator.of(ctx).pop();
-                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PdfMergerPage()));
+                    _openTrashPage();
                   },
                 ),
                 ListTile(

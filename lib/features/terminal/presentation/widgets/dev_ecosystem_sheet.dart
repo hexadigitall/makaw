@@ -173,7 +173,7 @@ class _DevEcosystemSheetState extends State<DevEcosystemSheet>
       );
       await widget.manager.syncAiEnvToActiveSession();
       await _loadAll();
-      if (mounted) MakawToast.success(context, 'Updated ${c.name}');
+      if (mounted) MakawToast.success(context, 'Saved ${c.name} in Vault (isolated from general shells)');
     }
     keyCtrl.dispose();
     endpointCtrl.dispose();

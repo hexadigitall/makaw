@@ -229,6 +229,8 @@ class TerminalRuntimeManager extends ChangeNotifier {
   List<int> get order => List.unmodifiable(_order);
   TerminalSessionRuntime? get activeSession =>
       _activeId == null ? null : _runtimes[_activeId];
+  @visibleForTesting
+  Map<String, String>? get activeHybridEnvForTest => activeSession?._hybrid?.env;
   int? get activeId => _activeId;
   bool get splitEnabled => _splitEnabled;
   int? get splitSecondaryId => _splitSecondaryId;
@@ -512,9 +514,6 @@ class TerminalRuntimeManager extends ChangeNotifier {
     if (rt.terminal.viewWidth > 0) {
       hybrid.resize(rt.terminal.viewWidth, rt.terminal.viewHeight);
     }
-    unawaited(aiVault.buildSessionEnv().then((envMap) {
-      hybrid.env.addAll(envMap);
-    }));
     unawaited(refreshRunbooks());
 
     rt._hybridSub = hybrid.output.listen((chunk) {
@@ -563,11 +562,10 @@ class TerminalRuntimeManager extends ChangeNotifier {
     final cwd = ShellDiscovery.resolveDefaultCwd(rt.cwd);
     unawaited(refreshRunbooks());
     try {
-      final aiEnv = await aiVault.buildSessionEnv();
       final pty = Pty.start(
         chosen.executable,
         arguments: chosen.arguments,
-        environment: {'TERM': 'xterm-256color', ...aiEnv},
+        environment: {'TERM': 'xterm-256color'},
         workingDirectory: cwd,
       );
       pty.resize(rt.terminal.viewHeight.clamp(12, 120), rt.terminal.viewWidth.clamp(40, 240));
@@ -887,9 +885,23 @@ class TerminalRuntimeManager extends ChangeNotifier {
   Future<void> syncAiEnvToActiveSession() async {
     final active = activeSession;
     if (active == null) return;
-    final envMap = await aiVault.buildSessionEnv();
-    active._hybrid?.env.addAll(envMap);
+    // General interactive shells stay isolated from AI Vault secrets; scrub
+    // any built-in AI connector env var names rather than injecting them.
+    for (final preset in AiToolConnector.builtInPresets) {
+      active._hybrid?.env.remove(preset.envVarName);
+    }
     notifyListeners();
+  }
+
+  /// Returns ONLY the single connector's secret env var for an explicit,
+  /// user-confirmed AI runner invocation (never injected into general shells).
+  Future<Map<String, String>> buildIsolatedEnvForConnector(String connectorId) async {
+    final all = await aiVault.loadConnectors();
+    final match = all.where((c) => c.id == connectorId && c.enabled).firstOrNull;
+    if (match == null || match.envVarName.isEmpty) return const {};
+    final key = await aiVault.readApiKey(match.id);
+    if (key == null || key.trim().isEmpty) return const {};
+    return {match.envVarName: key.trim()};
   }
 
   TerminalExecutionTarget? describeActiveTarget({String? hostOsOverride}) {
