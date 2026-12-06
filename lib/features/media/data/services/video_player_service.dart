@@ -55,6 +55,11 @@ class VideoPlayerService extends ChangeNotifier {
   DateTime? _lastScanTime;
   bool _hasCompletedScan = false;
   bool get hasCompletedScan => _hasCompletedScan;
+  bool _catalogDirty = false;
+  bool get isCatalogDirty => _catalogDirty;
+  void markCatalogDirty() {
+    _catalogDirty = true;
+  }
   Future<void>? _activeScan;
 
   void _invalidatePublicVideosCache() {
@@ -366,17 +371,24 @@ class VideoPlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> reconcileIfDirty({List<String>? scanRootsOverride}) async {
+    if (!_catalogDirty) return;
+    await scanAllVideos(force: true, scanRootsOverride: scanRootsOverride);
+  }
+
   Future<void> scanAllVideos({
     bool force = false,
     List<String>? scanRootsOverride,
   }) {
     if (_activeScan != null) return _activeScan!;
     if (!force &&
+        !_catalogDirty &&
         _hasCompletedScan &&
         _lastScanTime != null &&
         DateTime.now().difference(_lastScanTime!) < defaultScanTtl) {
       return Future.value();
     }
+    _catalogDirty = false;
     final future = _performScanAllVideos(
       force: force,
       scanRootsOverride: scanRootsOverride,

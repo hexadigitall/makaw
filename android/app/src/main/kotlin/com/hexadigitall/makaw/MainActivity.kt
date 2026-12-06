@@ -1,8 +1,10 @@
 package com.hexadigitall.makaw
 
 import android.content.Intent
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +25,10 @@ class MainActivity : FlutterActivity() {
     private val AUDIO_FX_CHANNEL = "com.hexadigitall.makaw/audio_fx"
     private val metadataExecutor = Executors.newFixedThreadPool(3)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var metadataChannelRef: MethodChannel? = null
+    private val dirtyMediaKinds = mutableSetOf<String>()
+    private var mediaNotifyRunnable: Runnable? = null
+    private val mediaObservers = mutableListOf<ContentObserver>()
     private var serviceStarted = false
     private var eq: Equalizer? = null
     private var bassBoost: BassBoost? = null
@@ -78,6 +84,8 @@ class MainActivity : FlutterActivity() {
             }
         }
         val metadataChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.hexadigitall.makaw/metadata")
+        metadataChannelRef = metadataChannel
+        registerMediaStoreObservers()
         metadataChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "extractMetadataBatch" -> {
@@ -273,12 +281,73 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         try {
+            mediaNotifyRunnable?.let { mainHandler.removeCallbacks(it) }
+            mediaNotifyRunnable = null
+            unregisterMediaStoreObservers()
+            metadataChannelRef = null
             metadataExecutor.shutdown()
             eq?.release()
             bassBoost?.release()
         } catch (_: Exception) {}
         MediaSessionService.flutterCallback = null
         super.onDestroy()
+    }
+
+    private fun registerMediaStoreObservers() {
+        unregisterMediaStoreObservers()
+        val targets = listOf(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "video",
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "audio",
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "images",
+        )
+        for ((uri, kind) in targets) {
+            try {
+                val observer = object : ContentObserver(mainHandler) {
+                    override fun onChange(selfChange: Boolean) {
+                        scheduleMediaStoreNotify(kind)
+                    }
+
+                    override fun onChange(selfChange: Boolean, changedUri: Uri?) {
+                        scheduleMediaStoreNotify(kind)
+                    }
+                }
+                contentResolver.registerContentObserver(uri, true, observer)
+                mediaObservers.add(observer)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun unregisterMediaStoreObservers() {
+        for (observer in mediaObservers) {
+            try {
+                contentResolver.unregisterContentObserver(observer)
+            } catch (_: Exception) {}
+        }
+        mediaObservers.clear()
+    }
+
+    private fun scheduleMediaStoreNotify(kind: String) {
+        synchronized(dirtyMediaKinds) {
+            dirtyMediaKinds.add(kind)
+        }
+        mediaNotifyRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            val kindsSnapshot: List<String> = synchronized(dirtyMediaKinds) {
+                val copy = dirtyMediaKinds.toList()
+                dirtyMediaKinds.clear()
+                copy
+            }
+            if (kindsSnapshot.isNotEmpty()) {
+                try {
+                    metadataChannelRef?.invokeMethod(
+                        "onMediaStoreChanged",
+                        mapOf("kinds" to kindsSnapshot),
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+        mediaNotifyRunnable = runnable
+        mainHandler.postDelayed(runnable, 1200L)
     }
 
     private fun extractMetadataBatchSync(paths: List<String>): List<Map<String, Any?>> {

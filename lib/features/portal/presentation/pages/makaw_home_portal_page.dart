@@ -4,6 +4,7 @@ import '../../../../core/widgets/responsive.dart';
 import '../../../../core/widgets/adaptive_container.dart';
 import '../../domain/launcher_item.dart';
 import '../../domain/home_activity.dart';
+import '../../domain/home_quick_actions.dart';
 
 /// The Makaw Home dashboard.
 ///
@@ -23,6 +24,8 @@ class MakawHomePortalPage extends StatelessWidget {
   final VoidCallback? onClearContinue;
   final VoidCallback? onClearRecent;
   final void Function(HomeActivityItem item)? onDismissItem;
+  final List<HomeQuickActionId>? quickActionIds;
+  final ValueChanged<List<HomeQuickActionId>>? onQuickActionsChanged;
   final Widget? recentActivity;
   final Widget? playerWidget;
   final Widget? workspaceBar;
@@ -41,6 +44,8 @@ class MakawHomePortalPage extends StatelessWidget {
     this.onClearContinue,
     this.onClearRecent,
     this.onDismissItem,
+    this.quickActionIds,
+    this.onQuickActionsChanged,
     this.recentActivity,
     this.playerWidget,
     this.workspaceBar,
@@ -276,20 +281,234 @@ class MakawHomePortalPage extends StatelessWidget {
 
   // ─── Quick actions ────────────────────────────────────────────────────────
   Widget _buildQuickActions(BuildContext context) {
+    final palette = _paletteOf(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final actions = <_QuickAction>[
-      _QuickAction('New Tab', Icons.add_rounded, isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7), onNewTab),
-      _QuickAction('Search', Icons.travel_explore, isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED), onOpenSearch),
-      _QuickAction('Files', Icons.folder_outlined, isDark ? const Color(0xFF34D399) : const Color(0xFF059669), () => onNavigate('files')),
-      _QuickAction('Media', Icons.play_arrow_rounded, isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626), () => onNavigate('media')),
-    ];
-    return Row(
+    final ids = (quickActionIds != null && quickActionIds!.length >= HomeQuickActionsStore.minPinned)
+        ? quickActionIds!.take(HomeQuickActionsStore.maxPinned).toList()
+        : HomeQuickActionsStore.defaultIds;
+    final actions = ids.map((id) => _resolveQuickAction(id, isDark)).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (var i = 0; i < actions.length; i++) ...[
-          if (i > 0) const SizedBox(width: 10),
-          Expanded(child: _QuickActionButton(action: actions[i])),
+        if (onQuickActionsChanged != null) ...[
+          Row(
+            children: [
+              Text(
+                'Quick Actions',
+                style: TextStyle(
+                  color: palette.textMuted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              InkWell(
+                onTap: () => _showCustomizeQuickActionsSheet(context, ids),
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.tune_rounded, size: 13, color: palette.textMuted),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Customize',
+                        style: TextStyle(
+                          color: palette.textMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
         ],
+        Row(
+          children: [
+            for (var i = 0; i < actions.length; i++) ...[
+              if (i > 0) const SizedBox(width: 10),
+              Expanded(child: _QuickActionButton(action: actions[i])),
+            ],
+          ],
+        ),
       ],
+    );
+  }
+
+  _QuickAction _resolveQuickAction(HomeQuickActionId id, bool isDark) {
+    final spec = HomeQuickActionsStore.catalog[id]!;
+    final VoidCallback handler = switch (id) {
+      HomeQuickActionId.newTab => onNewTab,
+      HomeQuickActionId.search => onOpenSearch,
+      HomeQuickActionId.music => () => onNavigate('music'),
+      HomeQuickActionId.video => () => onNavigate('player'),
+      HomeQuickActionId.files => () => onNavigate('files'),
+      HomeQuickActionId.media => () => onNavigate('media'),
+      HomeQuickActionId.documents => () => onNavigate('documents'),
+      HomeQuickActionId.ai => onOpenAiAssistant,
+      HomeQuickActionId.downloads => () => onNavigate('downloads'),
+      HomeQuickActionId.studio => () => onOpenEcosystem('code_studio'),
+      HomeQuickActionId.terminal => () => onOpenEcosystem('terminal'),
+      HomeQuickActionId.incognito => onToggleIncognito,
+    };
+    return _QuickAction(spec.label, spec.icon, spec.colorFor(isDark), handler);
+  }
+
+  void _showCustomizeQuickActionsSheet(BuildContext context, List<HomeQuickActionId> currentIds) {
+    final callback = onQuickActionsChanged;
+    if (callback == null) return;
+    final c = MakawColors.of(context);
+    var draft = List<HomeQuickActionId>.from(currentIds);
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.popupBg,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          final available = HomeQuickActionId.values.where((id) => !draft.contains(id)).toList();
+
+          return DraggableScrollableSheet(
+            initialChildSize: 0.72,
+            maxChildSize: 0.9,
+            minChildSize: 0.45,
+            expand: false,
+            builder: (_, sc) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(color: c.borderStrong, borderRadius: BorderRadius.circular(2)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Customize Quick Actions',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setSheetState(() {
+                            draft = List<HomeQuickActionId>.from(HomeQuickActionsStore.defaultIds);
+                          });
+                        },
+                        child: const Text('Reset'),
+                      ),
+                      FilledButton(
+                        onPressed: () {
+                          callback(draft);
+                          Navigator.of(ctx).pop();
+                        },
+                        child: const Text('Done'),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    'Pin ${HomeQuickActionsStore.minPinned} to ${HomeQuickActionsStore.maxPinned} actions on Makaw Home (${draft.length}/${HomeQuickActionsStore.maxPinned} pinned).',
+                    style: TextStyle(color: c.textMuted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: ListView(
+                      controller: sc,
+                      children: [
+                        Text('Pinned order', style: TextStyle(color: c.textSecondary, fontSize: 12, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 6),
+                        for (var i = 0; i < draft.length; i++) ...[
+                          Builder(
+                            builder: (_) {
+                              final id = draft[i];
+                              final spec = HomeQuickActionsStore.catalog[id]!;
+                              final canRemove = draft.length > HomeQuickActionsStore.minPinned;
+                              return ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                                leading: Icon(spec.icon, color: spec.colorFor(isDark), size: 20),
+                                title: Text(spec.label, style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
+                                subtitle: Text(spec.description, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.textMuted, fontSize: 11.5)),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'Move up',
+                                      icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 20),
+                                      onPressed: i > 0
+                                          ? () => setSheetState(() {
+                                                final item = draft.removeAt(i);
+                                                draft.insert(i - 1, item);
+                                              })
+                                          : null,
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Move down',
+                                      icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+                                      onPressed: i < draft.length - 1
+                                          ? () => setSheetState(() {
+                                                final item = draft.removeAt(i);
+                                                draft.insert(i + 1, item);
+                                              })
+                                          : null,
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Unpin',
+                                      icon: Icon(Icons.remove_circle_outline_rounded, size: 19, color: canRemove ? Colors.redAccent : c.textSubtle),
+                                      onPressed: canRemove ? () => setSheetState(() => draft.removeAt(i)) : null,
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                        const Divider(height: 20),
+                        Text('Available actions', style: TextStyle(color: c.textSecondary, fontSize: 12, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 6),
+                        for (final id in available)
+                          Builder(
+                            builder: (_) {
+                              final spec = HomeQuickActionsStore.catalog[id]!;
+                              final canAdd = draft.length < HomeQuickActionsStore.maxPinned;
+                              return ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                                leading: Icon(spec.icon, color: spec.colorFor(isDark), size: 20),
+                                title: Text(spec.label, style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
+                                subtitle: Text(spec.description, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.textMuted, fontSize: 11.5)),
+                                trailing: IconButton(
+                                  tooltip: canAdd ? 'Pin action' : 'Maximum ${HomeQuickActionsStore.maxPinned} pinned',
+                                  icon: Icon(Icons.add_circle_outline_rounded, size: 20, color: canAdd ? c.accent : c.textSubtle),
+                                  onPressed: canAdd ? () => setSheetState(() => draft.add(id)) : null,
+                                ),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -319,7 +538,7 @@ class MakawHomePortalPage extends StatelessWidget {
             crossAxisCount: columns,
             mainAxisSpacing: 14,
             crossAxisSpacing: 10,
-            childAspectRatio: 0.92,
+            childAspectRatio: isDesktop ? 0.92 : 0.78,
             children: launcherItems
                 .map((item) => _buildGridTile(context, palette, item, tileSize, iconSize))
                 .toList(),
@@ -407,15 +626,17 @@ class MakawHomePortalPage extends StatelessWidget {
             child: Icon(item.icon, color: item.accentColor, size: iconSize),
           ),
           const SizedBox(height: 6),
-          Text(
-            item.title,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: palette.textSecondary,
-              fontSize: Responsive.isDesktop(context) ? 12 : 11,
-              fontWeight: FontWeight.w500,
+          Flexible(
+            child: Text(
+              item.title,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: palette.textSecondary,
+                fontSize: Responsive.isDesktop(context) ? 12 : 11,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
         ],
@@ -612,6 +833,28 @@ class _ActivityTile extends StatelessWidget {
               ],
             ),
           ),
+          if (item.onSecondaryAction != null) ...[
+            const SizedBox(width: 6),
+            Tooltip(
+              message: item.secondaryActionLabel ?? 'View details',
+              child: InkWell(
+                onTap: item.onSecondaryAction,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: palette.chipBg,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    item.secondaryActionIcon ?? Icons.history_rounded,
+                    size: 13,
+                    color: palette.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ],
           if (dismissCallback != null) ...[
             const SizedBox(width: 6),
             InkWell(
@@ -712,6 +955,8 @@ class _QuickActionButton extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 action.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     color: palette.textSecondary,
                     fontSize: 11,

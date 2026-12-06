@@ -45,9 +45,11 @@ import 'features/browser/data/services/content_blocker_service.dart';
 import 'features/browser/presentation/providers/download_service.dart';
 import 'core/services/update_service.dart';
 import 'core/services/media_notification_service.dart';
+import 'core/services/session_restore_state.dart';
 import 'core/ui/makaw_folder_picker.dart';
 import 'core/ui/makaw_toast.dart';
 import 'features/media/application/media_freshness_tracker.dart';
+import 'features/media/data/services/media_store_observer.dart';
 import 'features/media/presentation/pages/video_player_page.dart';
 import 'features/media/presentation/pages/media_library_page.dart';
 import 'features/pdf/presentation/pages/pdf_viewer_page.dart';
@@ -101,6 +103,7 @@ import 'core/widgets/responsive.dart';
 import 'core/widgets/widgets.dart';
 import 'core/services/global_player_state.dart';
 import 'features/portal/domain/home_activity.dart';
+import 'features/portal/domain/home_quick_actions.dart';
 import 'features/portal/presentation/pages/makaw_home_portal_page.dart';
 import 'features/portal/presentation/pages/universal_search_palette.dart';
 import 'features/portal/presentation/pages/desktop_portal_shell.dart';
@@ -1064,6 +1067,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   bool _lastMusicIsPlaying = false;
   int _lastMusicQueueLen = -1;
   bool _sessionLoaded = false;
+  StartupBehavior _startupBehavior = StartupBehavior.resumeLastWorkspace;
+  String _lastRestorableWorkspace = 'home';
+  String? _lastExplorerPath;
+  String? _pendingRestoreWorkspace;
+  String? _pendingRestoreExplorerPath;
   Database? _db;
   String _projectPath = '';
   List<Map<String, dynamic>> _projects = [];
@@ -1120,6 +1128,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   List<Map<String, dynamic>> _browserHistory = [];
   final HomeClearState _homeClearState = HomeClearState();
   Set<String> get _dismissedHomeItems => _homeClearState.dismissedIds;
+  List<HomeQuickActionId> _homeQuickActionIds = HomeQuickActionsStore.defaultIds;
   int _lastMusicTrackChangedMs = 0;
   List<FileRecent> _homeRecentFiles = [];
   List<String> _searchSuggestions = [];
@@ -1171,12 +1180,19 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     final prevTabUrl = _activeBrowserTab.url;
     _activeToolRoutes.add(view);
     GlobalPlayerState.instance.pushToolRoute(view);
+    if (SessionRestoreState.isRestorableWorkspace(view)) {
+      _lastRestorableWorkspace = view;
+    }
+    if (view == 'media' || view == 'player' || view == 'music' || view == 'images') {
+      unawaited(MediaStoreObserver.instance.reconcileOnResume());
+    }
     _currentView = 'browser';
     if (!launchedFromBrowser) {
       _viewMode = ViewMode.home;
       _browserSubView = BrowserSubView.browsing;
     }
     _updateGlobalPlayerState();
+    _scheduleSaveSession();
     _scheduleNavigation(() {
       if (!mounted) return;
       Navigator.of(context).push(PageRouteBuilder(
@@ -1210,11 +1226,25 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
               _browserSubView = BrowserSubView.browsing;
               _urlController.clear();
             }
+            final remainingRestorable = _activeToolRoutes
+                .where(SessionRestoreState.isRestorableWorkspace)
+                .toList();
+            if (remainingRestorable.isNotEmpty) {
+              _lastRestorableWorkspace = remainingRestorable.last;
+            } else if (_viewMode == ViewMode.browsing &&
+                !_activeTab.incognito &&
+                _activeTab.url.isNotEmpty &&
+                _activeTab.url != 'about:blank') {
+              _lastRestorableWorkspace = 'browser';
+            } else if (!launchedFromBrowser) {
+              _lastRestorableWorkspace = 'home';
+            }
           });
           if (launchedFromBrowser || navigatedInsideTool) {
             _syncUrlController();
           }
           _updateGlobalPlayerState();
+          _scheduleSaveSession();
         }
       });
     });
@@ -1260,6 +1290,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           onThemeChanged: (m) {
             widget.onThemeChanged?.call(m);
             unawaited(_exportAppData());
+          },
+          onStartupBehaviorChanged: (behavior) {
+            _startupBehavior = behavior;
+            _scheduleSaveSession();
           },
           onDownloadLocationChanged: (path) {
             if (path.isNotEmpty && mounted) {
@@ -1437,7 +1471,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _saveSession();
     }
     if (state == AppLifecycleState.resumed) {
-      // Do NOT re-initialize shortcuts, feeds, or services — they persist in memory
+      // Do NOT re-initialize shortcuts, feeds, or services — they persist in memory;
+      // only reconcile media catalogs flagged dirty by Android MediaStore observers.
+      unawaited(MediaStoreObserver.instance.reconcileOnResume());
     }
     if (state == AppLifecycleState.detached) {
       passwordService.lock();
@@ -1513,6 +1549,23 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         unawaited(_videoService.loadCachedVideos().then((_) => _videoService.scanAllVideos(force: false)));
         VideoPlayerService.shared = _videoService;
         ref.read(videoPlayerServiceProvider.notifier).state = _videoService;
+        MediaStoreObserver.instance.attach(
+          onReconcileVideo: () => _videoService.reconcileIfDirty(),
+          onReconcileAudio: () => _musicService.reconcileIfDirty(),
+          onReconcileImages: () => _imageService.reconcileIfDirty(),
+          shouldReconcileImmediately: () => _hasActiveMediaTool,
+          onMarkedDirty: (kinds) {
+            if (kinds.contains('all') || kinds.contains('video')) {
+              _videoService.markCatalogDirty();
+            }
+            if (kinds.contains('all') || kinds.contains('audio') || kinds.contains('music')) {
+              _musicService.markCatalogDirty();
+            }
+            if (kinds.contains('all') || kinds.contains('images') || kinds.contains('photos')) {
+              _imageService.markCatalogDirty();
+            }
+          },
+        );
         _documentService.loadFavorites();
         ref.read(documentServiceProvider.notifier).state = _documentService;
         _documentService.scanAllDocuments();
@@ -1949,26 +2002,63 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _tabs.select(_browserTabs.first.id);
     }
 
-    // Restore the last screen the user was on (home / new tab / a web page)
-    // plus the page scroll position, so relaunching feels like resuming.
+    // RS1: Typed 5-workspace session restore honoring user startup preference.
+    _startupBehavior = StartupBehavior.fromStorage(
+      prefs.getString(SessionRestoreService.startupBehaviorKey),
+    );
+    final rawRestoreState = SessionRestoreState.fromJsonString(
+      prefs.getString(SessionRestoreService.stateKey),
+    );
+    final sanitizedRestore = rawRestoreState.sanitize(behavior: _startupBehavior);
+
     final lastMode = prefs.getString('last_view_mode');
     final lastUrl = prefs.getString('last_browser_url') ?? '';
     final lastScroll = prefs.getDouble('last_scroll_y') ?? 0;
-    if (lastMode == ViewMode.browsing.name &&
-        lastUrl.isNotEmpty && lastUrl != 'about:blank' &&
+
+    if (_startupBehavior == StartupBehavior.startAtHome) {
+      _viewMode = ViewMode.home;
+      _browserSubView = BrowserSubView.browsing;
+      _lastRestorableWorkspace = 'home';
+    } else if (sanitizedRestore.workspace == 'browser' &&
+        !_isBlockedRedirect(sanitizedRestore.browserUrl) &&
+        _browserTabs.isNotEmpty) {
+      final tab = _browserTabs.first;
+      _tabNavigation.commit(tab, sanitizedRestore.browserUrl);
+      _viewMode = ViewMode.browsing;
+      _browserSubView = BrowserSubView.browsing;
+      _lastRestorableWorkspace = 'browser';
+      final scrollRestore = sanitizedRestore.browserScrollY > 0
+          ? sanitizedRestore.browserScrollY
+          : lastScroll;
+      if (scrollRestore > 0) _pendingScrollRestore[tab.id] = scrollRestore;
+      _syncUrlController();
+    } else if (SessionRestoreState.isRestorableWorkspace(sanitizedRestore.workspace) &&
+        sanitizedRestore.workspace != 'browser') {
+      // Seed Makaw Home underneath so Back walks step-by-step back to Home.
+      _viewMode = ViewMode.home;
+      _browserSubView = BrowserSubView.browsing;
+      _lastRestorableWorkspace = sanitizedRestore.workspace;
+      _lastExplorerPath = sanitizedRestore.explorerPath;
+      _pendingRestoreWorkspace = sanitizedRestore.workspace;
+      _pendingRestoreExplorerPath = sanitizedRestore.explorerPath;
+    } else if (rawRestoreState.workspace == 'home' &&
+        lastMode == ViewMode.browsing.name &&
+        lastUrl.isNotEmpty &&
+        lastUrl != 'about:blank' &&
         !_isBlockedRedirect(lastUrl) &&
         _browserTabs.isNotEmpty) {
       final tab = _browserTabs.first;
       _tabNavigation.commit(tab, lastUrl);
       _viewMode = ViewMode.browsing;
       _browserSubView = BrowserSubView.browsing;
+      _lastRestorableWorkspace = 'browser';
       if (lastScroll > 0) _pendingScrollRestore[tab.id] = lastScroll;
       _syncUrlController();
     } else {
-      // Makaw always defaults to Makaw Home on cold launch. You should only be
-      // able to reach the browser explicitly from Makaw Home.
+      // Default to Makaw Home when no restorable workspace was recorded.
       _viewMode = ViewMode.home;
       _browserSubView = BrowserSubView.browsing;
+      _lastRestorableWorkspace = 'home';
     }
     final savedDismissed = prefs.getStringList('dismissed_home_items');
     if (savedDismissed != null) {
@@ -1976,8 +2066,27 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     }
     _homeClearState.continueClearedAtMs = prefs.getInt('home_continue_cleared_at') ?? 0;
     _homeClearState.recentClearedAtMs = prefs.getInt('home_recent_cleared_at') ?? 0;
+    _homeQuickActionIds = HomeQuickActionsStore.sanitize(
+      prefs.getStringList(HomeQuickActionsStore.prefsKey),
+    );
     _sessionLoaded = true;
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      final pendingWs = _pendingRestoreWorkspace;
+      final pendingExplorer = _pendingRestoreExplorerPath;
+      if (pendingWs != null) {
+        _pendingRestoreWorkspace = null;
+        _pendingRestoreExplorerPath = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (pendingWs == 'files' && pendingExplorer != null && pendingExplorer.isNotEmpty) {
+            _openFileExplorerAt(pendingExplorer, fromHome: true);
+          } else {
+            _switchToView(pendingWs);
+          }
+        });
+      }
+    }
   }
 
   Timer? _saveSessionDebounce;
@@ -2012,6 +2121,35 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     await prefs.setString('last_view_mode', _viewMode.name);
     await prefs.setString('last_browser_url', activeTab.incognito ? '' : activeTab.url);
     await prefs.setDouble('last_scroll_y', _lastScrollY);
+
+    final restorableActive = _activeToolRoutes
+        .where(SessionRestoreState.isRestorableWorkspace)
+        .toList();
+    String effectiveWorkspace;
+    if (_isIncognitoActive) {
+      effectiveWorkspace = 'home';
+    } else if (restorableActive.isNotEmpty) {
+      effectiveWorkspace = restorableActive.last;
+    } else if (_viewMode == ViewMode.browsing &&
+        !activeTab.incognito &&
+        activeTab.url.isNotEmpty &&
+        activeTab.url != 'about:blank') {
+      effectiveWorkspace = 'browser';
+    } else if (SessionRestoreState.isRestorableWorkspace(_lastRestorableWorkspace) &&
+        _appRouteObserver.hasPushedRoutes) {
+      effectiveWorkspace = _lastRestorableWorkspace;
+    } else {
+      effectiveWorkspace = 'home';
+    }
+    final restoreSnapshot = SessionRestoreState(
+      workspace: effectiveWorkspace,
+      browserUrl: effectiveWorkspace == 'browser' ? activeTab.url : '',
+      browserScrollY: effectiveWorkspace == 'browser' ? _lastScrollY : 0,
+      explorerPath: effectiveWorkspace == 'files' ? _lastExplorerPath : null,
+      savedAtMs: DateTime.now().millisecondsSinceEpoch,
+    ).sanitize(behavior: StartupBehavior.resumeLastWorkspace);
+    await prefs.setString(SessionRestoreService.stateKey, restoreSnapshot.toJsonString());
+
     await prefs.setStringList('dismissed_home_items', _dismissedHomeItems.toList());
     await prefs.setInt('home_continue_cleared_at', _homeClearState.continueClearedAtMs);
     await prefs.setInt('home_recent_cleared_at', _homeClearState.recentClearedAtMs);
@@ -5766,6 +5904,8 @@ TappableIcon(
   void _goToMakawHome() {
     if (!mounted) return;
     unawaited(_loadHomeRecentFiles());
+    _lastRestorableWorkspace = 'home';
+    _scheduleSaveSession();
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).popUntil((r) => r.isFirst);
     }
@@ -5837,7 +5977,23 @@ TappableIcon(
       onClearContinue: _clearHomeContinueGroup,
       onClearRecent: _clearHomeRecentGroup,
       onDismissItem: _dismissHomeActivityItem,
+      quickActionIds: _homeQuickActionIds,
+      onQuickActionsChanged: (ids) {
+        setState(() => _homeQuickActionIds = ids);
+        unawaited(HomeQuickActionsStore.save(ids));
+      },
     );
+  }
+
+  /// Normalizes a URL into a canonical host/site key (`www.example.com` -> `example.com`)
+  /// so Home shows at most one newest entry per site across Continue & Recent.
+  static String normalizeHomeSiteKey(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri != null && uri.host.isNotEmpty) {
+      final host = uri.host.toLowerCase();
+      return host.startsWith('www.') ? host.substring(4) : host;
+    }
+    return url.trim().toLowerCase();
   }
 
   /// Home "Continue" rail: only real in-progress state (playing song, last
@@ -5906,6 +6062,9 @@ TappableIcon(
             accent: const Color(0xFF38BDF8),
             onTap: () => _navigateInCurrentTab(url),
             onDismiss: () => _dismissHomeActivityItemById(id),
+            secondaryActionLabel: 'View browser history',
+            secondaryActionIcon: Icons.history_rounded,
+            onSecondaryAction: () => _switchToView('history'),
           );
           items.add(item);
           break;
@@ -5975,10 +6134,42 @@ TappableIcon(
   }
 
   /// Home "Recent" list: recent files plus recently visited pages (excluding
-  /// the page already surfaced under Continue).
+  /// the site/file already surfaced under Continue or active Home player cards).
   List<HomeActivityItem> _buildHomeRecentItems() {
     final items = <HomeActivityItem>[];
     final seenFilePaths = <String>{};
+
+    // Exclude active Home player or Continue file/video items from Recent so
+    // the Home projection never shows duplicate cards across rails.
+    final activeSong = _musicService.currentSong;
+    if (activeSong != null && !_miniPlayerDismissed) {
+      seenFilePaths.add(activeSong.filePath.replaceAll('\\', '/').toLowerCase());
+    }
+    final activeOrLastVideo = _videoService.activeVideoPath ?? _videoService.lastInProgress;
+    if (activeOrLastVideo != null) {
+      final hasLiveVideo = _videoService.isVideoPlaying ||
+          _homeClearState.isContinueAllowed(
+            'video_tile_$activeOrLastVideo',
+            _videoService.resumeUpdatedAt(activeOrLastVideo),
+          ) ||
+          _homeClearState.isContinueAllowed(
+            'video_$activeOrLastVideo',
+            _videoService.resumeUpdatedAt(activeOrLastVideo),
+          );
+      if (hasLiveVideo) {
+        seenFilePaths.add(activeOrLastVideo.replaceAll('\\', '/').toLowerCase());
+      }
+    }
+    for (final file in _homeRecentFiles) {
+      final existsAsFile = File(file.path).existsSync();
+      final existsAsDir = !existsAsFile && Directory(file.path).existsSync();
+      if (!existsAsFile && !existsAsDir) continue;
+      if (_homeClearState.isContinueAllowed('file_${file.path}', file.lastOpened.millisecondsSinceEpoch)) {
+        seenFilePaths.add(file.path.replaceAll('\\', '/').toLowerCase());
+        break;
+      }
+    }
+
     for (final file in _homeRecentFiles) {
       final existsAsFile = File(file.path).existsSync();
       final existsAsDir = !existsAsFile && Directory(file.path).existsSync();
@@ -6011,7 +6202,7 @@ TappableIcon(
       items.add(item);
       if (items.length >= 4) break;
     }
-    // Skip the URL already surfaced under Continue.
+    // Skip the site already surfaced under Continue.
     String? continueUrl;
     for (final entry in _browserHistory) {
       final url = entry['url']?.toString() ?? '';
@@ -6022,17 +6213,17 @@ TappableIcon(
         break;
       }
     }
-    final seenSites = <String>{};
+    final seenSites = <String>{
+      if (continueUrl != null) normalizeHomeSiteKey(continueUrl),
+    };
     var historyCount = 0;
     for (final entry in _browserHistory) {
       final url = entry['url']?.toString() ?? '';
       if (url.isEmpty || url == continueUrl) continue;
 
-      // Deduplicate by site/host and URL: if a tool has several instances on the same file, page, site etc.
-      // only the last instance is recorded and seen on Recent.
-      // All previous instances get updated to current instance, while all instances are preserved in Browser History.
-      final uri = Uri.tryParse(url);
-      final siteKey = (uri != null && uri.host.isNotEmpty) ? uri.host.toLowerCase() : url.toLowerCase();
+      // Deduplicate by normalized site host across both Continue and Recent;
+      // full visit history remains intact in Browser History.
+      final siteKey = normalizeHomeSiteKey(url);
       if (!seenSites.add(siteKey)) continue;
 
       final id = 'recent_browser_$url';
@@ -6053,6 +6244,9 @@ TappableIcon(
         accent: const Color(0xFF38BDF8),
         onTap: () => _navigateInCurrentTab(url),
         onDismiss: () => _dismissHomeActivityItemById(id),
+        secondaryActionLabel: 'View browser history',
+        secondaryActionIcon: Icons.history_rounded,
+        onSecondaryAction: () => _switchToView('history'),
       );
       items.add(item);
       historyCount++;
@@ -6173,6 +6367,10 @@ TappableIcon(
       return;
     }
     _pendingExplorerPath = Directory(path).existsSync() ? path : p.dirname(path);
+    if (!SessionRestoreState.isSensitiveOrPrivatePath(_pendingExplorerPath)) {
+      _lastExplorerPath = _pendingExplorerPath;
+      _lastRestorableWorkspace = 'files';
+    }
     _pendingExplorerHighlightPath = highlightFile ?? (File(path).existsSync() ? path : null);
     _pendingExplorerAutoOpen = autoOpen;
     _switchToView('files');

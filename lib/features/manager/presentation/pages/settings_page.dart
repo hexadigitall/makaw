@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/services/root_service.dart';
+import '../../../../core/services/session_restore_state.dart';
 import '../../../../core/storage/settings_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
@@ -24,6 +25,7 @@ class SettingsPage extends StatefulWidget {
   final String themeMode;
   final ValueListenable<String>? themeModeListenable;
   final ValueChanged<String> onThemeChanged;
+  final ValueChanged<StartupBehavior>? onStartupBehaviorChanged;
   final void Function(String path)? onDownloadLocationChanged;
   final ContentBlockerService? contentBlocker;
   final MusicPlayerService? musicService;
@@ -37,6 +39,7 @@ class SettingsPage extends StatefulWidget {
     required this.themeMode,
     this.themeModeListenable,
     required this.onThemeChanged,
+    this.onStartupBehaviorChanged,
     this.onDownloadLocationChanged,
     this.contentBlocker,
     this.musicService,
@@ -54,6 +57,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
   static const String _hidePrivateVideoKey = 'video_hide_private_folder';
 
   late String _activeThemeMode;
+  StartupBehavior _startupBehavior = StartupBehavior.resumeLastWorkspace;
   String _downloadLocation = '';
   bool _permissionGranted = false;
   bool _rootAvailable = false;
@@ -111,11 +115,13 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
 
   Future<void> _loadPreferences() async {
     final prefs = await SharedPreferences.getInstance();
+    final startupBehavior = await SessionRestoreService.loadStartupBehavior();
     final loc = prefs.getString('download_location') ?? '';
     final hidePrivate = prefs.getBool(_hidePrivateVideoKey) ?? false;
     final music = widget.musicService;
     if (!mounted) return;
     setState(() {
+      _startupBehavior = startupBehavior;
       _downloadLocation = loc;
       _hidePrivateVideoFolder = hidePrivate;
       if (music != null) {
@@ -246,6 +252,14 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               title: 'Theme mode',
               subtitle: _themeLabel(_activeThemeMode),
               onTap: _showThemeDialog,
+            ),
+            Divider(height: 1, color: colors.border),
+            _tile(
+              colors,
+              icon: Icons.restart_alt_rounded,
+              title: 'Startup behavior',
+              subtitle: _startupBehavior.label,
+              onTap: _showStartupBehaviorDialog,
             ),
           ]),
           const SizedBox(height: 20),
@@ -592,6 +606,48 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                   Text(o.$2, style: TextStyle(color: colors.textPrimary)),
                 ],
               ),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _selectStartupBehavior(StartupBehavior behavior) async {
+    if (_startupBehavior != behavior && mounted) {
+      setState(() => _startupBehavior = behavior);
+    }
+    await SessionRestoreService.saveStartupBehavior(behavior);
+    widget.onStartupBehaviorChanged?.call(behavior);
+  }
+
+  void _showStartupBehaviorDialog() {
+    final colors = _SettingsColors.of(context);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: colors.dialogBg,
+        title: Text(
+          'Startup behavior',
+          style: TextStyle(
+            color: colors.textPrimary,
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: StartupBehavior.values.map((behavior) {
+            return RadioListTile<StartupBehavior>(
+              value: behavior,
+              groupValue: _startupBehavior,
+              activeColor: colors.accent,
+              onChanged: (v) {
+                Navigator.of(ctx).pop();
+                if (v != null) unawaited(_selectStartupBehavior(v));
+              },
+              title: Text(behavior.label, style: TextStyle(color: colors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
+              subtitle: Text(behavior.description, style: TextStyle(color: colors.textMuted, fontSize: 12)),
             );
           }).toList(),
         ),

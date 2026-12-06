@@ -20,22 +20,70 @@ class ImageViewerService extends ChangeNotifier {
   List<int> _favoriteIds = [];
   List<int> get favoriteIds => _favoriteIds;
 
+  static const Duration defaultScanTtl = Duration(minutes: 15);
   bool _isScanning = false;
   bool get isScanning => _isScanning;
+  DateTime? _lastScanTime;
+  bool _hasCompletedScan = false;
+  bool get hasCompletedScan => _hasCompletedScan;
+  bool _catalogDirty = false;
+  bool get isCatalogDirty => _catalogDirty;
+  void markCatalogDirty() {
+    _catalogDirty = true;
+  }
+  Future<void>? _activeScan;
 
   final List<String> _imgExts = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif'];
 
-  Future<void> scanAllImages() async {
+  Future<void> reconcileIfDirty({List<String>? scanRootsOverride}) async {
+    if (!_catalogDirty) return;
+    await scanAllImages(force: true, scanRootsOverride: scanRootsOverride);
+  }
+
+  Future<void> scanAllImages({
+    bool force = false,
+    List<String>? scanRootsOverride,
+  }) {
+    if (_activeScan != null) return _activeScan!;
+    if (!force &&
+        !_catalogDirty &&
+        _hasCompletedScan &&
+        _lastScanTime != null &&
+        DateTime.now().difference(_lastScanTime!) < defaultScanTtl) {
+      return Future.value();
+    }
+    _catalogDirty = false;
+    final future = _performScanAllImages(
+      force: force,
+      scanRootsOverride: scanRootsOverride,
+    );
+    _activeScan = future;
+    return future.whenComplete(() {
+      if (identical(_activeScan, future)) {
+        _activeScan = null;
+      }
+    });
+  }
+
+  Future<void> _performScanAllImages({
+    required bool force,
+    List<String>? scanRootsOverride,
+  }) async {
+    final hadCached = _allImages.isNotEmpty;
     _isScanning = true;
-    notifyListeners();
+    if (!hadCached || force) {
+      notifyListeners();
+    }
     final found = <ImageFileInfo>{};
     final seenPaths = <String>{};
-    final dirs = PlatformPaths.imageScanRoots();
+    final dirs = scanRootsOverride ?? PlatformPaths.imageScanRoots();
     for (final dirPath in dirs) {
       await _scanDir(dirPath, found, seenPaths, depth: 0);
     }
     _allImages = found.toList();
     _organize();
+    _lastScanTime = DateTime.now();
+    _hasCompletedScan = true;
     _isScanning = false;
     notifyListeners();
   }

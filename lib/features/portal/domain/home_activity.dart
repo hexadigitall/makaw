@@ -11,6 +11,9 @@ class HomeActivityItem {
   final Color accent;
   final VoidCallback onTap;
   final VoidCallback? onDismiss;
+  final String? secondaryActionLabel;
+  final IconData? secondaryActionIcon;
+  final VoidCallback? onSecondaryAction;
 
   const HomeActivityItem({
     this.id = '',
@@ -20,5 +23,8 @@ class HomeActivityItem {
     required this.accent,
     required this.onTap,
     this.onDismiss,
+    this.secondaryActionLabel,
+    this.secondaryActionIcon,
+    this.onSecondaryAction,
   });
 }
