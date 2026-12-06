@@ -33,6 +33,8 @@ class OnlineSubtitleCandidate {
   final String source;
   final String format;
   final String? encoding;
+  final int downloads;
+  final bool hearingImpaired;
 
   const OnlineSubtitleCandidate({
     required this.id,
@@ -43,18 +45,24 @@ class OnlineSubtitleCandidate {
     required this.source,
     this.format = 'srt',
     this.encoding,
+    this.downloads = 0,
+    this.hearingImpaired = false,
   });
 }
 
 /// Captcha-free online subtitle search and download service.
 ///
-/// Resolves canonical IMDb IDs via IMDb Suggest / TVMaze (blocking Private,
-/// Incognito, and credential-like names locally before any network request),
-/// fetches direct `.srt`/archive links from OpenSubtitles v3, and validates
-/// payloads against HTML CAPTCHA/interstitial responses.
+/// Combines real-time episode/movie indexing (`rest.opensubtitles.org` with
+/// honest `Makaw/1.0` headers), IMDb Suggest + TVMaze series ID resolution,
+/// and direct UTF-8 `.srt` delivery via `subs5.strem.io` (with Stremio catalog
+/// fallback), while strictly blocking Private/Incognito/credential names locally.
 class OnlineSubtitleService {
   static const Duration requestTimeout = Duration(seconds: 10);
   static const Duration downloadTimeout = Duration(seconds: 15);
+  static const Map<String, String> _restHeaders = {
+    'User-Agent': 'Makaw/1.0',
+    'X-User-Agent': 'Makaw/1.0',
+  };
 
   static const Map<String, Set<String>> _languageMap = {
     'english': {'eng', 'en'},
@@ -82,6 +90,34 @@ class OnlineSubtitleService {
     'turkish': {'tur', 'tr'},
     'ukrainian': {'ukr', 'uk'},
     'vietnamese': {'vie', 'vi'},
+  };
+
+  static const Map<String, String> _primarySlugMap = {
+    'english': 'eng',
+    'arabic': 'ara',
+    'bengali': 'ben',
+    'chinese': 'chi',
+    'dutch': 'dut',
+    'french': 'fre',
+    'german': 'ger',
+    'greek': 'ell',
+    'hebrew': 'heb',
+    'hindi': 'hin',
+    'indonesian': 'ind',
+    'italian': 'ita',
+    'japanese': 'jpn',
+    'korean': 'kor',
+    'persian': 'per',
+    'polish': 'pol',
+    'portuguese': 'por',
+    'romanian': 'rum',
+    'russian': 'rus',
+    'spanish': 'spa',
+    'swedish': 'swe',
+    'thai': 'tha',
+    'turkish': 'tur',
+    'ukrainian': 'ukr',
+    'vietnamese': 'vie',
   };
 
   static const Map<String, String> _codeToDisplay = {
@@ -150,6 +186,12 @@ class OnlineSubtitleService {
     final key = langName.trim().toLowerCase();
     if (key.isEmpty || key == 'all') return const {};
     return _languageMap[key] ?? {key};
+  }
+
+  static String? primaryRestLanguageSlug(String langName) {
+    final key = langName.trim().toLowerCase();
+    if (key.isEmpty || key == 'all') return null;
+    return _primarySlugMap[key];
   }
 
   /// Extracts a clean title, optional season/episode, and optional year from
@@ -233,7 +275,7 @@ class OnlineSubtitleService {
       },
     );
 
-    // Strip embedded domain watermarks (e.g., site.com / mirror.tv) and release tags.
+    // Strip embedded domain watermarks and release quality/codec tags.
     working = working.replaceAll(
       RegExp(r'\b[a-z0-9-]+\.(com|net|org|tv|me|io|cc|ch|co)\b',
           caseSensitive: false),
@@ -313,15 +355,43 @@ class OnlineSubtitleService {
     if (parsed.cleanTitle.isEmpty) return const [];
 
     final imdbCandidates = await _resolveImdbCandidates(parsed);
-    if (imdbCandidates.isEmpty) return const [];
-
     final desiredCodes = languageCodesForName(language);
+    final langSlug = primaryRestLanguageSlug(language);
     final queryTokens = parsed.cleanTitle
         .toLowerCase()
         .split(RegExp(r'\s+'))
         .where((t) => t.length >= 3)
         .toSet();
 
+    // 1. Primary: Real-time structured IMDb lookup on rest.opensubtitles.org -> subs5.strem.io UTF-8 SRT.
+    for (final c in imdbCandidates.take(3)) {
+      final digits = c.imdbId.replaceFirst(RegExp(r'^tt', caseSensitive: false), '');
+      if (digits.isEmpty) continue;
+      final restPath = parsed.isEpisode
+          ? '/search/episode-${parsed.episode}/imdbid-$digits/season-${parsed.season}${langSlug != null ? '/sublanguageid-$langSlug' : ''}'
+          : '/search/imdbid-$digits${langSlug != null ? '/sublanguageid-$langSlug' : ''}';
+      final found = await _queryRestOpenSubtitles(
+        restPath,
+        desiredCodes: desiredCodes,
+        queryTokens: queryTokens,
+      );
+      if (found.isNotEmpty) return found;
+    }
+
+    // 2. Fallback: Real-time fulltext query on rest.opensubtitles.org.
+    final fulltextQuery = suggestSearchQuery(rawQuery).toLowerCase();
+    if (fulltextQuery.isNotEmpty) {
+      final fulltextPath =
+          '/search/query-${Uri.encodeComponent(fulltextQuery)}${langSlug != null ? '/sublanguageid-$langSlug' : ''}';
+      final found = await _queryRestOpenSubtitles(
+        fulltextPath,
+        desiredCodes: desiredCodes,
+        queryTokens: queryTokens,
+      );
+      if (found.isNotEmpty) return found;
+    }
+
+    // 3. Secondary fallback: opensubtitles-v3.strem.io JSON catalog.
     for (final c in imdbCandidates.take(3)) {
       final paths = <String>[
         if (parsed.isEpisode)
@@ -340,6 +410,7 @@ class OnlineSubtitleService {
         if (found.isNotEmpty) return found;
       }
     }
+
     return const [];
   }
 
@@ -407,14 +478,13 @@ class OnlineSubtitleService {
       return [(imdbId: parsed.cleanTitle.toLowerCase(), isSeries: parsed.isEpisode)];
     }
 
-    final preferredSeries = <({String imdbId, bool isSeries})>[];
+    final exactYearMatches = <({String imdbId, bool isSeries})>[];
+    final typeMatches = <({String imdbId, bool isSeries})>[];
     final others = <({String imdbId, bool isSeries})>[];
     final seen = <String>{};
 
     try {
-      final suggestQuery = parsed.isEpisode || parsed.year == null
-          ? parsed.cleanTitle.toLowerCase()
-          : '${parsed.cleanTitle} ${parsed.year}'.toLowerCase();
+      final suggestQuery = parsed.cleanTitle.toLowerCase();
       final uri = Uri.https(
         'v3.sg.media-imdb.com',
         '/suggestion/x/${Uri.encodeComponent(suggestQuery)}.json',
@@ -431,9 +501,14 @@ class OnlineSubtitleService {
           final isSeries = qid.contains('tvseries') ||
               qid.contains('tvminiseries') ||
               qid.contains('tv series');
+          final rowYear = int.tryParse(row['y']?.toString() ?? '');
           final rec = (imdbId: id, isSeries: isSeries);
-          if (parsed.isEpisode == isSeries) {
-            preferredSeries.add(rec);
+          if (parsed.isEpisode == isSeries &&
+              parsed.year != null &&
+              rowYear == parsed.year) {
+            exactYearMatches.add(rec);
+          } else if (parsed.isEpisode == isSeries) {
+            typeMatches.add(rec);
           } else {
             others.add(rec);
           }
@@ -441,7 +516,7 @@ class OnlineSubtitleService {
       }
     } catch (_) {}
 
-    if (parsed.isEpisode && preferredSeries.isEmpty) {
+    if (parsed.isEpisode && exactYearMatches.isEmpty && typeMatches.isEmpty) {
       try {
         final uri = Uri.https(
           'api.tvmaze.com',
@@ -454,13 +529,87 @@ class OnlineSubtitleService {
           final externals = decoded is Map ? decoded['externals'] : null;
           final imdb = externals is Map ? externals['imdb']?.toString().trim() : null;
           if (imdb != null && imdb.startsWith('tt') && seen.add(imdb)) {
-            preferredSeries.add((imdbId: imdb, isSeries: true));
+            typeMatches.add((imdbId: imdb, isSeries: true));
           }
         }
       } catch (_) {}
     }
 
-    return [...preferredSeries, ...others];
+    return [...exactYearMatches, ...typeMatches, ...others];
+  }
+
+  Future<List<OnlineSubtitleCandidate>> _queryRestOpenSubtitles(
+    String path, {
+    required Set<String> desiredCodes,
+    required Set<String> queryTokens,
+  }) async {
+    try {
+      final uri = Uri.parse('https://rest.opensubtitles.org$path');
+      final res = await _client
+          .get(uri, headers: _restHeaders)
+          .timeout(requestTimeout);
+      if (res.statusCode != 200 || res.body.trim().isEmpty) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! List) return const [];
+
+      final seenUrls = <String>{};
+      final out = <OnlineSubtitleCandidate>[];
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final fileId = item['IDSubtitleFile']?.toString().trim() ?? '';
+        if (!RegExp(r'^\d+$').hasMatch(fileId)) continue;
+
+        final langCode =
+            (item['SubLanguageID'] ?? '').toString().trim().toLowerCase();
+        if (desiredCodes.isNotEmpty && !desiredCodes.contains(langCode)) {
+          continue;
+        }
+
+        final url =
+            'https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/$fileId';
+        if (!seenUrls.add(url)) continue;
+
+        final fileName = item['SubFileName']?.toString().trim() ?? '';
+        final releaseName = item['MovieReleaseName']?.toString().trim() ?? '';
+        final title = fileName.isNotEmpty
+            ? fileName
+            : (releaseName.isNotEmpty ? releaseName : 'Subtitle #$fileId');
+        final downloads =
+            int.tryParse(item['SubDownloadsCnt']?.toString() ?? '0') ?? 0;
+        final sdh = item['SubHearingImpaired']?.toString() == '1';
+        final fmt = item['SubFormat']?.toString().trim().toLowerCase();
+
+        out.add(
+          OnlineSubtitleCandidate(
+            id: fileId,
+            title: title,
+            languageCode: langCode.isEmpty ? 'und' : langCode,
+            languageLabel: item['LanguageName']?.toString().trim().isNotEmpty == true
+                ? item['LanguageName'].toString().trim()
+                : (_codeToDisplay[langCode] ?? langCode.toUpperCase()),
+            downloadUrl: url,
+            source: 'OpenSubtitles',
+            format: (fmt != null && fmt.isNotEmpty) ? fmt : 'srt',
+            encoding: item['SubEncoding']?.toString(),
+            downloads: downloads,
+            hearingImpaired: sdh,
+          ),
+        );
+      }
+
+      out.sort((a, b) {
+        if (a.hearingImpaired != b.hearingImpaired) {
+          return a.hearingImpaired ? 1 : -1;
+        }
+        final aHits = queryTokens.where((t) => a.title.toLowerCase().contains(t)).length;
+        final bHits = queryTokens.where((t) => b.title.toLowerCase().contains(t)).length;
+        if (aHits != bHits) return bHits.compareTo(aHits);
+        return b.downloads.compareTo(a.downloads);
+      });
+      return out.take(30).toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<List<OnlineSubtitleCandidate>> _queryStremioOpenSubtitles(

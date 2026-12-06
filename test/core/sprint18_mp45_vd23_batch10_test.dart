@@ -338,7 +338,10 @@ void main() {
 
       expect(find.text('Video Discover & Episodes'), findsOneWidget);
       expect(find.text('Episodes (0)'), findsOneWidget);
-      expect(find.text('Discover'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(TabBar), matching: find.text('Discover')),
+        findsOneWidget,
+      );
       expect(find.text('Downloads'), findsOneWidget);
 
       await tester.tap(find.text('Downloads'));

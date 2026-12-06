@@ -6,6 +6,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../browser/data/services/ad_blocker_service.dart';
+import '../../../browser/data/services/content_blocker_service.dart';
 import '../../../browser/presentation/providers/download_service.dart';
 
 /// Parsed quality and codec metadata extracted from a media URL or filename.
@@ -159,6 +161,7 @@ class InVideoAcquisitionSheet extends StatefulWidget {
   final int? maxSizeBudgetMb;
   final DownloadService? downloadService;
   final void Function(DownloadItem item)? onDownloadStarted;
+  final void Function(DownloadItem item)? onDownloadCompleted;
 
   const InVideoAcquisitionSheet({
     super.key,
@@ -169,6 +172,7 @@ class InVideoAcquisitionSheet extends StatefulWidget {
     this.maxSizeBudgetMb,
     this.downloadService,
     this.onDownloadStarted,
+    this.onDownloadCompleted,
   });
 
   static const Set<String> _directMediaExts = {
@@ -233,6 +237,18 @@ class InVideoAcquisitionSheet extends StatefulWidget {
     return VideoStreamHints(resolution: resolution, codec: codec);
   }
 
+  /// Returns true when [url] uses an unsafe scheme or is flagged by ad/content blockers.
+  static bool shouldBlockNavigation(
+    String url, {
+    required bool adBlocked,
+    required bool contentBlocked,
+  }) {
+    final uri = Uri.tryParse(url.trim());
+    final scheme = uri?.scheme.toLowerCase() ?? '';
+    if (scheme != 'http' && scheme != 'https') return true;
+    return adBlocked || contentBlocked;
+  }
+
   /// Returns true when [rawUrl] points to a downloadable HTTP(S) media stream/file.
   static bool isDirectMediaUrl(String rawUrl) {
     final clean = rawUrl.trim();
@@ -285,6 +301,8 @@ class InVideoAcquisitionSheet extends StatefulWidget {
 }
 
 class _InVideoAcquisitionSheetState extends State<InVideoAcquisitionSheet> {
+  final AdBlockerService _adBlocker = AdBlockerService();
+  final ContentBlockerService _contentBlocker = ContentBlockerService();
   InAppWebViewController? _webController;
   late final TextEditingController _addressCtrl;
   final List<String> _detectedMedia = [];
@@ -295,6 +313,7 @@ class _InVideoAcquisitionSheetState extends State<InVideoAcquisitionSheet> {
   double _pageProgress = 0;
   bool _canGoBack = false;
   DownloadItem? _activeDownload;
+  String? _completedNotifiedId;
 
   int get _budgetMb =>
       widget.maxSizeBudgetMb ??
@@ -333,6 +352,7 @@ class _InVideoAcquisitionSheetState extends State<InVideoAcquisitionSheet> {
       _detectedMedia.add(_currentUrl);
       unawaited(_probeStreamSize(_currentUrl));
     }
+    unawaited(_contentBlocker.loadSettings());
     unawaited(_loadUserSources());
   }
 
@@ -798,6 +818,13 @@ class _InVideoAcquisitionSheetState extends State<InVideoAcquisitionSheet> {
                 listenable: widget.downloadService!,
                 builder: (_, __) {
                   final dl = _activeDownload!;
+                  if (dl.state == DownloadState.completed &&
+                      _completedNotifiedId != dl.id) {
+                    _completedNotifiedId = dl.id;
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) widget.onDownloadCompleted?.call(dl);
+                    });
+                  }
                   final pct = (dl.progress * 100).round();
                   return Container(
                     width: double.infinity,
@@ -874,6 +901,7 @@ class _InVideoAcquisitionSheetState extends State<InVideoAcquisitionSheet> {
                     useShouldOverrideUrlLoading: true,
                     javaScriptCanOpenWindowsAutomatically: false,
                     mediaPlaybackRequiresUserGesture: false,
+                    contentBlockers: _adBlocker.getContentBlockerRules(),
                   ),
                   onWebViewCreated: (ctrl) => _webController = ctrl,
                   onProgressChanged: (_, p) {
@@ -890,11 +918,15 @@ class _InVideoAcquisitionSheetState extends State<InVideoAcquisitionSheet> {
                     });
                   },
                   shouldOverrideUrlLoading: (_, navAction) async {
-                    final scheme = navAction.request.url?.scheme.toLowerCase() ?? '';
-                    if (scheme == 'http' || scheme == 'https') {
-                      return NavigationActionPolicy.ALLOW;
-                    }
-                    return NavigationActionPolicy.CANCEL;
+                    final targetUrl = navAction.request.url?.toString() ?? '';
+                    final blocked = InVideoAcquisitionSheet.shouldBlockNavigation(
+                      targetUrl,
+                      adBlocked: _adBlocker.isBlocked(targetUrl),
+                      contentBlocked: _contentBlocker.shouldBlockUrl(targetUrl),
+                    );
+                    return blocked
+                        ? NavigationActionPolicy.CANCEL
+                        : NavigationActionPolicy.ALLOW;
                   },
                   onCreateWindow: (_, __) async => false,
                   onLoadResource: (_, resource) {

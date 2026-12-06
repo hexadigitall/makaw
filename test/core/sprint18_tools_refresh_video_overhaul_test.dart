@@ -359,6 +359,33 @@ void main() {
         ),
         'Inception 2010',
       );
+
+      final tracker = OnlineSubtitleService.parseQuery(
+        'Tracker - S04E08 HD (ReleaseMirror.Com) otv-5fgvd.mp4',
+      );
+      expect(tracker.cleanTitle, 'Tracker');
+      expect(tracker.season, 4);
+      expect(tracker.episode, 8);
+      expect(
+        OnlineSubtitleService.suggestSearchQuery(
+          'Tracker - S04E08 HD (ReleaseMirror.Com) otv-5fgvd.mp4',
+        ),
+        'Tracker S04E08',
+      );
+
+      final darkMatter = OnlineSubtitleService.parseQuery(
+        'Dark Matter 2024 - S02E01 HD (ReleaseMirror.Com) otv-k64mg.mp4',
+      );
+      expect(darkMatter.cleanTitle, 'Dark Matter');
+      expect(darkMatter.year, 2024);
+      expect(darkMatter.season, 2);
+      expect(darkMatter.episode, 1);
+      expect(
+        OnlineSubtitleService.suggestSearchQuery(
+          'Dark Matter 2024 - S02E01 HD (ReleaseMirror.Com) otv-k64mg.mp4',
+        ),
+        'Dark Matter S02E01',
+      );
     });
 
     test('isBlockedQuery rejects Private, Incognito, and credential tokens', () {
@@ -501,12 +528,72 @@ void main() {
       expect(html.error, contains('HTML page'));
     });
 
+    test('search resolves latest episode via rest.opensubtitles.org and maps directly to subs5.strem.io UTF-8 SRT', () async {
+      final svc = OnlineSubtitleService(
+        client: MockClient((req) async {
+          final url = req.url.toString();
+          if (url.contains('v3.sg.media-imdb.com/suggestion/x/tracker.json')) {
+            return http.Response(
+              jsonEncode({
+                'd': [
+                  {'id': 'tt13875494', 'l': 'Tracker', 'qid': 'tvSeries', 'y': 2024},
+                  {'id': 'tt1414378', 'l': 'Tracker', 'qid': 'movie', 'y': 2010},
+                ],
+              }),
+              200,
+            );
+          }
+          if (url.contains('rest.opensubtitles.org/search/episode-8/imdbid-13875494/season-4/sublanguageid-eng')) {
+            expect(req.headers['User-Agent'], 'Makaw/1.0');
+            return http.Response(
+              jsonEncode([
+                {
+                  'IDSubtitleFile': '1962775821',
+                  'SubFileName': 'Tracker.2024.S04E08.WEB (SDH).srt',
+                  'SubLanguageID': 'eng',
+                  'LanguageName': 'English',
+                  'SubDownloadsCnt': '5000',
+                  'SubHearingImpaired': '1',
+                },
+                {
+                  'IDSubtitleFile': '1962779054',
+                  'SubFileName': 'Tracker.2024.S04E08.1080p.WEB.h264-ETHEL.srt',
+                  'SubLanguageID': 'eng',
+                  'LanguageName': 'English',
+                  'SubDownloadsCnt': '1412',
+                  'SubHearingImpaired': '0',
+                },
+              ]),
+              200,
+            );
+          }
+          // Simulate Stremio catalog lag returning empty for S04E08.
+          if (url.contains('opensubtitles-v3.strem.io')) {
+            return http.Response(jsonEncode({'subtitles': []}), 200);
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      addTearDown(svc.close);
+
+      final hits = await svc.search('Tracker - S04E08 HD (ReleaseMirror.Com) otv-5fgvd.mp4');
+      expect(hits, hasLength(2));
+      // Non-SDH ranked first ahead of higher-download SDH track.
+      expect(hits.first.id, '1962779054');
+      expect(hits.first.downloads, 1412);
+      expect(
+        hits.first.downloadUrl,
+        'https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1962779054',
+      );
+      expect(hits[1].hearingImpaired, isTrue);
+    });
+
     test('video_player_page wires OnlineSubtitleService and removes legacy broken CAPTCHA endpoints', () {
       final videoPage =
           File('lib/features/media/presentation/pages/video_player_page.dart')
               .readAsStringSync();
       expect(videoPage, contains('OnlineSubtitleService'));
-      expect(videoPage, isNot(contains('rest.opensubtitles.org')));
+      expect(videoPage, isNot(contains('dl.opensubtitles.org')));
       expect(videoPage, isNot(contains('yifysubtitles.org')));
     });
   });
