@@ -27,6 +27,39 @@ class MediaSnifferPage extends StatefulWidget {
     required this.onStitch,
   });
 
+  static bool isAudioFormat(MediaFormat f) {
+    final mime = f.mimeType.toLowerCase();
+    final ct = (f.contentType ?? '').toLowerCase();
+    final label = f.label.toLowerCase();
+    if (mime.startsWith('audio/') || ct.startsWith('audio/')) return true;
+    return label.contains('audio') ||
+        label.contains('mp3') ||
+        label.contains('m4a') ||
+        label.contains('aac') ||
+        label.contains('opus') ||
+        label.contains('ogg') ||
+        label.contains('flac');
+  }
+
+  static String formatSizeLabel(int? bytes) {
+    if (bytes == null || bytes <= 0) return '';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  static String formatChipLabel(MediaFormat f) {
+    final parts = <String>[f.label];
+    if (isAudioFormat(f) && (f.bitrate ?? 0) > 0 && !f.label.toLowerCase().contains('kbps')) {
+      parts.add('${(f.bitrate! / 1000).round()} kbps');
+    }
+    final size = formatSizeLabel(f.sizeBytes);
+    if (size.isNotEmpty) parts.add(size);
+    return parts.join(' · ');
+  }
+
   @override
   State<MediaSnifferPage> createState() => _MediaSnifferPageState();
 }
@@ -297,40 +330,116 @@ class _MediaSnifferPageState extends State<MediaSnifferPage> {
                     ],
                   ),
                   if (item.formats.isNotEmpty) ...[
-                    SizedBox(height: 4),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: item.formats.map((f) {
-                        return GestureDetector(
-                          onTap: () {
-                            widget.onDownload(MediaItem(
-                              url: f.url,
-                              type: item.type,
-                              title: item.title,
-                              segments: f.segments,
-                              variantLabel: f.label,
-                              userRenamed: item.userRenamed,
-                            ));
-                            widget.showToast('Downloading ${f.label}');
-                          },
-                          child: Container(
-                            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: Color(0xFF374151),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: Color(0xFF4B5563), width: 0.5),
-                            ),
-                            child: Text(f.label, style: TextStyle(fontSize: 11, color: Color(0xFF93C5FD))),
-                          ),
-                        );
-                      }).toList(),
-                    ),
+                    const SizedBox(height: 6),
+                    ..._buildGroupedFormatPickers(item),
                   ],
                 ],
               ),
             ),
     );
+  }
+
+  List<Widget> _buildGroupedFormatPickers(MediaItem item) {
+    final videoFormats = <MediaFormat>[
+      for (final f in item.formats)
+        if (!MediaSnifferPage.isAudioFormat(f)) f,
+    ]..sort((a, b) => (b.height ?? 0).compareTo(a.height ?? 0));
+
+    final audioFormats = <MediaFormat>[
+      for (final f in item.formats)
+        if (MediaSnifferPage.isAudioFormat(f)) f,
+    ]..sort((a, b) => (b.bitrate ?? 0).compareTo(a.bitrate ?? 0));
+
+    Widget buildGroup(
+      String heading,
+      IconData icon,
+      Color accent,
+      List<MediaFormat> list, {
+      required bool audioGroup,
+    }) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 12, color: accent),
+              const SizedBox(width: 4),
+              Text(
+                heading,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: accent,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final f in list)
+                GestureDetector(
+                  onTap: () {
+                    widget.onDownload(MediaItem(
+                      url: f.url,
+                      type: audioGroup ? 'audio' : item.type,
+                      title: item.title,
+                      segments: f.segments,
+                      variantLabel: f.label,
+                      userRenamed: item.userRenamed,
+                    ));
+                    widget.showToast('Downloading ${f.label}');
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1F2937),
+                      borderRadius: BorderRadius.circular(7),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.45),
+                        width: 0.7,
+                      ),
+                    ),
+                    child: Text(
+                      MediaSnifferPage.formatChipLabel(f),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    final rows = <Widget>[];
+    if (videoFormats.isNotEmpty) {
+      rows.add(buildGroup(
+        'Video',
+        Icons.videocam_outlined,
+        const Color(0xFF93C5FD),
+        videoFormats,
+        audioGroup: false,
+      ));
+    }
+    if (audioFormats.isNotEmpty) {
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 6));
+      rows.add(buildGroup(
+        'Audio',
+        Icons.audiotrack_outlined,
+        const Color(0xFFFBBF24),
+        audioFormats,
+        audioGroup: true,
+      ));
+    }
+    return rows;
   }
 
   void _showRenameDialog(BuildContext context, MediaItem item) {

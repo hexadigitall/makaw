@@ -338,7 +338,12 @@ class MusicPlayerService extends ChangeNotifier {
 
   int _timerMinutes = 0;
   int get timerMinutes => _timerMinutes;
-  bool get hasTimer => _timerMinutes > 0;
+  bool get hasTimer => _timerMinutes > 0 || _sleepRemainingSeconds > 0 || _sleepFadeTimer != null;
+  Timer? _sleepTimer;
+  Timer? _sleepFadeTimer;
+  int _sleepRemainingSeconds = 0;
+  int get sleepRemainingSeconds => _sleepRemainingSeconds;
+  bool get isSleepFading => _sleepFadeTimer != null;
 
   String notificationStatus = 'unknown';
 
@@ -850,13 +855,106 @@ class MusicPlayerService extends ChangeNotifier {
   List<SongInfo> get favorites => _allSongs.where((s) => _favoriteIds.contains(s.id)).toList();
 
   void setTimer(int minutes) {
-    _timerMinutes = minutes;
+    if (minutes <= 0) {
+      cancelTimer();
+    } else {
+      setTimerDuration(Duration(minutes: minutes));
+    }
+  }
+
+  /// Cancels any active sleep countdown or fade-out and restores volume.
+  void cancelTimer({Future<void> Function(double volume)? onVolumeStep}) {
+    final wasFading = _sleepFadeTimer != null;
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepFadeTimer?.cancel();
+    _sleepFadeTimer = null;
+    _timerMinutes = 0;
+    _sleepRemainingSeconds = 0;
+    if (wasFading) {
+      unawaited(onVolumeStep != null ? onVolumeStep(1.0) : player.setVolume(1.0));
+    }
     notifyListeners();
-    if (minutes > 0) {
-      Future.delayed(Duration(minutes: minutes), () {
-        if (_timerMinutes > 0) { player.stop(); _timerMinutes = 0; notifyListeners(); }
+  }
+
+  /// Schedules a cancellable sleep timer that gently fades out playback over
+  /// [fadeDuration] before pausing (rather than abruptly killing audio).
+  void setTimerDuration(
+    Duration duration, {
+    Duration fadeDuration = const Duration(seconds: 10),
+    Future<void> Function(double volume)? onVolumeStep,
+    Future<void> Function()? onFinishPause,
+  }) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepFadeTimer?.cancel();
+    _sleepFadeTimer = null;
+
+    if (duration <= Duration.zero) {
+      _timerMinutes = 0;
+      _sleepRemainingSeconds = 0;
+      notifyListeners();
+      return;
+    }
+
+    _timerMinutes = (duration.inSeconds / 60).ceil().clamp(1, 999);
+    _sleepRemainingSeconds = duration.inSeconds.clamp(1, 999 * 60);
+    notifyListeners();
+
+    Future<void> applyVol(double vol) async {
+      try {
+        if (onVolumeStep != null) {
+          await onVolumeStep(vol);
+        } else {
+          await player.setVolume(vol);
+        }
+      } catch (_) {}
+    }
+
+    Future<void> completeSleep() async {
+      _sleepFadeTimer?.cancel();
+      _sleepFadeTimer = null;
+      _sleepTimer?.cancel();
+      _sleepTimer = null;
+      try {
+        if (onFinishPause != null) {
+          await onFinishPause();
+        } else {
+          await player.pause();
+        }
+      } catch (_) {}
+      await applyVol(1.0);
+      _timerMinutes = 0;
+      _sleepRemainingSeconds = 0;
+      notifyListeners();
+    }
+
+    void beginFade(Duration actualFade) {
+      const steps = 10;
+      final stepMs = (actualFade.inMilliseconds / steps).round().clamp(5, 1000);
+      var currentStep = 0;
+      _sleepFadeTimer = Timer.periodic(Duration(milliseconds: stepMs), (t) {
+        currentStep++;
+        if (currentStep >= steps) {
+          t.cancel();
+          unawaited(completeSleep());
+          return;
+        }
+        final vol = (1.0 - (currentStep / steps) * 0.95).clamp(0.05, 1.0);
+        unawaited(applyVol(vol));
       });
     }
+
+    if (duration <= fadeDuration) {
+      beginFade(duration);
+      return;
+    }
+
+    final preFadeDelay = duration - fadeDuration;
+    _sleepTimer = Timer(preFadeDelay, () {
+      _sleepTimer = null;
+      beginFade(fadeDuration);
+    });
   }
 
   void addToPlaylist(String name, int songId) {
@@ -1002,5 +1100,12 @@ class MusicPlayerService extends ChangeNotifier {
   }
 
   @override
-  void dispose() { _positionTimer?.cancel(); player.dispose(); MediaNotificationService.instance.hide(); super.dispose(); }
+  void dispose() {
+    _positionTimer?.cancel();
+    _sleepTimer?.cancel();
+    _sleepFadeTimer?.cancel();
+    player.dispose();
+    MediaNotificationService.instance.hide();
+    super.dispose();
+  }
 }

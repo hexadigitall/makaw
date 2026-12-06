@@ -18,6 +18,7 @@ import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../application/subtitle_cue_index.dart';
 import '../../application/video_library_organizer.dart';
+import '../../application/video_series_continuity.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
@@ -4005,9 +4006,47 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             ),
             subtitle: Padding(
               padding: const EdgeInsets.only(top: 3),
-              child: Text(
-                '${f.videos.length} video${f.videos.length == 1 ? '' : 's'}  •  ${_fmtSize(f.totalSizeBytes)}${f.watchedCount > 0 ? '  •  ${f.watchedCount} watched' : ''}',
-                style: TextStyle(color: _kMuted, fontSize: 12),
+              child: Builder(
+                builder: (_) {
+                  final baseText =
+                      '${f.videos.length} video${f.videos.length == 1 ? '' : 's'}  •  ${_fmtSize(f.totalSizeBytes)}${f.watchedCount > 0 ? '  •  ${f.watchedCount} watched' : ''}';
+                  final continuityBadge = f.kind == VideoFolderKind.series
+                      ? (VideoSeriesContinuityEngine.summarizeSeries(
+                            f.videos,
+                            isCompleted: _service.isCompleted,
+                            hasResume: _service.hasResume,
+                            resumePositionMs: _service.resumePosition,
+                          )?.statusBadge ??
+                          '')
+                      : '';
+                  if (continuityBadge.isEmpty) {
+                    return Text(
+                      baseText,
+                      style: TextStyle(color: _kMuted, fontSize: 12),
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        baseText,
+                        style: TextStyle(color: _kMuted, fontSize: 12),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        continuityBadge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF38BDF8),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
             trailing: Row(
