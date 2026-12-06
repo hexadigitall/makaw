@@ -42,6 +42,7 @@ class VideoPlayerService extends ChangeNotifier {
   static const String _cachedVideosPrefKey = 'cached_videos_v1';
   static const String _durationsCachePrefKey = 'video_durations_cache_v1';
   static const String _categoryOverridesPrefKey = 'video_category_overrides_v1';
+  static const String seriesSpeedsPrefKey = 'video_series_speed_v1';
   static const MethodChannel _metadataChannel = MethodChannel('com.hexadigitall.makaw/metadata');
 
   final List<String> _videoExts = [
@@ -50,6 +51,7 @@ class VideoPlayerService extends ChangeNotifier {
   final Map<String, DateTime?> _knownModifiedByPath = {};
   final Map<String, int> _mediaStoreDurations = {};
   final Map<String, VideoCategory> _categoryOverrides = {};
+  final Map<String, double> _seriesSpeeds = {};
   List<VideoFileInfo>? _cachedPublicVideos;
   String? _cachedLastInProgress;
   bool _hasLastInProgressCache = false;
@@ -867,8 +869,68 @@ class VideoPlayerService extends ChangeNotifier {
         }
       }
     }
+    await loadSeriesSpeeds();
     _invalidateLastInProgressCache();
     pruneMissingResumeEntries();
+  }
+
+  /// Derives a normalized lowercase series key for episodic non-private videos.
+  String? seriesKeyForVideo(String filePath) {
+    if (filePath.trim().isEmpty || isPrivatePath(filePath)) return null;
+    final folder = p.basename(p.dirname(filePath));
+    final info = VideoFileInfo(
+      id: filePath.hashCode,
+      filePath: filePath,
+      fileName: p.basename(filePath),
+      folder: folder,
+      fileSize: 0,
+    );
+    final parsed = VideoTitleParser.parse(info);
+    if (parsed.category != VideoCategory.series) return null;
+    final key = parsed.seriesKey?.trim().toLowerCase();
+    return (key == null || key.isEmpty) ? null : key;
+  }
+
+  double? preferredSpeedForVideo(String filePath) {
+    final key = seriesKeyForVideo(filePath);
+    if (key == null) return null;
+    return _seriesSpeeds[key];
+  }
+
+  Future<void> setPreferredSpeedForVideo(String filePath, double speed) async {
+    final key = seriesKeyForVideo(filePath);
+    if (key == null) return;
+    final clamped = speed.clamp(0.25, 4.0).toDouble();
+    if ((clamped - 1.0).abs() < 0.01) {
+      _seriesSpeeds.remove(key);
+    } else {
+      _seriesSpeeds[key] = double.parse(clamped.toStringAsFixed(2));
+    }
+    await _saveSeriesSpeeds();
+  }
+
+  Future<void> loadSeriesSpeeds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(seriesSpeedsPrefKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        for (final entry in decoded.entries) {
+          final v = entry.value;
+          if (v is num && v >= 0.25 && v <= 4.0) {
+            _seriesSpeeds[entry.key.toString()] = v.toDouble();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveSeriesSpeeds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(seriesSpeedsPrefKey, jsonEncode(_seriesSpeeds));
+    } catch (_) {}
   }
 
   Future<void> loadFavorites() async {

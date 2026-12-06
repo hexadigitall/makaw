@@ -43,6 +43,7 @@ import 'package:file_picker/file_picker.dart';
 import 'features/browser/application/browser_navigation_policy.dart';
 import 'features/browser/application/browser_viewport_policy.dart';
 import 'features/browser/application/password_fill_policy.dart';
+import 'features/browser/application/shared_url_intent_parser.dart';
 import 'features/browser/data/services/content_blocker_service.dart';
 import 'features/browser/presentation/providers/download_service.dart';
 import 'core/services/update_service.dart';
@@ -1654,9 +1655,143 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   }
 
   void _handleIncomingIntent(Map? data) {
-    if (data?['action'] == 'OPEN_PLAYER') {
+    final action = data?['action']?.toString() ?? '';
+    if (action == 'OPEN_PLAYER') {
       globalMusicService.setShowNowPlaying(true);
+      return;
     }
+    if (action == 'SHARE_URL') {
+      final parsed = SharedUrlIntentParser.parse(
+        text: data?['text']?.toString(),
+        subject: data?['subject']?.toString(),
+      );
+      if (parsed == null) {
+        if (mounted) {
+          _showToast('No valid http/https link found in shared text');
+        }
+        return;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showSharedUrlIntakeSheet(parsed);
+      });
+    }
+  }
+
+  Future<void> _showSharedUrlIntakeSheet(SharedUrlIntent parsed) async {
+    final uri = Uri.tryParse(parsed.url);
+    final host = uri?.host ?? parsed.url;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF141824),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.share_rounded, color: Color(0xFF38BDF8), size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Shared Link to Makaw',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white54, size: 20),
+                    onPressed: () => Navigator.pop(sheetCtx),
+                  ),
+                ],
+              ),
+              if (parsed.subject != null && parsed.subject!.isNotEmpty) ...[
+                Text(
+                  parsed.subject!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFFE2E8F0),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+              ],
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F131D),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Text(
+                  '$host • ${parsed.url}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.open_in_browser_rounded, color: Color(0xFF38BDF8)),
+                title: const Text('Open in Browser (Regular)',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  if (!mounted) return;
+                  setState(() => _currentView = 'browser');
+                  _navigateOrOpenNewTab(parsed.url, incognito: false);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.visibility_off_rounded, color: Color(0xFFA78BFA)),
+                title: const Text('Open in Incognito (Private)',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  if (!mounted) return;
+                  setState(() => _currentView = 'browser');
+                  _navigateOrOpenNewTab(parsed.url, incognito: true);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.download_rounded, color: Color(0xFF34D399)),
+                title: const Text('Download Directly (Regular)',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  final mgr = _downloadManager;
+                  if (mgr == null) {
+                    _showToast('Download service is starting up...');
+                    return;
+                  }
+                  unawaited(mgr.enqueue(
+                    parsed.url,
+                    explicitUserName: parsed.subject,
+                    isPrivate: false,
+                    pageUrl: parsed.url,
+                  ));
+                  _showToast('Queued download in Regular Downloads');
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _checkUpdatesOnStartup() async {

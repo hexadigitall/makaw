@@ -18,6 +18,7 @@ import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../application/media_extraction_service.dart';
 import '../../application/subtitle_cue_index.dart';
+import '../../application/tvmaze_catalog_service.dart';
 import '../../application/video_library_organizer.dart';
 import '../../application/video_series_continuity.dart';
 import '../../application/video_source_adapter.dart';
@@ -188,6 +189,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       if (savedDim != null && _modes.contains(savedDim)) {
         _dimensionMode = savedDim;
       }
+      await _resumeService.loadSeriesSpeeds();
     } catch (_) {}
   }
 
@@ -251,6 +253,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _controller!.setLooping(_loopVideo);
       _controller!.addListener(_onVideoEvent);
       _restoreResume();
+      _restoreSeriesSpeed();
       _controller!.play();
       _setKeepScreenOn(true);
       final cur = _currentFile();
@@ -1689,6 +1692,27 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     );
   }
 
+  void _restoreSeriesSpeed() {
+    if (widget.attachmentUri != null) return;
+    final path = _currentFile();
+    if (path == null || path.isEmpty) return;
+    final savedSpeed = _resumeService.preferredSpeedForVideo(path);
+    if (savedSpeed != null && (savedSpeed - 1.0).abs() >= 0.01) {
+      _controller?.setPlaybackSpeed(savedSpeed);
+    }
+  }
+
+  void _applyPlaybackSpeed(double speed) {
+    final clamped = speed.clamp(0.25, 4.0).toDouble();
+    _controller?.setPlaybackSpeed(clamped);
+    if (widget.attachmentUri == null) {
+      final path = _currentFile();
+      if (path != null && path.isNotEmpty) {
+        unawaited(_resumeService.setPreferredSpeedForVideo(path, clamped));
+      }
+    }
+  }
+
   void _speedSheet() {
     final cur = _controller!.value.playbackSpeed;
     final presets = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0];
@@ -1715,7 +1739,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                       icon: const Icon(Icons.remove_circle_outline, color: Colors.white70, size: 28),
                       onPressed: () {
                         val = (val - 0.25).clamp(0.25, 4.0);
-                        _controller!.setPlaybackSpeed(val);
+                        _applyPlaybackSpeed(val);
                         setDlg(() {});
                       },
                     ),
@@ -1740,7 +1764,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                                   final v = double.tryParse(ctrl.text.trim());
                                   if (v != null && v >= 0.25 && v <= 4.0) {
                                     val = v;
-                                    _controller!.setPlaybackSpeed(val);
+                                    _applyPlaybackSpeed(val);
                                     setDlg(() {});
                                   }
                                   Navigator.pop(dCtx);
@@ -1762,7 +1786,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                       icon: const Icon(Icons.add_circle_outline, color: Colors.white70, size: 28),
                       onPressed: () {
                         val = (val + 0.25).clamp(0.25, 4.0);
-                        _controller!.setPlaybackSpeed(val);
+                        _applyPlaybackSpeed(val);
                         setDlg(() {});
                       },
                     ),
@@ -1788,7 +1812,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                                   final v = double.tryParse(ctrl.text.trim());
                                   if (v != null && v >= 0.25 && v <= 4.0) {
                                     val = v;
-                                    _controller!.setPlaybackSpeed(val);
+                                    _applyPlaybackSpeed(val);
                                     setDlg(() {});
                                   }
                                   Navigator.pop(dCtx);
@@ -1810,7 +1834,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                     label: '${val.toStringAsFixed(2)}x',
                     onChanged: (v) {
                       val = v;
-                      _controller!.setPlaybackSpeed(val);
+                      _applyPlaybackSpeed(val);
                       setDlg(() {});
                     },
                   ),
@@ -1834,7 +1858,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                     return GestureDetector(
                       onTap: () {
                         val = s;
-                        _controller!.setPlaybackSpeed(s);
+                        _applyPlaybackSpeed(s);
                         setDlg(() {});
                       },
                       child: Container(
@@ -5069,6 +5093,113 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     );
   }
 
+  Future<void> _checkUpcomingTvMazeEpisode(
+    String showTitle, {
+    required VideoWatchlistService watchlist,
+    required VoidCallback onUpdated,
+  }) async {
+    if (TvMazeCatalogService.isBlockedQuery(showTitle)) {
+      _toast('Private titles are excluded from online lookup');
+      return;
+    }
+    _toast('Checking TVMaze for "$showTitle"…');
+    final summary = await TvMazeCatalogService().lookupShowWithEpisodes(showTitle);
+    if (!mounted) return;
+    if (summary == null) {
+      _toast('No upcoming TVMaze info found for "$showTitle"');
+      return;
+    }
+
+    final nextEp = summary.nextEpisode;
+    final nextLabel = nextEp == null
+        ? null
+        : '${nextEp.episodeCode}${nextEp.airdate != null ? ' (${nextEp.airdate})' : ''}';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: _kCard,
+        title: Text(
+          summary.name,
+          style: TextStyle(
+            color: _c.textPrimary,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              [
+                if (summary.status != null) summary.status!,
+                if (summary.networkName != null) summary.networkName!,
+                if (summary.fromCache) 'Cached',
+              ].join(' • '),
+              style: TextStyle(color: _c.textMuted, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            if (nextEp != null) ...[
+              Text(
+                'Next Episode: ${nextEp.episodeCode}${nextEp.name.isNotEmpty ? ' — ${nextEp.name}' : ''}',
+                style: const TextStyle(
+                  color: Color(0xFF38BDF8),
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (nextEp.airdate != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Airs: ${nextEp.airdate}',
+                  style: TextStyle(color: _c.textSecondary, fontSize: 12.5),
+                ),
+              ],
+            ] else
+              Text(
+                'No upcoming episode scheduled yet on TVMaze.',
+                style: TextStyle(color: _c.textSecondary, fontSize: 13),
+              ),
+            if (summary.summary != null && summary.summary!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                summary.summary!,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: _c.textMuted, fontSize: 12),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx),
+            child: Text('Close', style: TextStyle(color: _c.textMuted)),
+          ),
+          if (nextLabel != null)
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF38BDF8),
+                foregroundColor: Colors.black,
+              ),
+              onPressed: () async {
+                await watchlist.addEntry(
+                  title: showTitle,
+                  kind: WatchlistItemKind.series,
+                  nextExpectedEpisode: nextLabel,
+                  sourceHint: 'tvmaze',
+                );
+                onUpdated();
+                if (dCtx.mounted) Navigator.pop(dCtx);
+              },
+              child: const Text('Update Watchlist'),
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openWatchlistSheet() async {
     final wl = VideoWatchlistService.instance;
     final feedReg = VideoFeedRegistryService.instance;
@@ -5252,13 +5383,31 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                         '${entry.kind.label}${entry.nextExpectedEpisode != null ? ' • Next: ${entry.nextExpectedEpisode}' : ''}',
                         style: TextStyle(color: _c.textMuted, fontSize: 11.5),
                       ),
-                      trailing: IconButton(
-                        icon: Icon(Icons.delete_outline_rounded,
-                            color: _c.textMuted, size: 19),
-                        onPressed: () async {
-                          await wl.removeEntry(entry.id);
-                          if (sheetCtx.mounted) setSheetState(() {});
-                        },
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (entry.kind == WatchlistItemKind.series)
+                            IconButton(
+                              icon: const Icon(Icons.live_tv_rounded,
+                                  color: Color(0xFF38BDF8), size: 19),
+                              tooltip: 'Check upcoming episode',
+                              onPressed: () => _checkUpcomingTvMazeEpisode(
+                                entry.title,
+                                watchlist: wl,
+                                onUpdated: () {
+                                  if (sheetCtx.mounted) setSheetState(() {});
+                                },
+                              ),
+                            ),
+                          IconButton(
+                            icon: Icon(Icons.delete_outline_rounded,
+                                color: _c.textMuted, size: 19),
+                            onPressed: () async {
+                              await wl.removeEntry(entry.id);
+                              if (sheetCtx.mounted) setSheetState(() {});
+                            },
+                          ),
+                        ],
                       ),
                     ),
                 const Divider(height: 24),

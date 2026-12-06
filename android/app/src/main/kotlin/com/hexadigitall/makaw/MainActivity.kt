@@ -611,7 +611,18 @@ class MainActivity : FlutterActivity() {
 
     private fun buildIntentMap(intent: Intent?): Map<String, Any?> {
         // ACTION_VIEW belongs to ExternalFileActivity, never the launcher.
-        return mapOf("action" to if (intent?.action == "com.hexadigitall.makaw.OPEN_PLAYER") "OPEN_PLAYER" else "")
+        val action = intent?.action
+        if (action == "com.hexadigitall.makaw.OPEN_PLAYER") {
+            return mapOf("action" to "OPEN_PLAYER")
+        }
+        if (action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            return mapOf(
+                "action" to "SHARE_URL",
+                "text" to intent.getStringExtra(Intent.EXTRA_TEXT),
+                "subject" to intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            )
+        }
+        return mapOf("action" to "")
     }
 
     private fun extractAndAdd(results: MutableList<Map<String, Any?>>, retriever: android.media.MediaMetadataRetriever, path: String): Boolean {

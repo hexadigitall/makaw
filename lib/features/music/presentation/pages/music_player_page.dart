@@ -1014,7 +1014,38 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     final isNew = _service.isNewSong(song);
     _service.markSongSighted(song.filePath);
 
-    return Container(
+    return Dismissible(
+      key: ValueKey('music_song_${song.filePath}_$index'),
+      direction: _selectMode ? DismissDirection.none : DismissDirection.startToEnd,
+      background: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2.5),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        decoration: BoxDecoration(
+          color: _c.accent.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        alignment: Alignment.centerLeft,
+        child: Row(
+          children: [
+            Icon(Icons.playlist_play_rounded, color: _c.accent, size: 22),
+            const SizedBox(width: 8),
+            Text(
+              'Play Next',
+              style: TextStyle(
+                color: _c.accent,
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      ),
+      confirmDismiss: (_) async {
+        _service.playNext(song);
+        _toast('Queued next: ${song.displayTitle}');
+        return false;
+      },
+      child: Container(
       margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2.5),
       decoration: BoxDecoration(
         color: isSel
@@ -1180,6 +1211,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           ),
         ),
       ),
+    ),
     );
   }
 
