@@ -46,6 +46,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   bool _selectMode = false;
   bool _isSearchPage = false;
   bool _showLyrics = false;
+  bool _driveMode = false;
   String _lyricsText = '';
   bool _lyricsLoading = false;
   List<LrcLine> _lrcLines = [];
@@ -2032,24 +2033,193 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     final artSize = isLandscape ? (mediaSize.height * 0.44).clamp(110.0, 180.0) : 280.0;
 
     return Scaffold(
-      body: AnimatedContainer(
-        duration: const Duration(milliseconds: 600),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              _dominantColor,
-              _dominantColor.withValues(alpha: 0.85),
-              const Color(0xFF0F0F1A),
+      backgroundColor: _driveMode ? Colors.black : null,
+      body: _driveMode
+          ? Container(
+              color: Colors.black,
+              child: SafeArea(
+                child: _npDriveMode(song, isFav, pct),
+              ),
+            )
+          : AnimatedContainer(
+              duration: const Duration(milliseconds: 600),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    _dominantColor,
+                    _dominantColor.withValues(alpha: 0.85),
+                    const Color(0xFF0F0F1A),
+                  ],
+                ),
+              ),
+              child: SafeArea(
+                child: isLandscape
+                    ? _npLandscape(song, isFav, artSize, pct)
+                    : _npPortrait(song, isFav, artSize, pct),
+              ),
+            ),
+    );
+  }
+
+  Widget _npDriveMode(SongInfo song, bool isFav, double pct) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+      child: Column(
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F172A),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFF38BDF8), width: 1.5),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.directions_car_rounded, color: Color(0xFF38BDF8), size: 16),
+                      SizedBox(width: 6),
+                      Text(
+                        'DRIVE MODE',
+                        style: TextStyle(
+                          color: Color(0xFF38BDF8),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => setState(() => _driveMode = false),
+                  icon: const Icon(Icons.close_rounded, color: Colors.white, size: 18),
+                  label: const Text(
+                    'Exit Drive Mode',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Colors.white54, width: 1.5),
+                    minimumSize: const Size(120, 46),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Spacer(),
+          Text(
+            song.displayTitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              height: 1.2,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            song.displayArtist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xFF38BDF8),
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 24),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: pct,
+              minHeight: 8,
+              color: const Color(0xFF38BDF8),
+              backgroundColor: Colors.white24,
+            ),
+          ),
+          const Spacer(),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              SizedBox(
+                width: 76,
+                height: 76,
+                child: OutlinedButton(
+                  onPressed: () => _service.previousSong(),
+                  style: OutlinedButton.styleFrom(
+                    shape: const CircleBorder(),
+                    side: const BorderSide(color: Colors.white70, width: 2),
+                    padding: EdgeInsets.zero,
+                  ),
+                  child: const Icon(Icons.skip_previous_rounded, color: Colors.white, size: 40),
+                ),
+              ),
+              SizedBox(
+                width: 92,
+                height: 92,
+                child: FilledButton(
+                  onPressed: () => _service.togglePlayPause(),
+                  style: FilledButton.styleFrom(
+                    shape: const CircleBorder(),
+                    backgroundColor: const Color(0xFF38BDF8),
+                    foregroundColor: Colors.black,
+                    padding: EdgeInsets.zero,
+                  ),
+                  child: Icon(
+                    _service.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 52,
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 76,
+                height: 76,
+                child: OutlinedButton(
+                  onPressed: () => _service.nextSong(),
+                  style: OutlinedButton.styleFrom(
+                    shape: const CircleBorder(),
+                    side: const BorderSide(color: Colors.white70, width: 2),
+                    padding: EdgeInsets.zero,
+                  ),
+                  child: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 40),
+                ),
+              ),
             ],
           ),
-        ),
-        child: SafeArea(
-          child: isLandscape
-              ? _npLandscape(song, isFav, artSize, pct)
-              : _npPortrait(song, isFav, artSize, pct),
-        ),
+          const SizedBox(height: 22),
+          SizedBox(
+            height: 52,
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => _service.toggleFavorite(song.id),
+              icon: Icon(
+                isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                color: isFav ? const Color(0xFFEC4899) : Colors.white,
+                size: 24,
+              ),
+              label: Text(
+                isFav ? 'Favourited' : 'Add to Favourites',
+                style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Colors.white38, width: 1.5),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2099,6 +2269,21 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 ],
               ),
               const Spacer(),
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  tooltip: 'Drive Mode',
+                  icon: const Icon(Icons.directions_car_rounded, color: Colors.white, size: 19),
+                  onPressed: () => setState(() => _driveMode = true),
+                ),
+              ),
+              const SizedBox(width: 8),
               Container(
                 width: 36,
                 height: 36,
@@ -2359,6 +2544,11 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   Text('Now Playing', style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 13)),
                   const Spacer(),
                   IconButton(
+                    tooltip: 'Drive Mode',
+                    icon: const Icon(Icons.directions_car_rounded, color: Colors.white70, size: 21),
+                    onPressed: () => setState(() => _driveMode = true),
+                  ),
+                  IconButton(
                     icon: const Icon(Icons.queue_music, color: Colors.white70, size: 22),
                     onPressed: _queueSheet,
                   ),
@@ -2469,9 +2659,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   }
 
   Widget _buildActionRow(SongInfo song, bool isFav) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
         _actionChip(Icons.favorite, isFav ? 'Favourited' : 'Favourite', isFav, () {
           _service.toggleFavorite(song.id);
           _toast(isFav ? 'Removed from Favourites' : 'Added to Favourites');
@@ -2533,6 +2726,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           ),
         ),
       ],
+      ),
     );
   }
 

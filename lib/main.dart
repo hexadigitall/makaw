@@ -1588,6 +1588,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           )),
           getDownloadDir: _defaultDownloadDir,
           showNotification: _showToast,
+          enableSegmentedDownloads: true,
           onStarted: (item) {
             if (!mounted) return;
             _showDownloadBanner(item, completed: false);

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 /// One live job's staging area. Never infer ownership from a history row or a
@@ -12,6 +13,8 @@ class DownloadTransfer {
   final String filename;
   Directory? _stage;
   String? _etag;
+  @visibleForTesting
+  int lastUsedSegmentCount = 1;
 
   static bool validFilename(String name) =>
       name.isNotEmpty &&
@@ -35,6 +38,8 @@ class DownloadTransfer {
       required List<int> headBytes,
     })? resolveFinalFilename,
     void Function(String resolvedFilename)? onFilenameUpdated,
+    int segmentedSegments = 1,
+    int segmentedMinBytes = 4 * 1024 * 1024,
   }) async {
     if (!validFilename(filename) || !p.isAbsolute(directory.path)) {
       throw const FileSystemException('Invalid download destination');
@@ -51,74 +56,117 @@ class DownloadTransfer {
     final part = File(p.join(_stage!.path, 'payload.part'));
     final offset =
         _etag != null && await part.exists() ? await part.length() : 0;
-    final response = await dio.get<ResponseBody>(
-      url,
-      cancelToken: token,
-      options: Options(
-        responseType: ResponseType.stream,
-        receiveTimeout: const Duration(seconds: 120),
-        headers: {
-          'Accept-Encoding': 'identity',
-          if (offset > 0) ...{'Range': 'bytes=$offset-', 'If-Range': _etag},
-        },
-      ),
-    );
-    final body = response.data!;
-    final headers = response.headers;
-    final etag = headers.value('etag');
-    int received = 0;
-    final encoded =
-        (headers.value('content-encoding') ?? 'identity') != 'identity';
-    int total =
-        encoded
-            ? -1
-            : int.tryParse(headers.value('content-length') ?? '') ?? -1;
-    final resumed = response.statusCode == 206;
-    if (resumed) {
-      final range = RegExp(
-        r'^bytes (\d+)-(\d+)/(\d+)$',
-      ).firstMatch(headers.value('content-range') ?? '');
-      if (offset == 0 ||
-          encoded ||
-          range == null ||
-          int.tryParse(range[1]!) != offset ||
-          (int.tryParse(range[2]!) ?? -1) < offset ||
-          (etag != null && etag != _etag) ||
-          int.tryParse(range[2]!) != (int.tryParse(range[3]!) ?? 0) - 1) {
-        await body.stream.listen(null).cancel();
-        throw const FormatException(
-          'Cannot safely resume this response. Retry to start over.',
+    lastUsedSegmentCount = 1;
+
+    var completedBySegments = false;
+    String? effectiveContentDisposition;
+    String? effectiveContentType;
+    var effectiveRealUrl = url;
+
+    if (offset == 0 && segmentedSegments > 1) {
+      final probe = await _probeSegmentedEligibility(
+        dio,
+        url,
+        token,
+        minBytes: segmentedMinBytes,
+      );
+      if (probe != null) {
+        final segCount = segmentedSegments.clamp(2, 4);
+        final segOutcome = await _tryRunSegmented(
+          dio: dio,
+          url: url,
+          token: token,
+          part: part,
+          totalBytes: probe.totalBytes,
+          strongEtag: probe.etag,
+          segCount: segCount,
+          progress: progress,
         );
+        if (segOutcome != null) {
+          completedBySegments = true;
+          lastUsedSegmentCount = segCount;
+          effectiveContentDisposition =
+              segOutcome.contentDisposition ?? probe.contentDisposition;
+          effectiveContentType = segOutcome.contentType ?? probe.contentType;
+          effectiveRealUrl = segOutcome.finalUrl ?? url;
+        }
       }
-      received = offset;
-      total = int.parse(range[3]!);
-    } else if (response.statusCode != 200) {
-      await body.stream.listen(null).cancel();
-      throw HttpException('HTTP ${response.statusCode}');
-    } else {
-      // Full response (including a server ignoring Range): replace only our own partial.
-      _etag =
-          !encoded && etag != null && etag.startsWith('"') && etag.endsWith('"')
-              ? etag
-              : null;
     }
-    progress(received, total);
-    final out = await part.open(
-      mode: resumed ? FileMode.append : FileMode.write,
-    );
-    try {
-      await for (final bytes in body.stream) {
-        if (token.isCancelled) throw token.cancelError!;
-        await out.writeFrom(bytes);
-        received += bytes.length;
-        progress(received, total);
+
+    var resumed = false;
+    if (!completedBySegments) {
+      final response = await dio.get<ResponseBody>(
+        url,
+        cancelToken: token,
+        options: Options(
+          responseType: ResponseType.stream,
+          receiveTimeout: const Duration(seconds: 120),
+          headers: {
+            'Accept-Encoding': 'identity',
+            if (offset > 0) ...{'Range': 'bytes=$offset-', 'If-Range': _etag},
+          },
+        ),
+      );
+      final body = response.data!;
+      final headers = response.headers;
+      effectiveContentDisposition = headers.value('content-disposition');
+      effectiveContentType = headers.value('content-type');
+      effectiveRealUrl = response.realUri.toString();
+      final etag = headers.value('etag');
+      int received = 0;
+      final encoded =
+          (headers.value('content-encoding') ?? 'identity') != 'identity';
+      int total =
+          encoded
+              ? -1
+              : int.tryParse(headers.value('content-length') ?? '') ?? -1;
+      resumed = response.statusCode == 206;
+      if (resumed) {
+        final range = RegExp(
+          r'^bytes (\d+)-(\d+)/(\d+)$',
+        ).firstMatch(headers.value('content-range') ?? '');
+        if (offset == 0 ||
+            encoded ||
+            range == null ||
+            int.tryParse(range[1]!) != offset ||
+            (int.tryParse(range[2]!) ?? -1) < offset ||
+            (etag != null && etag != _etag) ||
+            int.tryParse(range[2]!) != (int.tryParse(range[3]!) ?? 0) - 1) {
+          await body.stream.listen(null).cancel();
+          throw const FormatException(
+            'Cannot safely resume this response. Retry to start over.',
+          );
+        }
+        received = offset;
+        total = int.parse(range[3]!);
+      } else if (response.statusCode != 200) {
+        await body.stream.listen(null).cancel();
+        throw HttpException('HTTP ${response.statusCode}');
+      } else {
+        // Full response (including a server ignoring Range): replace only our own partial.
+        _etag =
+            !encoded && etag != null && etag.startsWith('"') && etag.endsWith('"')
+                ? etag
+                : null;
       }
-      if (total >= 0 && received != total) {
-        throw const FormatException('Incomplete download');
+      progress(received, total);
+      final out = await part.open(
+        mode: resumed ? FileMode.append : FileMode.write,
+      );
+      try {
+        await for (final bytes in body.stream) {
+          if (token.isCancelled) throw token.cancelError!;
+          await out.writeFrom(bytes);
+          received += bytes.length;
+          progress(received, total);
+        }
+        if (total >= 0 && received != total) {
+          throw const FormatException('Incomplete download');
+        }
+        await out.flush();
+      } finally {
+        await out.close();
       }
-      await out.flush();
-    } finally {
-      await out.close();
     }
     if (token.isCancelled) throw token.cancelError!;
     var effectiveTarget = target;
@@ -127,15 +175,15 @@ class DownloadTransfer {
       if (resolveFinalFilename != null) {
         final headBytes = await _readHeadBytes(part, 64);
         improved = resolveFinalFilename(
-          finalUrl: response.realUri.toString(),
-          contentDisposition: headers.value('content-disposition'),
-          contentType: headers.value('content-type'),
+          finalUrl: effectiveRealUrl,
+          contentDisposition: effectiveContentDisposition,
+          contentType: effectiveContentType,
           headBytes: headBytes,
         );
       } else {
         improved = resolveResponseFilename?.call(
-          headers.value('content-disposition'),
-          headers.value('content-type'),
+          effectiveContentDisposition,
+          effectiveContentType,
         );
       }
       if (improved != null &&
@@ -157,6 +205,172 @@ class DownloadTransfer {
     }
     part.renameSync(effectiveTarget.path);
     return effectiveTarget;
+  }
+
+  Future<
+      ({
+        int totalBytes,
+        String etag,
+        String? contentDisposition,
+        String? contentType,
+      })?> _probeSegmentedEligibility(
+    Dio dio,
+    String url,
+    CancelToken token, {
+    required int minBytes,
+  }) async {
+    try {
+      final resp = await dio.head<void>(
+        url,
+        cancelToken: token,
+        options: Options(
+          headers: {'Accept-Encoding': 'identity'},
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      if (resp.statusCode != 200) return null;
+      final acceptRanges =
+          (resp.headers.value('accept-ranges') ?? '').toLowerCase();
+      if (!acceptRanges.contains('bytes')) return null;
+      final encoding = (resp.headers.value('content-encoding') ?? '').trim();
+      if (encoding.isNotEmpty && encoding.toLowerCase() != 'identity') {
+        return null;
+      }
+      final etag = resp.headers.value('etag')?.trim() ?? '';
+      if (!etag.startsWith('"') || !etag.endsWith('"') || etag.startsWith('W/')) {
+        return null;
+      }
+      final total = int.tryParse(resp.headers.value('content-length') ?? '') ?? 0;
+      if (total < minBytes) return null;
+      return (
+        totalBytes: total,
+        etag: etag,
+        contentDisposition: resp.headers.value('content-disposition'),
+        contentType: resp.headers.value('content-type'),
+      );
+    } catch (_) {
+      if (token.isCancelled) rethrow;
+      return null;
+    }
+  }
+
+  Future<({String? contentDisposition, String? contentType, String? finalUrl})?>
+      _tryRunSegmented({
+    required Dio dio,
+    required String url,
+    required CancelToken token,
+    required File part,
+    required int totalBytes,
+    required String strongEtag,
+    required int segCount,
+    required ProgressCallback progress,
+  }) async {
+    final stage = _stage!;
+    final chunkFiles = <File>[];
+    try {
+      final slice = totalBytes ~/ segCount;
+      final ranges = <({int start, int end})>[];
+      for (int i = 0; i < segCount; i++) {
+        final start = i * slice;
+        final end = i == segCount - 1 ? totalBytes - 1 : ((i + 1) * slice) - 1;
+        ranges.add((start: start, end: end));
+        chunkFiles.add(File(p.join(stage.path, 'chunk_$i.part')));
+      }
+      final receivedPerSeg = List<int>.filled(segCount, 0);
+      progress(0, totalBytes);
+
+      final metas = await Future.wait(
+        List.generate(segCount, (idx) async {
+          final range = ranges[idx];
+          final expectedLen = range.end - range.start + 1;
+          final resp = await dio.get<ResponseBody>(
+            url,
+            cancelToken: token,
+            options: Options(
+              responseType: ResponseType.stream,
+              receiveTimeout: const Duration(seconds: 120),
+              headers: {
+                'Accept-Encoding': 'identity',
+                'Range': 'bytes=${range.start}-${range.end}',
+                'If-Range': strongEtag,
+              },
+            ),
+          );
+          final body = resp.data!;
+          if (resp.statusCode != 206) {
+            await body.stream.listen(null).cancel();
+            throw HttpException('Segment HTTP ${resp.statusCode}');
+          }
+          final encoding =
+              (resp.headers.value('content-encoding') ?? 'identity').trim();
+          if (encoding.toLowerCase() != 'identity') {
+            await body.stream.listen(null).cancel();
+            throw const FormatException('Encoded segment not supported');
+          }
+          final match = RegExp(
+            r'^bytes (\d+)-(\d+)/(\d+)$',
+          ).firstMatch(resp.headers.value('content-range') ?? '');
+          if (match == null ||
+              int.tryParse(match[1]!) != range.start ||
+              int.tryParse(match[2]!) != range.end ||
+              int.tryParse(match[3]!) != totalBytes) {
+            await body.stream.listen(null).cancel();
+            throw const FormatException('Segment Content-Range mismatch');
+          }
+          final segOut = await chunkFiles[idx].open(mode: FileMode.write);
+          try {
+            await for (final bytes in body.stream) {
+              if (token.isCancelled) throw token.cancelError!;
+              await segOut.writeFrom(bytes);
+              receivedPerSeg[idx] += bytes.length;
+              final sum = receivedPerSeg.fold<int>(0, (a, b) => a + b);
+              progress(sum, totalBytes);
+            }
+            if (receivedPerSeg[idx] != expectedLen) {
+              throw const FormatException('Incomplete segment');
+            }
+            await segOut.flush();
+          } finally {
+            await segOut.close();
+          }
+          return (
+            contentDisposition: resp.headers.value('content-disposition'),
+            contentType: resp.headers.value('content-type'),
+            finalUrl: resp.realUri.toString(),
+          );
+        }),
+      );
+
+      final combined = await part.open(mode: FileMode.write);
+      try {
+        for (final cf in chunkFiles) {
+          await for (final bytes in cf.openRead()) {
+            await combined.writeFrom(bytes);
+          }
+        }
+        await combined.flush();
+      } finally {
+        await combined.close();
+      }
+      if (await part.length() != totalBytes) {
+        throw const FormatException('Combined segmented file size mismatch');
+      }
+      for (final cf in chunkFiles) {
+        if (await cf.exists()) await cf.delete();
+      }
+      return metas.first;
+    } catch (_) {
+      for (final cf in chunkFiles) {
+        try {
+          if (await cf.exists()) await cf.delete();
+        } catch (_) {}
+      }
+      try {
+        if (await part.exists()) await part.delete();
+      } catch (_) {}
+      if (token.isCancelled) rethrow;
+      return null;
+    }
   }
 
   static Future<List<int>> _readHeadBytes(File file, int maxBytes) async {
@@ -205,6 +419,10 @@ class DownloadTransfer {
     }
     final part = File(p.join(dir.path, 'payload.part'));
     if (await part.exists()) await part.delete();
+    for (int i = 0; i < 4; i++) {
+      final chunk = File(p.join(dir.path, 'chunk_$i.part'));
+      if (await chunk.exists()) await chunk.delete();
+    }
     if (await dir.exists()) {
       await dir.delete(); // Never recursively remove other entries.
     }

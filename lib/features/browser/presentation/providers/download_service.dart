@@ -108,6 +108,7 @@ class DownloadService extends ChangeNotifier {
   final void Function(String message) _showNotification;
   final void Function(DownloadItem item)? onStarted;
   final void Function(DownloadItem item)? onComplete;
+  final bool enableSegmentedDownloads;
   Timer? _speedTimer;
   int _maxParallel = 3;
   final Future<Directory> Function() _historyDirectory;
@@ -146,6 +147,7 @@ class DownloadService extends ChangeNotifier {
     Future<Directory> Function()? privateDownloadDirectory,
     this.onStarted,
     this.onComplete,
+    this.enableSegmentedDownloads = false,
   }) : _historyDirectory = historyDirectory,
        _privateDownloadDirectory = privateDownloadDirectory,
        _dio = dio,
@@ -549,6 +551,7 @@ class DownloadService extends ChangeNotifier {
           item.progress = total > 0 ? received / total : 0;
           notifyListeners();
         },
+        segmentedSegments: enableSegmentedDownloads ? 3 : 1,
         resolveFinalFilename: ({
           required finalUrl,
           contentDisposition,
@@ -666,6 +669,67 @@ class DownloadService extends ChangeNotifier {
     item.state = DownloadState.queued;
     notifyListeners();
     _processQueue();
+  }
+
+  Iterable<DownloadItem> _matchingQueueItems({bool? isPrivate}) sync* {
+    if (isPrivate == null || !isPrivate) yield* _downloads;
+    if (isPrivate == null || isPrivate) yield* _privateDownloads;
+  }
+
+  bool hasActiveDownloads({bool? isPrivate}) => _matchingQueueItems(
+        isPrivate: isPrivate,
+      ).any(
+        (d) =>
+            d.state == DownloadState.downloading ||
+            d.state == DownloadState.queued,
+      );
+
+  bool hasPausedDownloads({bool? isPrivate}) => _matchingQueueItems(
+        isPrivate: isPrivate,
+      ).any((d) => d.state == DownloadState.paused);
+
+  /// Pauses all active or queued downloads cleanly across selected profile(s).
+  int pauseAll({bool? isPrivate}) {
+    var count = 0;
+    var touchedPublic = false;
+    var touchedPrivate = false;
+    for (final item in _matchingQueueItems(isPrivate: isPrivate).toList()) {
+      if (item.state == DownloadState.downloading ||
+          item.state == DownloadState.queued) {
+        item.state = DownloadState.paused;
+        if (item.cancelToken?.isCancelled == false) {
+          item.cancelToken!.cancel('Paused by user');
+        }
+        count++;
+        if (item.isPrivate) {
+          touchedPrivate = true;
+        } else {
+          touchedPublic = true;
+        }
+      }
+    }
+    if (count > 0) {
+      notifyListeners();
+      if (touchedPublic) unawaited(_saveHistory());
+      if (touchedPrivate) unawaited(_savePrivateHistory());
+    }
+    return count;
+  }
+
+  /// Re-queues all paused downloads cleanly across selected profile(s).
+  int resumeAll({bool? isPrivate}) {
+    var count = 0;
+    for (final item in _matchingQueueItems(isPrivate: isPrivate).toList()) {
+      if (item.state == DownloadState.paused) {
+        item.state = DownloadState.queued;
+        count++;
+      }
+    }
+    if (count > 0) {
+      notifyListeners();
+      _processQueue();
+    }
+    return count;
   }
 
   /// Stop an unfinished transfer. Only the worker knows its temporary files.

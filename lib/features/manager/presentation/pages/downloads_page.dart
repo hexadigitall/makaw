@@ -105,6 +105,7 @@ class DownloadsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = MakawColors.of(context);
+    final mgr = ref.watch(downloadServiceProvider);
     return DefaultTabController(
       length: 2,
       initialIndex: initialPrivate ? 1 : 0,
@@ -117,6 +118,29 @@ class DownloadsPage extends ConsumerWidget {
             onPressed: () => Navigator.of(context).pop(),
           ),
           title: Text('Downloads', style: TextStyle(color: c.textPrimary, fontSize: 17)),
+          actions: [
+            if (mgr != null)
+              ListenableBuilder(
+                listenable: mgr,
+                builder: (_, __) => Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (mgr.hasActiveDownloads())
+                      IconButton(
+                        icon: Icon(Icons.pause_circle_outline_rounded, color: c.textPrimary),
+                        tooltip: 'Pause all downloads',
+                        onPressed: () => mgr.pauseAll(),
+                      ),
+                    if (mgr.hasPausedDownloads())
+                      IconButton(
+                        icon: Icon(Icons.play_circle_outline_rounded, color: c.textPrimary),
+                        tooltip: 'Resume all downloads',
+                        onPressed: () => mgr.resumeAll(),
+                      ),
+                  ],
+                ),
+              ),
+          ],
           bottom: TabBar(
             indicatorColor: const Color(0xFFFB923C),
             labelColor: c.textPrimary,

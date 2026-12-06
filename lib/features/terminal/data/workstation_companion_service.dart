@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/platform/conditional_pty.dart';
 import '../../../core/platform/file_exclusion_filter.dart';
+import '../../documents/data/services/file_action_service.dart';
+import '../../media/application/media_continuity_handoff.dart';
 import 'continuum_sync_service.dart';
 import 'shell_discovery.dart';
 
@@ -84,6 +86,11 @@ class WorkstationCompanionHost {
   final String rootDir;
   final String token;
   HttpServer? _server;
+  MediaProgressSyncPayload _mediaProgress = MediaProgressSyncPayload(
+    deviceName: Platform.localHostname,
+    updatedAtMs: 0,
+    entries: const {},
+  );
 
   WorkstationCompanionHost({
     required this.rootDir,
@@ -124,8 +131,14 @@ class WorkstationCompanionHost {
     if (normTarget != normRoot && !p.isWithin(normRoot, normTarget)) {
       return null;
     }
-    if (normTarget != normRoot && FileExclusionFilter.shouldExclude(normTarget)) {
-      return null;
+    if (normTarget != normRoot) {
+      final rel = p.relative(normTarget, from: normRoot);
+      if (FileExclusionFilter.shouldExclude(normTarget) ||
+          FileExclusionFilter.isPrivateManagedPath(normTarget) ||
+          FileExclusionFilter.isTrashManagedPath(normTarget) ||
+          MediaProgressMerger.isPrivateOrExcludedKey(rel)) {
+        return null;
+      }
     }
     return normTarget;
   }
@@ -228,6 +241,81 @@ class WorkstationCompanionHost {
         }
         final snap = await store.loadLocalSnapshot();
         await _sendJson(req, 200, snap?.toJson() ?? {});
+        return;
+      }
+
+      if (req.uri.path == '/v1/media/progress') {
+        if (req.method == 'POST') {
+          final body = jsonDecode(await utf8.decoder.bind(req).join())
+              as Map<String, dynamic>;
+          final incoming = MediaProgressSyncPayload.fromJson(body);
+          _mediaProgress = MediaProgressMerger.merge(_mediaProgress, incoming);
+          await _sendJson(req, 200, _mediaProgress.toJson());
+          return;
+        }
+        await _sendJson(req, 200, _mediaProgress.toJson());
+        return;
+      }
+
+      if (req.uri.path == '/v1/media/stream' &&
+          (req.method == 'GET' || req.method == 'HEAD')) {
+        final rel = req.uri.queryParameters['path'] ?? '';
+        final safe = resolveSafePath(rel);
+        if (safe == null ||
+            !File(safe).existsSync() ||
+            MediaProgressMerger.isPrivateOrExcludedKey(safe)) {
+          await _sendJson(req, 404, {'error': 'Forbidden or file not found'});
+          return;
+        }
+        final file = File(safe);
+        final stat = file.statSync();
+        final total = stat.size;
+        final etag = '"$total-${stat.modified.millisecondsSinceEpoch}"';
+        req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+        req.response.headers.set(HttpHeaders.etagHeader, etag);
+        req.response.headers.contentType = ContentType.binary;
+        req.response.headers.set(
+          'Content-Disposition',
+          'attachment; filename="${p.basename(safe)}"',
+        );
+        if (req.uri.queryParameters['checksum'] == '1') {
+          req.response.headers.set('X-Makaw-SHA256', await sha256File(file));
+        }
+
+        if (req.method == 'HEAD') {
+          req.response.statusCode = 200;
+          req.response.contentLength = total;
+          await req.response.close();
+          return;
+        }
+
+        final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+        if (rangeHeader != null && rangeHeader.trim().isNotEmpty) {
+          final parsedRange = RangeHeaderParser.parse(rangeHeader, total);
+          if (parsedRange == null) {
+            req.response.statusCode = 416;
+            req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+            await req.response.close();
+            return;
+          }
+          final chunkLen = parsedRange.end - parsedRange.start + 1;
+          req.response.statusCode = 206;
+          req.response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes ${parsedRange.start}-${parsedRange.end}/$total',
+          );
+          req.response.contentLength = chunkLen;
+          await req.response.addStream(
+            file.openRead(parsedRange.start, parsedRange.end + 1),
+          );
+          await req.response.close();
+          return;
+        }
+
+        req.response.statusCode = 200;
+        req.response.contentLength = total;
+        await req.response.addStream(file.openRead());
+        await req.response.close();
         return;
       }
 
@@ -387,6 +475,89 @@ class WorkstationCompanionClient {
         .timeout(const Duration(seconds: 8));
     if (resp.statusCode != 200) {
       throw HttpException('HTTP ${resp.statusCode}: ${resp.body}');
+    }
+  }
+
+  /// Synchronizes playback progress (`CN0`) with a paired Workstation host.
+  static Future<MediaProgressSyncPayload> syncMediaProgress(
+    CompanionPairing pairing,
+    MediaProgressSyncPayload local,
+  ) async {
+    final resp = await http
+        .post(
+          Uri.parse('${pairing.baseUrl}/v1/media/progress'),
+          headers: {
+            'Authorization': 'Bearer ${pairing.token}',
+            'Content-Type': 'application/json',
+          },
+          body: encodeContinuityJson(local),
+        )
+        .timeout(const Duration(seconds: 6));
+    if (resp.statusCode != 200) {
+      throw HttpException('HTTP ${resp.statusCode}: ${resp.body}');
+    }
+    return MediaProgressSyncPayload.fromJson(
+      jsonDecode(resp.body) as Map<String, dynamic>,
+    );
+  }
+
+  /// Pulls a non-private media file from a paired Workstation host into
+  /// [destinationDir] using SHA-256 verification and non-clobber naming.
+  static Future<({File file, String sha256Hex, bool verified})> pullMediaFile(
+    CompanionPairing pairing, {
+    required String remotePath,
+    required Directory destinationDir,
+    String? filename,
+    bool verifySha256 = true,
+  }) async {
+    if (!destinationDir.existsSync()) {
+      destinationDir.createSync(recursive: true);
+    }
+    final desiredName =
+        (filename != null && filename.trim().isNotEmpty) ? filename.trim() : p.basename(remotePath);
+    final uri = Uri.parse('${pairing.baseUrl}/v1/media/stream')
+        .replace(queryParameters: {'path': remotePath, 'checksum': '1'});
+    final client = HttpClient();
+    final tempFile = File(
+      p.join(
+        destinationDir.path,
+        '.makaw-lan-${DateTime.now().microsecondsSinceEpoch}.part',
+      ),
+    );
+    try {
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 10));
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${pairing.token}');
+      final resp = await req.close().timeout(const Duration(seconds: 15));
+      if (resp.statusCode != 200) {
+        throw HttpException('HTTP ${resp.statusCode}');
+      }
+      final expectedSha = resp.headers.value('x-makaw-sha256')?.trim() ?? '';
+      final sink = tempFile.openWrite();
+      try {
+        await resp.pipe(sink);
+      } finally {
+        await sink.close();
+      }
+      final actualSha = await sha256File(tempFile);
+      final verified = expectedSha.isEmpty || actualSha == expectedSha;
+      if (verifySha256 && expectedSha.isNotEmpty && !verified) {
+        throw const FormatException('SHA-256 checksum mismatch on LAN transfer');
+      }
+      final destPath = FileActionService.resolveNonCollidingPath(
+        destinationDir.path,
+        desiredName,
+      );
+      final committed = tempFile.renameSync(destPath);
+      return (file: committed, sha256Hex: actualSha, verified: verified);
+    } catch (_) {
+      if (tempFile.existsSync()) {
+        try {
+          tempFile.deleteSync();
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      client.close(force: true);
     }
   }
 }
