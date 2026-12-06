@@ -3,66 +3,87 @@
 
   var OWNER = 'hexadigitall';
   var REPO = 'makaw';
+  var SITE_URL = 'https://makaw.hexadigitall.com/';
   var RELEASES_PAGE = 'https://github.com/' + OWNER + '/' + REPO + '/releases';
   var RELEASES_API = 'https://api.github.com/repos/' + OWNER + '/' + REPO + '/releases?per_page=15';
+  var CACHE_KEY = 'makaw_releases_v2';
+  var CACHE_TTL_MS = 5 * 60 * 1000;
 
-  var ASSET_NAMES = {
-    apk: 'app-arm64-v8a-release.apk',
-    apk32: 'app-armeabi-v7a-release.apk',
-    apk64x: 'app-x86_64-release.apk',
-    sha256: 'SHA256.txt',
-    win: 'makaw-windows-x64.zip',
-    mac: 'makaw-macos.zip',
-    linux: 'makaw-linux-x64.tar.gz'
+  var ASSET_MATCHERS = {
+    apk:    [/^makaw-.*arm64.*\.apk$/i, /arm64.*\.apk$/i],
+    apk32:  [/^makaw-.*armeabi-v7a.*\.apk$/i, /armeabi-v7a.*\.apk$/i],
+    apk64x: [/^makaw-.*x86_64.*\.apk$/i, /x86_64.*\.apk$/i],
+    sha256: [/^sha256.*\.txt$/i],
+    win:    [/windows.*\.zip$/i],
+    mac:    [/macos.*\.zip$/i],
+    linux:  [/linux.*\.tar\.gz$/i]
   };
 
   var LABELS = {
-    apk: 'Android APK (ARM64)',
-    win: 'Windows ZIP',
-    mac: 'macOS ZIP',
-    linux: 'Linux tarball'
+    apk:   'Android (64-bit)',
+    win:   'Windows (64-bit)',
+    mac:   'macOS',
+    linux: 'Linux (x64)'
   };
 
   var EXTS = {
-    apk: 'APK',
-    win: 'ZIP',
-    mac: 'ZIP',
+    apk:   'APK',
+    win:   'ZIP',
+    mac:   'ZIP',
     linux: 'tar.gz'
   };
 
-  // Safe static defaults (never depend solely on API quota; zero 404 links).
+  // Safe static defaults backed by verified live release URLs.
   var resolved = {
     apk: {
-      url: RELEASES_PAGE + '/latest/download/' + ASSET_NAMES.apk,
+      url: RELEASES_PAGE + '/download/android-v1.0.15/makaw-v1.0.15-arm64-v8a.apk',
+      name: 'makaw-v1.0.15-arm64-v8a.apk',
       tag: 'v1.0.15',
-      size: 0
+      size: 95429283,
+      body: ''
     },
     apk32: {
-      url: RELEASES_PAGE + '/latest/download/' + ASSET_NAMES.apk32,
+      url: RELEASES_PAGE + '/download/android-v1.0.15/makaw-v1.0.15-armeabi-v7a.apk',
+      name: 'makaw-v1.0.15-armeabi-v7a.apk',
       tag: 'v1.0.15',
-      size: 0
+      size: 128877953,
+      body: ''
     },
     apk64x: {
-      url: RELEASES_PAGE + '/latest/download/' + ASSET_NAMES.apk64x,
+      url: RELEASES_PAGE + '/download/android-v1.0.15/makaw-v1.0.15-x86_64.apk',
+      name: 'makaw-v1.0.15-x86_64.apk',
       tag: 'v1.0.15',
-      size: 0
+      size: 104849821,
+      body: ''
     },
     sha256: {
-      url: RELEASES_PAGE + '/latest/download/' + ASSET_NAMES.sha256,
+      url: RELEASES_PAGE + '/latest/download/SHA256.txt',
+      name: 'SHA256.txt',
       tag: 'v1.0.15',
-      size: 0
+      size: 278,
+      body: ''
     },
     win: {
-      url: RELEASES_PAGE + '/download/v1.0.2.0/' + ASSET_NAMES.win,
+      url: RELEASES_PAGE + '/download/v1.0.2.0/makaw-windows-x64.zip',
+      name: 'makaw-windows-x64.zip',
       tag: 'v1.0.2.0',
-      size: 0
+      size: 81704354,
+      body: ''
     },
     mac: {
-      url: RELEASES_PAGE + '/download/v1.0.2.0/' + ASSET_NAMES.mac,
+      url: RELEASES_PAGE + '/download/v1.0.2.0/makaw-macos.zip',
+      name: 'makaw-macos.zip',
       tag: 'v1.0.2.0',
-      size: 0
+      size: 259770475,
+      body: ''
     },
-    linux: null
+    linux: {
+      url: RELEASES_PAGE + '/download/v1.0.1.0/makaw-linux-x64.tar.gz',
+      name: 'makaw-linux-x64.tar.gz',
+      tag: 'v1.0.1.0',
+      size: 18245222,
+      body: ''
+    }
   };
 
   function cleanTag(tag) {
@@ -88,6 +109,47 @@
     if (/linux/.test(platform) || /x11/.test(ua)) return 'linux';
     if (/win/.test(platform) || /windows/.test(ua)) return 'win';
     return null;
+  }
+
+  function matchAsset(name, patterns) {
+    for (var i = 0; i < patterns.length; i++) {
+      if (patterns[i].test(name)) return i;
+    }
+    return -1;
+  }
+
+  function resolveReleases(releases) {
+    if (!Array.isArray(releases)) return;
+    var best = {};
+
+    Object.keys(ASSET_MATCHERS).forEach(function (key) {
+      var patterns = ASSET_MATCHERS[key];
+      for (var p = 0; p < patterns.length && !best[key]; p++) {
+        var rx = patterns[p];
+        for (var i = 0; i < releases.length && !best[key]; i++) {
+          var rel = releases[i];
+          if (!rel || rel.draft || !Array.isArray(rel.assets)) continue;
+          for (var j = 0; j < rel.assets.length; j++) {
+            var asset = rel.assets[j];
+            if (!asset || !asset.name || !asset.browser_download_url) continue;
+            if (rx.test(asset.name)) {
+              best[key] = {
+                url: asset.browser_download_url,
+                name: asset.name,
+                tag: cleanTag(rel.tag_name),
+                size: asset.size || 0,
+                body: rel.body || ''
+              };
+              break;
+            }
+          }
+        }
+      }
+    });
+
+    Object.keys(best).forEach(function (key) {
+      resolved[key] = best[key];
+    });
   }
 
   function applyResolvedLinks() {
@@ -140,25 +202,19 @@
         var target = resolved[detected];
         btn.setAttribute('href', target.url);
         btn.removeAttribute('target');
-        var label = '\u2b07 Download for ' + (LABELS[detected] || 'your device');
-        if (target.tag) label += ' (' + target.tag + ')';
-        btn.textContent = label;
+        btn.textContent = '\u2b07 Download Makaw ' + (target.tag || '');
         if (sub) {
+          var subParts = [LABELS[detected] || 'Detected'];
           var sizeStr = formatMb(target.size);
-          sub.textContent = sizeStr
-            ? 'Detected: ' + LABELS[detected] + ' \u00b7 ' + sizeStr
-            : 'Detected: ' + LABELS[detected];
+          if (sizeStr) subParts.push(sizeStr);
+          if (target.name) subParts.push(target.name);
+          sub.textContent = subParts.join(' \u00b7 ');
         }
-      } else if (detected === 'linux') {
-        btn.setAttribute('href', RELEASES_PAGE);
-        btn.setAttribute('target', '_blank');
-        btn.textContent = '\u2b07 Browse Makaw Releases';
-        if (sub) sub.textContent = 'Linux binaries are not published yet \u2014 view GitHub Releases.';
       } else {
         btn.setAttribute('href', RELEASES_PAGE + '/latest');
         btn.setAttribute('target', '_blank');
-        btn.textContent = '\u2b07 Choose Your Platform Below';
-        if (sub) sub.textContent = 'Pick Android, Windows, or macOS below.';
+        btn.textContent = '\u2b07 Download Makaw';
+        if (sub) sub.textContent = 'Choose Android, Windows, macOS, or Linux below.';
       }
     }
 
@@ -168,6 +224,21 @@
         'Latest Android: ' + resolved.apk.tag +
         (androidMb ? ' (' + androidMb + ')' : '') +
         ' \u00b7 Signed GitHub Release';
+    }
+
+    var notesSummary = document.getElementById('release-notes-summary');
+    var notesBody = document.getElementById('release-notes-body');
+    if (resolved.apk && notesSummary && resolved.apk.tag) {
+      notesSummary.textContent = "What's new in " + resolved.apk.tag;
+    }
+    if (resolved.apk && notesBody && resolved.apk.body) {
+      var cleaned = String(resolved.apk.body)
+        .replace(/[#*`]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleaned) {
+        notesBody.textContent = cleaned.length > 320 ? cleaned.slice(0, 317) + '\u2026' : cleaned;
+      }
     }
   }
 
@@ -179,6 +250,28 @@
       btn.addEventListener('click', function () {
         if (sub && btn.getAttribute('target') !== '_blank') {
           sub.textContent = 'Starting download from GitHub Releases\u2026';
+        }
+      });
+    }
+
+    var shareBtn = document.getElementById('share-btn');
+    if (shareBtn && !shareBtn.dataset.wired) {
+      shareBtn.dataset.wired = '1';
+      shareBtn.addEventListener('click', function () {
+        var ver = resolved.apk && resolved.apk.tag ? ' (' + resolved.apk.tag + ')' : '';
+        if (navigator.share) {
+          navigator.share({
+            title: 'Makaw Download' + ver,
+            text: 'Download the latest signed Makaw build' + ver + ':',
+            url: SITE_URL
+          }).catch(function () {});
+          return;
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(SITE_URL).then(function () {
+            shareBtn.textContent = 'Link copied!';
+            setTimeout(function () { shareBtn.textContent = 'Share link'; }, 2200);
+          }).catch(function () {});
         }
       });
     }
@@ -196,33 +289,40 @@
     });
   }
 
+  function loadCachedReleases() {
+    try {
+      var raw = sessionStorage.getItem(CACHE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.data)) return null;
+      if (Date.now() - (parsed.ts || 0) > CACHE_TTL_MS) return null;
+      return parsed.data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveCachedReleases(data) {
+    try {
+      sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data: data }));
+    } catch (_) {}
+  }
+
   function refreshFromGitHub() {
+    var cached = loadCachedReleases();
+    if (cached) {
+      resolveReleases(cached);
+      applyResolvedLinks();
+      return;
+    }
+
     fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } })
       .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
       .then(function (releases) {
-        if (!Array.isArray(releases)) return;
-        var found = {};
-        for (var i = 0; i < releases.length; i++) {
-          var rel = releases[i];
-          if (!rel || rel.draft || !Array.isArray(rel.assets)) continue;
-          var tag = cleanTag(rel.tag_name);
-          for (var j = 0; j < rel.assets.length; j++) {
-            var asset = rel.assets[j];
-            if (!asset || !asset.name || !asset.browser_download_url) continue;
-            Object.keys(ASSET_NAMES).forEach(function (key) {
-              if (!found[key] && asset.name === ASSET_NAMES[key]) {
-                found[key] = {
-                  url: asset.browser_download_url,
-                  tag: tag,
-                  size: asset.size || 0
-                };
-              }
-            });
-          }
+        if (Array.isArray(releases)) {
+          saveCachedReleases(releases);
+          resolveReleases(releases);
         }
-        Object.keys(found).forEach(function (key) {
-          resolved[key] = found[key];
-        });
       })
       .catch(function () { /* keep static direct defaults */ })
       .then(applyResolvedLinks);

@@ -3,11 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Makaw — browser, code studio and creative ecosystem for Android, Windows, macOS and Linux. Download now.">
+  <meta name="description" content="Makaw — browser, code studio and creative ecosystem for Android, Windows, macOS and Linux. Download the latest signed release now.">
   <meta name="theme-color" content="#0F172A">
+  <link rel="canonical" href="https://makaw.hexadigitall.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://makaw.hexadigitall.com/">
+  <meta property="og:title" content="Makaw — Download v1.0.15">
+  <meta property="og:description" content="Hybrid browser, code studio, media player, and document workspace for Android and desktop.">
+  <meta property="og:image" content="https://makaw.hexadigitall.com/makaw_logo.webp">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Makaw — Download v1.0.15">
+  <meta name="twitter:description" content="Download Makaw for Android, Windows, macOS, and Linux.">
+  <meta name="twitter:image" content="https://makaw.hexadigitall.com/makaw_logo.webp">
   <title>Makaw — Download</title>
   <link rel="icon" type="image/webp" href="makaw_logo.webp">
-  <link rel="stylesheet" href="styles.css?v=20261206">
+  <link rel="stylesheet" href="styles.css?v=20261206b">
 </head>
 <body>
   <header>
@@ -32,13 +42,14 @@
         <p class="tagline">Browser, code studio &amp; creative tools — one app for Android, Windows, macOS and Linux.</p>
 
         <div class="cta-row">
-          <a class="btn-primary" id="smart-dl" href="https://github.com/hexadigitall/makaw/releases/latest/download/app-arm64-v8a-release.apk">&#11015; Download for my device</a>
-          <span class="plat-sub" id="plat-sub">Detecting your OS&hellip;</span>
+          <a class="btn-primary" id="smart-dl" href="https://github.com/hexadigitall/makaw/releases/download/android-v1.0.15/makaw-v1.0.15-arm64-v8a.apk">&#11015; Download Makaw v1.0.15</a>
+          <button type="button" class="btn-secondary" id="share-btn">Share link</button>
         </div>
+        <p class="plat-sub" id="plat-sub">Android (64-bit) &middot; 91.0 MB &middot; makaw-v1.0.15-arm64-v8a.apk</p>
         <p class="release-meta" id="release-meta">Latest Android: v1.0.15 &middot; Direct signed GitHub Release</p>
 
         <div class="dl-grid">
-          <a class="dl-card" data-asset="apk" data-label="Android APK (ARM64)" href="https://github.com/hexadigitall/makaw/releases/latest/download/app-arm64-v8a-release.apk">
+          <a class="dl-card" data-asset="apk" data-label="Android APK (ARM64)" href="https://github.com/hexadigitall/makaw/releases/download/android-v1.0.15/makaw-v1.0.15-arm64-v8a.apk">
             <span class="ic">&#129302;</span>
             <span><b>Android</b><em>v1.0.15 &middot; APK</em></span>
           </a>
@@ -50,20 +61,25 @@
             <span class="ic">&#128187;</span>
             <span><b>macOS</b><em>v1.0.2.0 &middot; ZIP</em></span>
           </a>
-          <a class="dl-card" data-asset="linux" data-label="Linux tarball" href="https://github.com/hexadigitall/makaw/releases" target="_blank" rel="noopener">
+          <a class="dl-card" data-asset="linux" data-label="Linux tarball" href="https://github.com/hexadigitall/makaw/releases/download/v1.0.1.0/makaw-linux-x64.tar.gz">
             <span class="ic">&#128421;</span>
-            <span><b>Linux</b><em>View Releases</em></span>
+            <span><b>Linux</b><em>v1.0.1.0 &middot; tar.gz</em></span>
           </a>
         </div>
 
         <div class="alt-links" aria-label="Alternate Android builds and verification">
-          <a id="dl-apk-v7a" href="https://github.com/hexadigitall/makaw/releases/latest/download/app-armeabi-v7a-release.apk">Android 32-bit (ARMv7)</a>
+          <a id="dl-apk-v7a" href="https://github.com/hexadigitall/makaw/releases/download/android-v1.0.15/makaw-v1.0.15-armeabi-v7a.apk">Android 32-bit (ARMv7)</a>
           <span aria-hidden="true">&middot;</span>
-          <a id="dl-apk-x86" href="https://github.com/hexadigitall/makaw/releases/latest/download/app-x86_64-release.apk">Android x86_64</a>
+          <a id="dl-apk-x86" href="https://github.com/hexadigitall/makaw/releases/download/android-v1.0.15/makaw-v1.0.15-x86_64.apk">Android x86_64</a>
           <span aria-hidden="true">&middot;</span>
           <a id="dl-sha256" href="https://github.com/hexadigitall/makaw/releases/latest/download/SHA256.txt" target="_blank" rel="noopener">SHA-256 Checksums</a>
         </div>
         <p class="install-tip">On Android: open the downloaded <code>.apk</code> file and allow installs from your browser if prompted.</p>
+
+        <details class="release-notes" id="release-notes">
+          <summary id="release-notes-summary">What's new in v1.0.15</summary>
+          <p id="release-notes-body">Browser full-screen viewport &amp; scroll-dock fix, unified File Actions &amp; recoverable Trash, Universal Search, 5-workspace session restore, customizable Home quick actions, live MediaStore refresh, portrait/landscape layout improvements, and File Explorer access polish.</p>
+        </details>
       </div>
     </section>
 
@@ -86,6 +102,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=20261206"></script>
+  <script src="app.js?v=20261206b"></script>
 </body>
 </html>
