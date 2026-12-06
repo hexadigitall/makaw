@@ -41,6 +41,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
 import 'features/browser/application/browser_navigation_policy.dart';
+import 'features/browser/application/browser_viewport_policy.dart';
 import 'features/browser/data/services/content_blocker_service.dart';
 import 'features/browser/presentation/providers/download_service.dart';
 import 'core/services/update_service.dart';
@@ -75,6 +76,7 @@ import 'features/media/data/services/video_player_service.dart';
 import 'features/documents/data/services/document_service.dart';
 import 'features/documents/presentation/pages/document_page.dart';
 import 'features/documents/presentation/pages/folders_page.dart';
+import 'features/documents/presentation/pages/trash_page.dart';
 import 'features/documents/presentation/widgets/recent_activity_section.dart';
 import 'features/terminal/data/model_registry_repository.dart';
 import 'features/terminal/presentation/terminal_sessions_page.dart';
@@ -1281,6 +1283,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         return _buildFoldersPage();
       case 'bookmarks': return _browserToolPage(const BookmarksPage());
       case 'passwords': return _browserToolPage(const PasswordsPage());
+      case 'trash': return const TrashPage();
       case 'lyrics': return const LyricsPage();
       case 'subtitles': return const SubtitlesPage();
       case 'settings':
@@ -1361,7 +1364,14 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   bool _isFullscreen = false;
   double _lastScrollY = 0;
   final _pendingScrollRestore = <int, double>{};
+  final BrowserDockScrollController _dockScrollController = BrowserDockScrollController();
   bool _browserDockVisible = true;
+  bool get _effectiveMobileDockVisible => BrowserViewportMetrics.shouldShowMobileDock(
+    isDesktop: _usesDesktopBrowser,
+    isFullscreen: _isFullscreen,
+    dockVisibleByScroll: _browserDockVisible,
+    keyboardInsetBottom: MediaQuery.viewInsetsOf(context).bottom,
+  );
   String? _pendingExplorerPath;
   String? _pendingExplorerHighlightPath;
   bool _pendingExplorerAutoOpen = false;
@@ -2260,6 +2270,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         }
       }
       _tabNavigation.close(tab.id);
+      _dockScrollController.removeTab(tab.id);
       _tabTraces.remove(tab.id);
       _pendingScrollRestore.remove(tab.id);
       _tabSnapshots.remove(tab.id);
@@ -3602,17 +3613,31 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   void _applyDesktopSite(bool enable) {
     final c = _activeWebview;
     if (c == null) return;
-    if (enable) {
-      c.setSettings(settings: InAppWebViewSettings(
-        javaScriptEnabled: true,
-        userAgent: _desktopUA,
-      ));
-    } else {
-      c.setSettings(settings: InAppWebViewSettings(
-        javaScriptEnabled: true,
-        userAgent: _stealthUA,
-      ));
-    }
+    final tab = _activeBrowserTab;
+    c.setSettings(settings: InAppWebViewSettings(
+      userAgent: enable ? _desktopUA : _stealthUA,
+      javaScriptEnabled: true,
+      javaScriptCanOpenWindowsAutomatically: false,
+      supportMultipleWindows: true,
+      transparentBackground: false,
+      mediaPlaybackRequiresUserGesture: false,
+      allowsInlineMediaPlayback: true,
+      allowsPictureInPictureMediaPlayback: true,
+      geolocationEnabled: false,
+      supportZoom: true,
+      cacheEnabled: !tab.incognito,
+      thirdPartyCookiesEnabled: !tab.incognito,
+      domStorageEnabled: !tab.incognito,
+      databaseEnabled: !tab.incognito,
+      allowFileAccess: !tab.incognito,
+      preferredContentMode: enable
+          ? UserPreferredContentMode.DESKTOP
+          : UserPreferredContentMode.MOBILE,
+      hardwareAcceleration: true,
+      useHybridComposition: true,
+      incognito: tab.incognito,
+      useOnDownloadStart: true,
+    ));
     c.reload();
   }
 
@@ -5120,8 +5145,10 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   Icon(Icons.visibility_off, size: 16, color: kIncognitoAccent),
                   SizedBox(width: 8),
                 ],
-                if (!inc && _urlController.text.isNotEmpty && _urlController.text.startsWith('https'))
+                if (!inc && _urlController.text.isNotEmpty && _urlController.text.startsWith('https')) ...[
                   Icon(Icons.lock_outline, size: 14, color: Colors.green),
+                  const SizedBox(width: 6),
+                ],
                 Expanded(
                   child: Text(
                     _urlController.text.isNotEmpty ? _cleanDisplayUrl(_urlController.text) : (inc ? 'Search privately' : 'Search or enter address'),
@@ -5160,37 +5187,51 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     // on mobile. On desktop the bottom dock is hidden, so render the
     // back/forward/reload/home buttons here next to the address bar, plus the
     // Chrome-style star (bookmark), apps and overflow menu on the right.
-    return Container(
-      color: headerBg,
-      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      child: Row(children: [
-        if (Responsive.isDesktop(context) && !kIsWeb) ...[
+    final headerHeight = (Responsive.isDesktop(context) && !kIsWeb)
+        ? kBrowserDesktopHeaderHeight
+        : kBrowserMobileHeaderHeight;
+    return SizedBox(
+      height: headerHeight,
+      child: Container(
+        decoration: BoxDecoration(
+          color: headerBg,
+          border: Border(
+            bottom: BorderSide(
+              color: Theme.of(context).dividerColor.withValues(alpha: 0.2),
+              width: 1,
+            ),
+          ),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: Row(children: [
+          if (Responsive.isDesktop(context) && !kIsWeb) ...[
+            const SizedBox(width: 2),
+            _buildDesktopNavButtons(inc: inc, iconColor: iconColor),
+          ],
           const SizedBox(width: 2),
-          _buildDesktopNavButtons(inc: inc, iconColor: iconColor),
-        ],
-        const SizedBox(width: 2),
-        _buildUrlPill(),
-        if (Responsive.isDesktop(context) && !kIsWeb) ...[
-          const SizedBox(width: 2),
-          IconButton(
-            icon: Icon(_isCurrentPageBookmarked() ? Icons.star : Icons.star_border, size: 20,
-              color: _isCurrentPageBookmarked() ? const Color(0xFFFBBF24) : iconColor),
-            tooltip: _isCurrentPageBookmarked() ? 'Remove bookmark' : 'Bookmark this page',
-            onPressed: _toggleBookmarkForCurrentPage,
-          ),
-          IconButton(
-            icon: Icon(Icons.apps_rounded, size: 20, color: iconColor),
-            tooltip: 'All apps',
-            onPressed: _showTabSwitcher,
-          ),
-          IconButton(
-            icon: Icon(Icons.more_horiz, size: 20, color: iconColor),
-            tooltip: 'Menu',
-            onPressed: _showEllipsisMenu,
-          ),
-        ],
-        SizedBox(width: 4),
-      ]),
+          _buildUrlPill(),
+          if (Responsive.isDesktop(context) && !kIsWeb) ...[
+            const SizedBox(width: 2),
+            IconButton(
+              icon: Icon(_isCurrentPageBookmarked() ? Icons.star : Icons.star_border, size: 20,
+                color: _isCurrentPageBookmarked() ? const Color(0xFFFBBF24) : iconColor),
+              tooltip: _isCurrentPageBookmarked() ? 'Remove bookmark' : 'Bookmark this page',
+              onPressed: _toggleBookmarkForCurrentPage,
+            ),
+            IconButton(
+              icon: Icon(Icons.apps_rounded, size: 20, color: iconColor),
+              tooltip: 'All apps',
+              onPressed: _showTabSwitcher,
+            ),
+            IconButton(
+              icon: Icon(Icons.more_horiz, size: 20, color: iconColor),
+              tooltip: 'Menu',
+              onPressed: _showEllipsisMenu,
+            ),
+          ],
+          const SizedBox(width: 4),
+        ]),
+      ),
     );
   }
 
@@ -5808,7 +5849,7 @@ TappableIcon(
             errorMessage: _tabErrorMessages[activeId] ?? '',
             mediaCount: _pendingMedia.length,
             tabCount: _currentModeTabCount,
-            showDock: !_usesDesktopBrowser && _browserDockVisible,
+            showDock: _effectiveMobileDockVisible,
             canGoBack: tab.canGoBack,
             canGoForward: tab.canGoForward,
             onBack: () => _activeWebview?.goBack(),
@@ -5837,7 +5878,13 @@ TappableIcon(
   Widget _buildWebviewArea() {
     return Container(
       color: _isIncognitoActive ? const Color(0xFF0F172A) : Colors.white,
-      padding: EdgeInsets.only(top: _isFullscreen ? 0 : MediaQuery.of(context).padding.top),
+      padding: BrowserViewportMetrics.computeWebViewPadding(
+        isFullscreen: _isFullscreen,
+        isRootHomeSurface: _isRootHomeSurface,
+        isBrowsing: _viewMode == ViewMode.browsing,
+        isDesktop: _usesDesktopBrowser,
+        showDock: _effectiveMobileDockVisible,
+      ),
       child: Stack(
         children: [
           TabViewport<InAppWebViewController>(
@@ -6335,6 +6382,10 @@ TappableIcon(
         reverseTransitionDuration: const Duration(milliseconds: 160),
         pageBuilder: (_, __, ___) {
           return UniversalSearchPalette(
+            songs: _musicService.allSongs,
+            videos: _videoService.publicVideos,
+            documents: _documentService.allDocuments,
+            historyEntries: _browserHistory,
             onOpenTool: (view) {
               Navigator.of(context).pop();
               _switchToView(view);
@@ -6342,6 +6393,19 @@ TappableIcon(
             onOpenFile: (path) {
               Navigator.of(context).pop();
               _openFileExplorerAt(path, fromHome: true);
+            },
+            onOpenUrl: (url) {
+              Navigator.of(context).pop();
+              _navigateInCurrentTab(url);
+            },
+            onPlaySong: (song) {
+              Navigator.of(context).pop();
+              _musicService.playSongInfo(song);
+              _switchToView('music');
+            },
+            onPlayVideo: (video) {
+              Navigator.of(context).pop();
+              _openFile(video.filePath, fromHome: true);
             },
             onSearchWeb: (term) {
               Navigator.of(context).pop();
@@ -7611,7 +7675,8 @@ TappableIcon(
         _tabErrorMessages.remove(tabId);
         if (inFront()) {
           _lastScrollY = 0;
-          _browserDockVisible = true;
+          _dockScrollController.resetForNavigation(tabId: tabId);
+          _browserDockVisible = _dockScrollController.dockVisible;
         }
         _onBrowserNavigation(tab, urlStr);
         setState(() {});
@@ -7759,11 +7824,9 @@ TappableIcon(
       onScrollChanged: (ctrl, x, y) {
         if (!inFront()) return;
         final dy = y.toDouble();
-        final delta = dy - _lastScrollY;
         _lastScrollY = dy;
-        final shouldShow = delta <= 0;
-        if (shouldShow != _browserDockVisible) {
-          setState(() => _browserDockVisible = shouldShow);
+        if (_dockScrollController.onScroll(tabId: tab.id, y: dy)) {
+          setState(() => _browserDockVisible = _dockScrollController.dockVisible);
         }
       },
     );

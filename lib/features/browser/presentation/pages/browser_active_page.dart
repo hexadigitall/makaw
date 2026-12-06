@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../core/theme/makaw_theme.dart';
+import '../../application/browser_viewport_policy.dart';
 import '../widgets/browser_error_view.dart';
 import '../widgets/media_sniffer_pill.dart';
 
@@ -115,70 +116,82 @@ class _BrowserActivePageState extends State<BrowserActivePage>
 
   Widget _buildBottomDock() {
     final c = MakawColors.of(context);
-    return Container(
-      color: c.bg,
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
-      child: Row(
-        children: [
-          _ActionButton(
-            icon: Icons.arrow_back_ios_new_rounded,
-            color: widget.canGoBack ? c.textSecondary : c.textSubtle.withValues(alpha: 0.4),
-            onPressed: widget.canGoBack ? widget.onBack : null,
-          ),
-          _ActionButton(
-            icon: Icons.arrow_forward_ios_rounded,
-            color: widget.canGoForward ? c.textSecondary : c.textSubtle.withValues(alpha: 0.4),
-            onPressed: widget.canGoForward ? widget.onForward : null,
-          ),
-          const SizedBox(width: 8),
-          _ActionButton(
-            icon: Icons.home_outlined,
-            color: c.textSecondary,
-            onPressed: widget.onHome,
-          ),
-          Expanded(
-            child: Center(
-              child: InkWell(
-                onTap: widget.onTabs,
-                borderRadius: BorderRadius.circular(18),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: c.surface,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: c.borderStrong),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.apps_rounded, size: 18, color: c.textSecondary),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${widget.tabCount}',
-                        style: TextStyle(
-                            color: c.textPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600),
-                      ),
-                    ],
+    // Outer mobile SafeArea(bottom: !_isRootHomeSurface) already reserves the
+    // system navigation bar inset; adding MediaQuery.padding.bottom here would
+    // double-pad Android 15/16 devices and mismatch kBrowserDockHeight.
+    return SizedBox(
+      height: kBrowserDockHeight,
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.bg,
+          border: Border(top: BorderSide(color: c.border, width: 1)),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          children: [
+            _ActionButton(
+              icon: Icons.arrow_back_ios_new_rounded,
+              color: widget.canGoBack ? c.textSecondary : c.textSubtle.withValues(alpha: 0.4),
+              onPressed: widget.canGoBack ? widget.onBack : null,
+            ),
+            _ActionButton(
+              icon: Icons.arrow_forward_ios_rounded,
+              color: widget.canGoForward ? c.textSecondary : c.textSubtle.withValues(alpha: 0.4),
+              onPressed: widget.canGoForward ? widget.onForward : null,
+            ),
+            _ActionButton(
+              icon: Icons.home_outlined,
+              color: c.textSecondary,
+              onPressed: widget.onHome,
+            ),
+            Expanded(
+              child: Center(
+                child: InkWell(
+                  onTap: widget.onTabs,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: c.surface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: c.borderStrong),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.apps_rounded, size: 17, color: c.textSecondary),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            '${widget.tabCount}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: c.textPrimary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          _buildStopOrReload(),
-          _ActionButton(
-            icon: Icons.auto_awesome,
-            color: c.accentTeal,
-            onPressed: widget.onAi,
-          ),
-          _ActionButton(
-            icon: Icons.more_horiz,
-            color: c.textSecondary,
-            onPressed: widget.onMenu,
-          ),
-          const SizedBox(width: 8),
-        ],
+            _buildStopOrReload(),
+            _ActionButton(
+              icon: Icons.auto_awesome,
+              color: c.accentTeal,
+              onPressed: widget.onAi,
+            ),
+            _ActionButton(
+              icon: Icons.more_horiz,
+              color: c.textSecondary,
+              onPressed: widget.onMenu,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -280,7 +293,14 @@ class _ActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      icon: Icon(icon, color: color, size: 22),
+      icon: Icon(icon, color: color, size: 21),
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(38, 44),
+      ),
+      constraints: const BoxConstraints(minWidth: 38, minHeight: 44),
+      padding: EdgeInsets.zero,
       onPressed: onPressed,
     );
   }

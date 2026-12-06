@@ -10,11 +10,23 @@ class FileExclusionFilter {
   /// App-managed, non-indexed directory used for Incognito / private downloads.
   static const String privateDownloadsDirName = '.makaw_private_downloads';
 
+  /// App-managed, recoverable trash directory (excluded from public indexing).
+  static const String trashDirName = '.makaw_trash';
+
   /// Returns true if [pathOrName] lives inside Makaw's app-private download store.
   static bool isPrivateManagedPath(String pathOrName) {
     final normalized = pathOrName.replaceAll('\\', '/').toLowerCase();
     for (final segment in normalized.split('/')) {
       if (segment == privateDownloadsDirName) return true;
+    }
+    return false;
+  }
+
+  /// Returns true if [pathOrName] lives inside Makaw's recoverable trash store.
+  static bool isTrashManagedPath(String pathOrName) {
+    final normalized = pathOrName.replaceAll('\\', '/').toLowerCase();
+    for (final segment in normalized.split('/')) {
+      if (segment == trashDirName) return true;
     }
     return false;
   }
@@ -123,6 +135,7 @@ class FileExclusionFilter {
   /// Returns true if the file should be excluded from search, scanner, and recents lists.
   static bool shouldExclude(String pathOrName) {
     return isPrivateManagedPath(pathOrName) ||
+        isTrashManagedPath(pathOrName) ||
         isSystemOrHidden(pathOrName) ||
         isSensitive(pathOrName);
   }

@@ -8,10 +8,13 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
 import '../../data/services/archive_service.dart';
 import '../../data/services/device_file_browser.dart';
+import '../../data/services/file_action_service.dart';
+import 'trash_page.dart';
 
 /// Full-device File Explorer for the Files / Documents ecosystem.
 ///
@@ -393,6 +396,21 @@ class _FoldersPageState extends State<FoldersPage> {
           ),
         ],
         IconButton(
+          icon: Icon(Icons.delete_outline_rounded, color: _c.textSecondary, size: 22),
+          tooltip: 'Trash',
+          onPressed: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => TrashPage(
+                  onChanged: () {
+                    if (!_isHome && mounted) _load(_currentPath);
+                  },
+                ),
+              ),
+            );
+          },
+        ),
+        IconButton(
           icon: Icon(Icons.refresh_rounded, color: _c.textSecondary),
           tooltip: 'Refresh',
           onPressed: () => _isHome ? _ensurePermission() : _load(_currentPath),
@@ -542,36 +560,49 @@ class _FoldersPageState extends State<FoldersPage> {
           Text('${_selectedPaths.length} selected', style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.bold, fontSize: 13)),
           const Spacer(),
           IconButton(
-            icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
-            tooltip: 'Select All',
-            onPressed: () {
-              final src = _searchMode ? _searchResults : _entries;
-              setState(() => _selectedPaths.addAll(src.map((e) => e.path)));
-            },
+            icon: Icon(Icons.drive_file_move_outlined, color: _c.textSecondary, size: 20),
+            tooltip: 'Move to…',
+            visualDensity: VisualDensity.compact,
+            onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMovePaths(_selectedPaths.toList(), move: true),
           ),
           IconButton(
-            icon: const Icon(Icons.folder_zip_rounded, color: Color(0xFFFB923C), size: 21),
-            tooltip: 'Compress to .zip',
-            onPressed: _selectedPaths.isEmpty ? null : () => _compressDialog(_selectedPaths.toList()),
-          ),
-          IconButton(
-            icon: const Icon(Icons.share_rounded, color: _kAccent, size: 20),
-            tooltip: 'Share',
-            onPressed: _selectedPaths.isEmpty
-                ? null
-                : () {
-                    final files = _selectedPaths.where((p) => File(p).existsSync()).map((p) => XFile(p)).toList();
-                    if (files.isEmpty) {
-                      _toast('Select files (not folders) to share');
-                    } else {
-                      Share.shareXFiles(files);
-                    }
-                  },
+            icon: Icon(Icons.copy_outlined, color: _c.textSecondary, size: 19),
+            tooltip: 'Copy to…',
+            visualDensity: VisualDensity.compact,
+            onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMovePaths(_selectedPaths.toList(), move: false),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 21),
             tooltip: 'Delete',
+            visualDensity: VisualDensity.compact,
             onPressed: _selectedPaths.isEmpty ? null : () => _deletePathsDialog(_selectedPaths.toList()),
+          ),
+          PopupMenuButton<String>(
+            icon: Icon(Icons.more_vert_rounded, color: _c.textSecondary, size: 20),
+            color: _c.popupBg,
+            tooltip: 'More selection actions',
+            onSelected: (v) {
+              if (v == 'select_all') {
+                final src = _searchMode ? _searchResults : _entries;
+                setState(() => _selectedPaths.addAll(src.map((e) => e.path)));
+              } else if (v == 'zip' && _selectedPaths.isNotEmpty) {
+                _compressDialog(_selectedPaths.toList());
+              } else if (v == 'share' && _selectedPaths.isNotEmpty) {
+                final files = _selectedPaths.where((path) => File(path).existsSync()).map((path) => XFile(path)).toList();
+                if (files.isEmpty) {
+                  _toast('Select files (not folders) to share');
+                } else {
+                  Share.shareXFiles(files);
+                }
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'select_all', child: Text('Select All', style: TextStyle(color: _c.textPrimary))),
+              if (_selectedPaths.isNotEmpty) ...[
+                PopupMenuItem(value: 'zip', child: Text('Compress to .zip', style: TextStyle(color: _c.textPrimary))),
+                PopupMenuItem(value: 'share', child: Text('Share files', style: TextStyle(color: _c.textPrimary))),
+              ],
+            ],
           ),
         ],
       ),
@@ -1035,6 +1066,8 @@ class _FoldersPageState extends State<FoldersPage> {
                     if (v == 'open') handleTap();
                     else if (v == 'extract') _extractArchive(e.path, createSubfolder: true);
                     else if (v == 'extract_here') _extractArchive(e.path, createSubfolder: false);
+                    else if (v == 'copy') _copyOrMovePaths([e.path], move: false);
+                    else if (v == 'move') _copyOrMovePaths([e.path], move: true);
                     else if (v == 'zip') _compressDialog([e.path]);
                     else if (v == 'targz') _compressDialog([e.path], format: 'tar.gz');
                     else if (v == 'rename') _renameDialog(e);
@@ -1048,6 +1081,8 @@ class _FoldersPageState extends State<FoldersPage> {
                       const PopupMenuItem(value: 'extract', child: Text('Extract to Folder', style: TextStyle(color: Color(0xFFFB923C), fontWeight: FontWeight.w600))),
                       PopupMenuItem(value: 'extract_here', child: Text('Extract Here', style: TextStyle(color: _c.textPrimary))),
                     ],
+                    PopupMenuItem(value: 'copy', child: Text('Copy to…', style: TextStyle(color: _c.textPrimary))),
+                    PopupMenuItem(value: 'move', child: Text('Move to…', style: TextStyle(color: _c.textPrimary))),
                     PopupMenuItem(value: 'zip', child: Text('Compress (.zip)', style: TextStyle(color: _c.accent))),
                     PopupMenuItem(value: 'targz', child: Text('Compress (.tar.gz)', style: TextStyle(color: _c.textPrimary))),
                     PopupMenuItem(value: 'rename', child: Text('Rename', style: TextStyle(color: _c.textPrimary))),
@@ -1391,39 +1426,88 @@ class _FoldersPageState extends State<FoldersPage> {
     }
   }
 
-  Future<void> _deletePathsDialog(List<String> paths) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _kCard,
-        title: Text('Delete ${paths.length} ${paths.length == 1 ? 'item' : 'items'}?',
-            style: TextStyle(color: _c.textPrimary, fontSize: 16)),
-        content: Text('Deleted files cannot be recovered.', style: TextStyle(color: _c.textMuted, fontSize: 13)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel', style: TextStyle(color: _c.textMuted))),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
-          ),
-        ],
-      ),
+  Future<void> _copyOrMovePaths(List<String> paths, {required bool move}) async {
+    if (paths.isEmpty) return;
+    final dest = await MakawFolderPicker.pickDirectory(
+      context,
+      title: move ? 'Move to Folder' : 'Copy to Folder',
+      initialPath: _currentPath.isNotEmpty ? _currentPath : PlatformPaths.storageRoot(),
     );
-    if (ok != true) return;
-    for (final path in paths) {
-      try {
-        if (Directory(path).existsSync()) {
-          Directory(path).deleteSync(recursive: true);
-        } else if (File(path).existsSync()) {
-          File(path).deleteSync();
-        }
-      } catch (_) {}
-    }
+    if (dest == null || dest.isEmpty || !mounted) return;
+    final res = move
+        ? await FileActionService.moveItems(paths, dest)
+        : await FileActionService.copyItems(paths, dest);
+    if (!mounted) return;
     setState(() {
       _selectMode = false;
       _selectedPaths.clear();
     });
     if (!_isHome) _load(_currentPath);
     if (_searchMode) _triggerSearch(_searchCtrl.text);
+    _toast(res.summaryMessage);
+  }
+
+  Future<void> _deletePathsDialog(List<String> paths) async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _kCard,
+        title: Text('Remove ${paths.length} ${paths.length == 1 ? 'item' : 'items'}?',
+            style: TextStyle(color: _c.textPrimary, fontSize: 16)),
+        content: Text(
+          'Move to Trash to keep items recoverable, or permanently delete them from storage.',
+          style: TextStyle(color: _c.textMuted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: _c.textMuted))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'permanent'),
+            child: const Text('Delete permanently', style: TextStyle(color: Colors.redAccent)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: _kAccent),
+            onPressed: () => Navigator.pop(ctx, 'trash'),
+            child: const Text('Move to Trash'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    final res = await FileActionService.deleteItems(
+      paths,
+      permanent: choice == 'permanent',
+      originWorkspace: 'files',
+    );
+    if (!mounted) return;
+    setState(() {
+      _selectMode = false;
+      _selectedPaths.clear();
+    });
+    if (!_isHome) _load(_currentPath);
+    if (_searchMode) _triggerSearch(_searchCtrl.text);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res.summaryMessage),
+        behavior: SnackBarBehavior.floating,
+        action: choice == 'trash'
+            ? SnackBarAction(
+                label: 'Open Trash',
+                onPressed: () {
+                  if (!mounted) return;
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => TrashPage(
+                        onChanged: () {
+                          if (!_isHome && mounted) _load(_currentPath);
+                        },
+                      ),
+                    ),
+                  );
+                },
+              )
+            : null,
+      ),
+    );
   }
 
   void _showPropertiesDialog(DeviceEntry e) {

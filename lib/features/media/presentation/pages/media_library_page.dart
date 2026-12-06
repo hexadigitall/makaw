@@ -8,6 +8,8 @@ import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/widgets/responsive.dart';
 import '../../../../core/widgets/adaptive_container.dart';
 import '../../../documents/data/services/archive_service.dart';
+import '../../../documents/data/services/file_action_service.dart';
+import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../music/data/services/music_player_service.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/image_viewer_service.dart';
@@ -330,35 +332,58 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   Future<void> _confirmDeleteSelected() async {
     final c = MakawColors.of(context);
     final count = _selectedPaths.length;
-    final ok = await showDialog<bool>(
+    final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: c.popupBg,
-        title: Text('Delete $count file${count == 1 ? '' : 's'}?', style: TextStyle(color: c.textPrimary)),
-        content: Text('This permanently removes the selected media files from storage.', style: TextStyle(color: c.textMuted)),
+        title: Text('Remove $count file${count == 1 ? '' : 's'}?', style: TextStyle(color: c.textPrimary)),
+        content: Text(
+          'Move to Trash to keep files recoverable, or permanently remove them from storage.',
+          style: TextStyle(color: c.textMuted),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'permanent'),
+            child: const Text('Delete permanently', style: TextStyle(color: Colors.redAccent)),
+          ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
+            style: FilledButton.styleFrom(backgroundColor: _accent),
+            onPressed: () => Navigator.pop(ctx, 'trash'),
+            child: const Text('Move to Trash'),
           ),
         ],
       ),
     );
-    if (ok != true) return;
-    for (final path in _selectedPaths) {
-      try {
-        final f = File(path);
-        if (f.existsSync()) f.deleteSync();
-      } catch (_) {}
-    }
+    if (choice == null) return;
+    final paths = _selectedPaths.toList();
+    final res = await FileActionService.deleteItems(
+      paths,
+      permanent: choice == 'permanent',
+      originWorkspace: 'media',
+    );
     _exitSelectMode();
     await Future.wait([
       widget.musicService.scanAllSongs(force: true),
       widget.videoService.scanAllVideos(force: true),
-      widget.imageService.scanAllImages(),
+      widget.imageService.scanAllImages(force: true),
     ]);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res.summaryMessage),
+        behavior: SnackBarBehavior.floating,
+        action: choice == 'trash'
+            ? SnackBarAction(
+                label: 'Open Trash',
+                onPressed: () {
+                  if (!mounted) return;
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TrashPage()));
+                },
+              )
+            : null,
+      ),
+    );
   }
 
   Widget _buildMiniPlayer(String activeKey) {

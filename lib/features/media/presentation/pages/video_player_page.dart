@@ -20,6 +20,7 @@ import '../../../../core/ui/makaw_toast.dart';
 import '../../application/video_library_organizer.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
+import '../../../documents/data/services/file_action_service.dart';
 import '../../../music/data/services/music_player_service.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/storage/subtitle_service.dart';
@@ -2627,25 +2628,38 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   void _deleteVideo() {
     final path = _currentFile();
     if (path == null || !File(path).existsSync()) { _toast('File not found'); return; }
-    showDialog(
+    showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Delete this video?', style: TextStyle(color: Colors.white, fontSize: 15)),
-        content: const Text('This will permanently delete the file.', style: TextStyle(color: Colors.white70, fontSize: 13)),
+        title: const Text('Remove this video?', style: TextStyle(color: Colors.white, fontSize: 15)),
+        content: const Text(
+          'Move to Trash to keep it recoverable, or permanently delete from storage.',
+          style: TextStyle(color: Colors.white70, fontSize: 13),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: Colors.white70))),
           TextButton(
-            onPressed: () {
-              try { File(path).deleteSync(); } catch (_) {}
-              Navigator.pop(ctx);
-              (widget.onClose ?? () => Navigator.pop(context))();
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+            onPressed: () => Navigator.pop(ctx, 'permanent'),
+            child: const Text('Delete permanently', style: TextStyle(color: Colors.redAccent)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'trash'),
+            child: const Text('Move to Trash'),
           ),
         ],
       ),
-    );
+    ).then((choice) async {
+      if (choice == null) return;
+      final res = await FileActionService.deleteItems(
+        [path],
+        permanent: choice == 'permanent',
+        originWorkspace: 'video',
+      );
+      if (!mounted) return;
+      _toast(res.summaryMessage);
+      (widget.onClose ?? () => Navigator.pop(context))();
+    });
   }
 
   void _toast(String msg) {
@@ -3817,30 +3831,39 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   }
 
   void _deleteBatchDialog(List<VideoFileInfo> videos) {
-    showDialog(
+    showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: Text('Delete ${videos.length} video${videos.length == 1 ? '' : 's'}?', style: TextStyle(color: _c.textPrimary, fontSize: 15)),
-        content: Text('This permanently removes the selected files from storage.', style: TextStyle(color: _c.textSecondary, fontSize: 13)),
+        title: Text('Remove ${videos.length} video${videos.length == 1 ? '' : 's'}?', style: TextStyle(color: _c.textPrimary, fontSize: 15)),
+        content: Text(
+          'Move to Trash to keep files recoverable, or permanently remove them from storage.',
+          style: TextStyle(color: _c.textSecondary, fontSize: 13),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: _c.textSecondary))),
           TextButton(
-            onPressed: () {
-              for (final v in videos) {
-                try {
-                  File(v.filePath).deleteSync();
-                } catch (_) {}
-              }
-              _exitVideoSelectMode();
-              _service.scanAllVideos(force: true);
-              Navigator.pop(ctx);
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+            onPressed: () => Navigator.pop(ctx, 'permanent'),
+            child: const Text('Delete permanently', style: TextStyle(color: Colors.redAccent)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'trash'),
+            child: const Text('Move to Trash'),
           ),
         ],
       ),
-    );
+    ).then((choice) async {
+      if (choice == null) return;
+      final res = await FileActionService.deleteItems(
+        videos.map((v) => v.filePath).toList(),
+        permanent: choice == 'permanent',
+        originWorkspace: 'video',
+      );
+      if (!mounted) return;
+      _exitVideoSelectMode();
+      await _service.scanAllVideos(force: true);
+      if (mounted) _toast(res.summaryMessage);
+    });
   }
 
   // ─── Home Page ─────────────────────────────────────────────────────────────
@@ -4664,16 +4687,38 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   }
 
   void _deleteDialog(VideoFileInfo v) {
-    showDialog(
+    showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: _kCard, title: Text('Delete this video?', style: TextStyle(color: _c.textPrimary, fontSize: 15)),
+        backgroundColor: _kCard,
+        title: Text('Remove "${v.fileName}"?', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: _c.textPrimary, fontSize: 15)),
+        content: Text(
+          'Move to Trash to keep it recoverable, or permanently delete from storage.',
+          style: TextStyle(color: _c.textSecondary, fontSize: 13),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: _c.textSecondary))),
-          TextButton(onPressed: () { try { File(v.filePath).deleteSync(); _service.scanAllVideos(force: true); } catch (_) {} Navigator.pop(ctx); }, child: const Text('Delete', style: TextStyle(color: Colors.redAccent))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'permanent'),
+            child: const Text('Delete permanently', style: TextStyle(color: Colors.redAccent)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'trash'),
+            child: const Text('Move to Trash'),
+          ),
         ],
       ),
-    );
+    ).then((choice) async {
+      if (choice == null) return;
+      final res = await FileActionService.deleteItems(
+        [v.filePath],
+        permanent: choice == 'permanent',
+        originWorkspace: 'video',
+      );
+      if (!mounted) return;
+      await _service.scanAllVideos(force: true);
+      if (mounted) _toast(res.summaryMessage);
+    });
   }
 
   Future<void> _showOrganizeMoviesDialog() async {

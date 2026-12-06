@@ -1,15 +1,36 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+
+import '../../../../core/platform/file_exclusion_filter.dart';
+import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../documents/data/services/document_service.dart';
+import '../../../media/data/services/video_player_service.dart';
+import '../../../music/data/services/music_player_service.dart';
 
 Future<String> getAppDocsDir() async {
   final dir = await getApplicationDocumentsDirectory();
   return dir.path;
 }
 
-/// Result entry kinds surfaced in the universal search.
-enum SearchResultKind { tool, file, folder, web }
+/// Result entry kinds surfaced in Universal Search (`HM3`).
+enum SearchResultKind { tool, media, document, folder, file, history, web }
+
+/// Scope filter pills for Universal Search (`HM3`).
+enum SearchScope {
+  all('All'),
+  tools('Tools'),
+  media('Media'),
+  docs('Docs'),
+  files('Files'),
+  history('History');
+
+  final String label;
+  const SearchScope(this.label);
+}
 
 /// A single universal-search result.
 class UniversalSearchResult {
@@ -30,21 +51,38 @@ class UniversalSearchResult {
   });
 }
 
-/// Universal Search & Command Palette.
+/// Universal Search & Command Palette (`HM3`).
 ///
-/// This is a *distinct* surface from the browser omnibox / NTP. It searches the
-/// Makaw ecosystem (tools, files, folders). Only an explicit "Search on the
-/// Web" action bridges into the browser result screen.
+/// Distinct from the browser omnibox / NTP: queries tools, indexed workspace
+/// files/folders, local Music/Video, Documents, and Browser History offline with
+/// strict [FileExclusionFilter] & private-path enforcement. Only an explicit tap
+/// on "Search on the Web" bridges into the browser.
 class UniversalSearchPalette extends StatefulWidget {
   final void Function(String view) onOpenTool;
   final void Function(String path) onOpenFile;
   final void Function(String term) onSearchWeb;
+  final List<SongInfo> songs;
+  final List<VideoFileInfo> videos;
+  final List<DocumentFileInfo> documents;
+  final List<Map<String, dynamic>> historyEntries;
+  final void Function(String url)? onOpenUrl;
+  final void Function(SongInfo song)? onPlaySong;
+  final void Function(VideoFileInfo video)? onPlayVideo;
+  final List<String>? scanRootsOverride;
 
   const UniversalSearchPalette({
     super.key,
     required this.onOpenTool,
     required this.onOpenFile,
     required this.onSearchWeb,
+    this.songs = const [],
+    this.videos = const [],
+    this.documents = const [],
+    this.historyEntries = const [],
+    this.onOpenUrl,
+    this.onPlaySong,
+    this.onPlayVideo,
+    this.scanRootsOverride,
   });
 
   @override
@@ -54,6 +92,7 @@ class UniversalSearchPalette extends StatefulWidget {
 class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode();
+  SearchScope _scope = SearchScope.all;
   bool _scanning = false;
   bool _scanned = false;
   final List<_FsEntry> _indexed = [];
@@ -66,7 +105,9 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
     _ToolDef('Terminal', 'Command-line shell', Icons.terminal_rounded, Color(0xFF22D3EE), 'terminal'),
     _ToolDef('Documents', 'View & browse documents', Icons.edit_document, Color(0xFFFBBF24), 'documents'),
     _ToolDef('File Explorer', 'Browse files on device', Icons.folder_open_rounded, Color(0xFF34D399), 'files'),
+    _ToolDef('Trash', 'Recover recently trashed items', Icons.delete_outline_rounded, Color(0xFFF87171), 'trash'),
     _ToolDef('Media Hub', 'Photos, audio & video', Icons.video_collection_outlined, Color(0xFFF87171), 'media'),
+    _ToolDef('Video Player', 'Watch movies, series & clips', Icons.smart_display_rounded, Color(0xFFF87171), 'player'),
     _ToolDef('Music Player', 'Play your audio library', Icons.music_note_rounded, Color(0xFFF472B6), 'music'),
     _ToolDef('Images', 'Browse image gallery', Icons.image_rounded, Color(0xFF38BDF8), 'images'),
     _ToolDef('Media Sniffer', 'Discover media on network', Icons.wifi_tethering_rounded, Color(0xFF22D3EE), 'sniffer'),
@@ -78,42 +119,87 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _controller.addListener(() {
+      if (mounted) setState(() {});
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focusNode.requestFocus();
+      _scanWorkspace();
+    });
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _controller.addListener(() => setState(() {}));
-    // Focus + keyboard as soon as the palette opens.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNode.requestFocus();
+  Future<void> _scanWorkspace({bool force = false}) async {
+    if (_scanning || (_scanned && !force)) return;
+    setState(() {
+      _scanning = true;
+      if (force) _indexed.clear();
     });
-  }
 
-  Future<void> _scanWorkspace() async {
-    if (_scanned || _scanning) return;
-    setState(() => _scanning = true);
-    try {
-      final doc = await getAppDocsDir();
-      final base = Directory(doc);
-      if (await base.exists()) {
-        await for (final entity in base.list(recursive: true, followLinks: false)) {
-          if (!mounted) return;
+    final seenPaths = <String>{};
+    final collected = <_FsEntry>[];
+
+    Future<void> walk(Directory dir, int depth) async {
+      if (depth > 3 || collected.length >= 500) return;
+      try {
+        if (!await dir.exists()) return;
+        await for (final entity in dir.list(recursive: false, followLinks: false)) {
+          if (!mounted || collected.length >= 500) return;
+          final entityPath = entity.path;
+          final name = p.basename(entityPath);
+          if (FileExclusionFilter.shouldExclude(entityPath)) continue;
           final isDir = entity is Directory;
-          final name = entity.path.split(Platform.pathSeparator).last;
-          _indexed.add(_FsEntry(name: name, path: entity.path, isDir: isDir));
-          if (_indexed.length >= 600) break;
+          if (isDir && FileExclusionFilter.isSystemDirectory(name)) continue;
+
+          final key = entityPath.replaceAll('\\', '/').toLowerCase();
+          if (seenPaths.add(key)) {
+            collected.add(_FsEntry(name: name, path: entityPath, isDir: isDir));
+          }
+          if (isDir) {
+            await walk(entity, depth + 1);
+          }
         }
+      } catch (_) {
+        // Skip unreadable/restricted folders cleanly.
       }
-    } catch (_) {
-      // Workspace unavailable — tools-only search still works.
     }
+
+    try {
+      final roots = <String>[];
+      if (widget.scanRootsOverride != null) {
+        roots.addAll(widget.scanRootsOverride!);
+      } else {
+        try {
+          roots.add(await getAppDocsDir());
+        } catch (_) {}
+        try {
+          for (final dir in PlatformPaths.documentScanDirs()) {
+            if (!roots.contains(dir)) roots.add(dir);
+          }
+        } catch (_) {}
+      }
+
+      for (final rootPath in roots) {
+        if (collected.length >= 500) break;
+        if (FileExclusionFilter.shouldExclude(rootPath)) continue;
+        await walk(Directory(rootPath), 0);
+      }
+    } catch (_) {}
+
     if (mounted) {
       setState(() {
+        _indexed
+          ..clear()
+          ..addAll(collected);
         _scanning = false;
         _scanned = true;
       });
@@ -124,33 +210,130 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
     final q = query.trim().toLowerCase();
     final results = <UniversalSearchResult>[];
 
-    // 1. Tools
-    final tools = _tools
-        .where((t) => q.isEmpty || t.title.toLowerCase().contains(q) || t.view.contains(q))
-        .map((t) => UniversalSearchResult(
-              kind: SearchResultKind.tool,
-              title: t.title,
-              subtitle: '${t.desc}  ·  Tool',
-              icon: t.icon,
-              accent: t.accent,
-              onTap: () => widget.onOpenTool(t.view),
-            ));
-    results.addAll(tools);
+    bool includesScope(SearchScope target) => _scope == SearchScope.all || _scope == target;
 
-    // 2. Files & folders (from the scanned workspace)
-    if (q.isNotEmpty) {
-      final fs = _indexed
-          .where((e) => e.name.toLowerCase().contains(q))
-          .take(30)
-          .map((e) => UniversalSearchResult(
-                kind: e.isDir ? SearchResultKind.folder : SearchResultKind.file,
-                title: e.name,
-                subtitle: e.path,
-                icon: e.isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
-                accent: e.isDir ? const Color(0xFFFBBF24) : const Color(0xFF94A3B8),
-                onTap: () => widget.onOpenFile(e.path),
-              ));
-      results.addAll(fs);
+    // 1. Tools
+    if (includesScope(SearchScope.tools)) {
+      results.addAll(
+        _tools
+            .where((t) =>
+                q.isEmpty ||
+                t.title.toLowerCase().contains(q) ||
+                t.desc.toLowerCase().contains(q) ||
+                t.view.contains(q))
+            .map((t) => UniversalSearchResult(
+                  kind: SearchResultKind.tool,
+                  title: t.title,
+                  subtitle: '${t.desc}  ·  Tool',
+                  icon: t.icon,
+                  accent: t.accent,
+                  onTap: () => widget.onOpenTool(t.view),
+                )),
+      );
+    }
+
+    // 2. Local Music & Video
+    if (includesScope(SearchScope.media) && q.isNotEmpty) {
+      for (final s in widget.songs) {
+        if (FileExclusionFilter.shouldExclude(s.filePath)) continue;
+        if (s.displayTitle.toLowerCase().contains(q) ||
+            s.displayArtist.toLowerCase().contains(q) ||
+            s.fileName.toLowerCase().contains(q)) {
+          results.add(UniversalSearchResult(
+            kind: SearchResultKind.media,
+            title: s.displayTitle,
+            subtitle: '${s.displayArtist} · Audio',
+            icon: Icons.music_note_rounded,
+            accent: const Color(0xFFF472B6),
+            onTap: () => (widget.onPlaySong != null
+                ? widget.onPlaySong!(s)
+                : widget.onOpenFile(s.filePath)),
+          ));
+          if (results.where((r) => r.kind == SearchResultKind.media).length >= 20) break;
+        }
+      }
+      var videoCount = 0;
+      for (final v in widget.videos) {
+        if (FileExclusionFilter.shouldExclude(v.filePath)) continue;
+        if (v.fileName.toLowerCase().contains(q) || v.folder.toLowerCase().contains(q)) {
+          results.add(UniversalSearchResult(
+            kind: SearchResultKind.media,
+            title: v.fileName,
+            subtitle: '${v.folder} · Video',
+            icon: Icons.movie_outlined,
+            accent: const Color(0xFFF87171),
+            onTap: () => (widget.onPlayVideo != null
+                ? widget.onPlayVideo!(v)
+                : widget.onOpenFile(v.filePath)),
+          ));
+          videoCount++;
+          if (videoCount >= 20) break;
+        }
+      }
+    }
+
+    // 3. Documents
+    if (includesScope(SearchScope.docs) && q.isNotEmpty) {
+      var docCount = 0;
+      for (final d in widget.documents) {
+        if (FileExclusionFilter.shouldExclude(d.filePath)) continue;
+        if (d.fileName.toLowerCase().contains(q) ||
+            d.category.toLowerCase().contains(q) ||
+            d.folder.toLowerCase().contains(q)) {
+          results.add(UniversalSearchResult(
+            kind: SearchResultKind.document,
+            title: d.fileName,
+            subtitle: '${d.category.toUpperCase()} · ${d.folder}',
+            icon: Icons.description_outlined,
+            accent: const Color(0xFFFBBF24),
+            onTap: () => widget.onOpenFile(d.filePath),
+          ));
+          docCount++;
+          if (docCount >= 20) break;
+        }
+      }
+    }
+
+    // 4. Files & Folders (scanned index)
+    if (includesScope(SearchScope.files) && q.isNotEmpty) {
+      results.addAll(
+        _indexed
+            .where((e) => !FileExclusionFilter.shouldExclude(e.path))
+            .where((e) => e.name.toLowerCase().contains(q))
+            .take(30)
+            .map((e) => UniversalSearchResult(
+                  kind: e.isDir ? SearchResultKind.folder : SearchResultKind.file,
+                  title: e.name,
+                  subtitle: e.path,
+                  icon: e.isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
+                  accent: e.isDir ? const Color(0xFFFBBF24) : const Color(0xFF94A3B8),
+                  onTap: () => widget.onOpenFile(e.path),
+                )),
+      );
+    }
+
+    // 5. Browser History (explicit user visits only, deduplicated by URL)
+    if (includesScope(SearchScope.history) && q.isNotEmpty) {
+      final seenUrls = <String>{};
+      var historyCount = 0;
+      for (final h in widget.historyEntries) {
+        final url = h['url']?.toString() ?? '';
+        final title = h['title']?.toString() ?? '';
+        if (url.isEmpty) continue;
+        final lowerUrl = url.toLowerCase();
+        if (!lowerUrl.contains(q) && !title.toLowerCase().contains(q)) continue;
+        if (!seenUrls.add(lowerUrl)) continue;
+        results.add(UniversalSearchResult(
+          kind: SearchResultKind.history,
+          title: title.isEmpty ? url : title,
+          subtitle: url,
+          icon: Icons.history_rounded,
+          accent: const Color(0xFF38BDF8),
+          onTap: () => (widget.onOpenUrl != null ? widget.onOpenUrl!(url) : widget.onSearchWeb(url)),
+        ));
+        historyCount++;
+        if (historyCount >= 15) break;
+      }
     }
 
     return results;
@@ -167,6 +350,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
           children: [
             _buildHeader(context),
             _buildSearchField(context),
+            _buildScopeStrip(context),
             Expanded(
               child: _buildResultsList(context, query),
             ),
@@ -179,27 +363,30 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   Widget _buildHeader(BuildContext context) {
     final c = MakawColors.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+      padding: const EdgeInsets.fromLTRB(20, 14, 16, 8),
       child: Row(
         children: [
-          Text(
-            'Universal Search & Command Palette',
-            style: TextStyle(
-              color: c.textSecondary,
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
+          Expanded(
+            child: Text(
+              'Universal Search & Command Palette',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: c.textSecondary,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
-          const Spacer(),
+          IconButton(
+            icon: Icon(Icons.refresh_rounded, color: c.textSubtle, size: 20),
+            onPressed: () => _scanWorkspace(force: true),
+            tooltip: 'Re-index local workspace',
+          ),
           IconButton(
             icon: Icon(Icons.close, color: c.textMuted, size: 22),
             onPressed: () => Navigator.of(context).pop(),
             tooltip: 'Close',
-          ),
-          IconButton(
-            icon: Icon(Icons.travel_explore, color: c.textSubtle, size: 22),
-            onPressed: _scanWorkspace,
-            tooltip: 'Scan workspace',
           ),
         ],
       ),
@@ -209,36 +396,36 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   Widget _buildSearchField(BuildContext context) {
     final c = MakawColors.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 10),
       child: Container(
-        height: 56,
+        height: 52,
         decoration: BoxDecoration(
           color: c.surface,
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(26),
           border: Border.all(color: c.borderStrong),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
-            Icon(Icons.search, color: c.textMuted, size: 24),
+            Icon(Icons.search, color: c.textMuted, size: 22),
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
                 controller: _controller,
                 focusNode: _focusNode,
                 autofocus: true,
-                style: TextStyle(color: c.textPrimary, fontSize: 16),
+                style: TextStyle(color: c.textPrimary, fontSize: 15.5),
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'Search tools, files, and folders...',
-                  hintStyle: TextStyle(color: c.textSubtle, fontSize: 15),
+                  hintText: 'Search tools, media, docs, files & history...',
+                  hintStyle: TextStyle(color: c.textSubtle, fontSize: 14),
                   border: InputBorder.none,
                   isDense: true,
                 ),
                 onSubmitted: (value) {
                   final v = value.trim();
                   if (v.isEmpty) return;
-                  final results = _results(v).where((r) => r.kind == SearchResultKind.tool || r.kind == SearchResultKind.file || r.kind == SearchResultKind.folder);
+                  final results = _results(v);
                   if (results.isNotEmpty) {
                     results.first.onTap();
                   } else {
@@ -259,61 +446,91 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
     );
   }
 
+  Widget _buildScopeStrip(BuildContext context) {
+    final c = MakawColors.of(context);
+    return SizedBox(
+      height: 36,
+      child: ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        scrollDirection: Axis.horizontal,
+        itemCount: SearchScope.values.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (_, i) {
+          final s = SearchScope.values[i];
+          final active = _scope == s;
+          return ChoiceChip(
+            label: Text(s.label, style: TextStyle(fontSize: 12, color: active ? Colors.white : c.textSecondary)),
+            selected: active,
+            onSelected: (_) => setState(() => _scope = s),
+            selectedColor: c.accent,
+            backgroundColor: c.surface,
+            side: BorderSide(color: active ? c.accent : c.border),
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildResultsList(BuildContext context, String query) {
-    final results = _results(query);
-
-    // Kick off a background scan once for file/folder results.
-    if (!_scanned && !_scanning) {
-      _scanWorkspace();
-    }
-
-    final tools = results.where((r) => r.kind == SearchResultKind.tool);
-    final folders = results.where((r) => r.kind == SearchResultKind.folder);
-    final files = results.where((r) => r.kind == SearchResultKind.file);
-
     if (query.isEmpty) {
       return _buildEmptyState();
     }
+
+    final results = _results(query);
+    final tools = results.where((r) => r.kind == SearchResultKind.tool);
+    final media = results.where((r) => r.kind == SearchResultKind.media);
+    final docs = results.where((r) => r.kind == SearchResultKind.document);
+    final folders = results.where((r) => r.kind == SearchResultKind.folder);
+    final files = results.where((r) => r.kind == SearchResultKind.file);
+    final history = results.where((r) => r.kind == SearchResultKind.history);
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         if (tools.isNotEmpty) ...[
           _buildSectionLabel('Tools'),
-          ...tools.map((r) => _buildResultTile(r)),
+          ...tools.map(_buildResultTile),
+        ],
+        if (media.isNotEmpty) ...[
+          _buildSectionLabel('Media'),
+          ...media.map(_buildResultTile),
+        ],
+        if (docs.isNotEmpty) ...[
+          _buildSectionLabel('Documents'),
+          ...docs.map(_buildResultTile),
         ],
         if (folders.isNotEmpty) ...[
           _buildSectionLabel('Folders'),
-          ...folders.map((r) => _buildResultTile(r)),
+          ...folders.map(_buildResultTile),
         ],
         if (files.isNotEmpty) ...[
           _buildSectionLabel('Files'),
-          ...files.map((r) => _buildResultTile(r)),
+          ...files.map(_buildResultTile),
         ],
-        if (tools.isEmpty && folders.isEmpty && files.isEmpty) ...[
-          const SizedBox(height: 16),
-          _buildWebSuggestion(context, query),
+        if (history.isNotEmpty) ...[
+          _buildSectionLabel('Browser History'),
+          ...history.map(_buildResultTile),
         ],
+        const SizedBox(height: 12),
+        _buildWebSuggestion(context, query, hasLocalMatches: results.isNotEmpty),
       ],
     );
   }
 
   Widget _buildEmptyState() {
+    final c = MakawColors.of(context);
+    final filtered = _results('');
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       children: [
-        const SizedBox(height: 8),
-        _buildSectionLabel('Tools'),
-        ..._tools.map((t) => _buildResultTile(UniversalSearchResult(
-              kind: SearchResultKind.tool,
-              title: t.title,
-              subtitle: t.desc,
-              icon: t.icon,
-              accent: t.accent,
-              onTap: () => widget.onOpenTool(t.view),
-            ))),
-        const SizedBox(height: 12),
-        _buildSectionLabel('Workspace'),
+        if (_scope == SearchScope.all || _scope == SearchScope.tools) ...[
+          _buildSectionLabel('Tools'),
+          ...filtered.map(_buildResultTile),
+          const SizedBox(height: 12),
+        ],
+        _buildSectionLabel('Workspace Index'),
         if (_scanning)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 20),
@@ -321,29 +538,27 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
               child: SizedBox(
                 width: 22,
                 height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2, color: MakawColors.of(context).textSubtle),
+                child: CircularProgressIndicator(strokeWidth: 2, color: c.textSubtle),
               ),
             ),
           )
-        else ...[
-          if (_indexed.isNotEmpty)
-            ..._indexed.take(30).map((e) => _buildResultTile(UniversalSearchResult(
-                  kind: e.isDir ? SearchResultKind.folder : SearchResultKind.file,
-                  title: e.name,
-                  subtitle: e.path,
-                  icon: e.isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
-                  accent: e.isDir ? const Color(0xFFFBBF24) : MakawColors.of(context).textMuted,
-                  onTap: () => widget.onOpenFile(e.path),
-                )))
-          else
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Text(
-                'Scan your workspace to index files & folders.',
-                style: TextStyle(color: MakawColors.of(context).textSubtle, fontSize: 13),
-              ),
+        else if (_indexed.isNotEmpty)
+          ..._indexed.take(30).map((e) => _buildResultTile(UniversalSearchResult(
+                kind: e.isDir ? SearchResultKind.folder : SearchResultKind.file,
+                title: e.name,
+                subtitle: e.path,
+                icon: e.isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
+                accent: e.isDir ? const Color(0xFFFBBF24) : c.textMuted,
+                onTap: () => widget.onOpenFile(e.path),
+              )))
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              'Type to search tools, music, videos, documents, local files & history.',
+              style: TextStyle(color: c.textSubtle, fontSize: 13),
             ),
-        ],
+          ),
       ],
     );
   }
@@ -410,10 +625,14 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
     );
   }
 
-  Widget _buildWebSuggestion(BuildContext context, String query) {
+  Widget _buildWebSuggestion(
+    BuildContext context,
+    String query, {
+    required bool hasLocalMatches,
+  }) {
     final c = MakawColors.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
       child: Material(
         color: c.surface,
         borderRadius: BorderRadius.circular(16),
@@ -446,7 +665,9 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'No tools or files match — open Google results in the browser',
+                        hasLocalMatches
+                            ? 'Open explicit web results in Browser'
+                            : 'No local matches — open Google results in the browser',
                         style: TextStyle(color: c.textSubtle, fontSize: 12),
                       ),
                     ],
