@@ -9,8 +9,11 @@ import 'package:palette_generator/palette_generator.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../data/services/music_player_service.dart';
+import '../../application/music_smart_mixes.dart';
+import '../../../documents/data/services/file_action_service.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
 import '../../../../app/providers/service_providers.dart';
+import '../../../../core/ui/makaw_folder_picker.dart';
 import 'music_playlist_page.dart';
 import 'lyrics_creator_page.dart';
 import '../../../../core/storage/lrc_storage_service.dart';
@@ -1207,7 +1210,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         else if (v == 'play_next') _service.playNext(song);
         else if (v == 'add_queue') _service.addToQueue(song);
         else if (v == 'add_playlist') _addToPlaylistSheet(song.id);
-        else if (v == 'share') _toast('Share coming soon');
+        else if (v == 'copy') _copyOrMoveSong(song, move: false);
+        else if (v == 'move') _copyOrMoveSong(song, move: true);
+        else if (v == 'share') _shareSong(song);
         else if (v == 'delete') _deleteSong(song);
       },
       itemBuilder: (_) => [
@@ -1215,10 +1220,41 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         const PopupMenuItem(value: 'play_next', child: Text('Play Next')),
         const PopupMenuItem(value: 'add_queue', child: Text('Add to Queue')),
         const PopupMenuItem(value: 'add_playlist', child: Text('Add to Playlist')),
+        const PopupMenuItem(value: 'copy', child: Text('Copy to…')),
+        const PopupMenuItem(value: 'move', child: Text('Move to…')),
         const PopupMenuItem(value: 'share', child: Text('Share')),
-        const PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: Colors.redAccent))),
+        const PopupMenuItem(value: 'delete', child: Text('Move to Trash / Delete', style: TextStyle(color: Colors.redAccent))),
       ],
     );
+  }
+
+  Future<void> _shareSong(SongInfo song) async {
+    try {
+      if (!File(song.filePath).existsSync()) {
+        _toast('Audio file not found');
+        return;
+      }
+      await Share.shareXFiles([XFile(song.filePath)], text: song.displayTitle);
+    } catch (_) {
+      _toast('Could not share track');
+    }
+  }
+
+  Future<void> _copyOrMoveSong(SongInfo song, {required bool move}) async {
+    final dest = await MakawFolderPicker.pickDirectory(
+      context,
+      title: move ? 'Move track to…' : 'Copy track to…',
+      initialPath: p.dirname(song.filePath),
+    );
+    if (dest == null || dest.isEmpty || !mounted) return;
+    final res = move
+        ? await FileActionService.moveItems([song.filePath], dest)
+        : await FileActionService.copyItems([song.filePath], dest);
+    if (!mounted) return;
+    _toast(res.summaryMessage);
+    if (res.succeeded > 0) {
+      await _service.scanAllSongs(force: true);
+    }
   }
 
   void _deleteSong(SongInfo song) {
@@ -1228,16 +1264,40 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         final dc = MakawColors.of(ctx);
         return AlertDialog(
           backgroundColor: dc.popupBg,
-          title: Text('Delete this song?', style: TextStyle(color: dc.textPrimary)),
+          title: Text('Remove track?', style: TextStyle(color: dc.textPrimary)),
+          content: Text(
+            'Move "${song.displayTitle}" to Makaw Trash (recoverable) or delete it permanently from device storage?',
+            style: TextStyle(color: dc.textSecondary, fontSize: 13),
+          ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             TextButton(
-              onPressed: () {
-                try { File(song.filePath).deleteSync(); } catch (_) {}
-                _service.scanAllSongs();
+              onPressed: () async {
                 Navigator.pop(ctx);
+                final res = await FileActionService.deleteItems(
+                  [song.filePath],
+                  permanent: true,
+                  originWorkspace: 'music',
+                );
+                if (!mounted) return;
+                _toast(res.summaryMessage);
+                await _service.scanAllSongs(force: true);
               },
-              child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+              child: const Text('Delete Forever', style: TextStyle(color: Colors.redAccent)),
+            ),
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                final res = await FileActionService.deleteItems(
+                  [song.filePath],
+                  permanent: false,
+                  originWorkspace: 'music',
+                );
+                if (!mounted) return;
+                _toast(res.summaryMessage);
+                await _service.scanAllSongs(force: true);
+              },
+              child: Text('Move to Trash', style: TextStyle(color: dc.accent, fontWeight: FontWeight.w700)),
             ),
           ],
         );
@@ -1247,9 +1307,17 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
 
   // ---------- Playlists Tab ----------
   Widget _playlistsTab(String search) {
-    final lists = search.isEmpty
+    final q = search.trim().toLowerCase();
+    final lists = q.isEmpty
         ? _service.playlists
-        : _service.playlists.where((p) => p.name.toLowerCase().contains(search)).toList();
+        : _service.playlists.where((p) => p.name.toLowerCase().contains(q)).toList();
+    final smartMixes = q.isEmpty
+        ? _service.smartMixes
+        : _service.smartMixes
+            .where((m) =>
+                m.title.toLowerCase().contains(q) ||
+                m.subtitle.toLowerCase().contains(q))
+            .toList();
 
     return Column(
       children: [
@@ -1287,7 +1355,11 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: _c.divider, width: 0.8),
                 ),
-                child: ListTile(
+                child: Material(
+                  type: MaterialType.transparency,
+                  borderRadius: BorderRadius.circular(12),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
                   leading: Container(
                     width: 44,
                     height: 44,
@@ -1337,8 +1409,30 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       GlobalPlayerState.instance.popToolRoute('playlist');
                     });
                   },
+                  ),
                 ),
               ),
+              if (smartMixes.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+                  child: Row(
+                    children: [
+                      Icon(Icons.auto_awesome_rounded, size: 15, color: _c.accent),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Smart Mixes',
+                        style: TextStyle(
+                          color: _c.textSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                ...smartMixes.map((mix) => _smartMixTile(mix)),
+              ],
               ...lists.map((pl) {
                 final s = _service.getPlaylistSongs(pl.name);
                 return Container(
@@ -1348,7 +1442,11 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: _c.divider, width: 0.8),
                   ),
-                  child: ListTile(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    borderRadius: BorderRadius.circular(12),
+                    clipBehavior: Clip.antiAlias,
+                    child: ListTile(
                     leading: Container(
                       width: 44,
                       height: 44,
@@ -1402,6 +1500,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                         GlobalPlayerState.instance.popToolRoute('playlist');
                       });
                     },
+                    ),
                   ),
                 );
               }),
@@ -1409,6 +1508,72 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _smartMixTile(MusicSmartMix mix) {
+    final (IconData icon, List<Color> gradientColors) = switch (mix.kind) {
+      SmartMixKind.mostPlayed => (
+          Icons.local_fire_department_rounded,
+          [const Color(0xFFF97316), const Color(0xFFEF4444)],
+        ),
+      SmartMixKind.recentlyAdded => (
+          Icons.new_releases_rounded,
+          [const Color(0xFF10B981), const Color(0xFF06B6D4)],
+        ),
+      SmartMixKind.neverPlayed => (
+          Icons.explore_rounded,
+          [const Color(0xFF8B5CF6), const Color(0xFF3B82F6)],
+        ),
+      SmartMixKind.forgottenFavorites => (
+          Icons.history_rounded,
+          [const Color(0xFFEC4899), const Color(0xFFF59E0B)],
+        ),
+    };
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: _c.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _c.divider, width: 0.8),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+        leading: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(colors: gradientColors),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, color: Colors.white, size: 22),
+        ),
+        title: Text(
+          mix.title,
+          style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold),
+        ),
+        subtitle: Text(
+          mix.subtitle,
+          style: TextStyle(color: _c.textMuted, fontSize: 12),
+        ),
+        trailing: IconButton(
+          icon: Icon(Icons.play_circle_fill_rounded, color: _c.accent, size: 28),
+          onPressed: () {
+            if (mix.tracks.isEmpty) return;
+            _service.playSong(0, fromList: mix.tracks);
+            _toast('Playing ${mix.title} (${mix.tracks.length} tracks)');
+          },
+        ),
+        onTap: () {
+          if (mix.tracks.isEmpty) return;
+          _service.playSong(0, fromList: mix.tracks);
+          _toast('Playing ${mix.title} (${mix.tracks.length} tracks)');
+        },
+        ),
+      ),
     );
   }
 
@@ -2750,11 +2915,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 SliverToBoxAdapter(
                   child: ListTile(
                     leading: Icon(Icons.equalizer_rounded, color: dc.accent),
-                    title: Text('Equalizer & Bass Boost', style: TextStyle(color: dc.textPrimary, fontSize: 14)),
+                    title: Text('Equalizer, Bass & Loudness', style: TextStyle(color: dc.textPrimary, fontSize: 14)),
                     subtitle: Text(
                       _service.eqEnabled
-                          ? 'Active: ${_service.eqPreset}${_service.bassBoost > 0 ? " + Bass ${(_service.bassBoost * 100).round()}%" : ""}'
-                          : 'Off (Tap to tune 5-band EQ)',
+                          ? 'Active: ${_service.eqPreset}'
+                              '${_service.bassBoost > 0 ? " + Bass ${(_service.bassBoost * 100).round()}%" : ""}'
+                              '${_service.loudnessGain > 0 ? " + Loudness ${(_service.loudnessGain * 100).round()}%" : ""}'
+                          : 'Off (Tap to tune 5-band EQ & gain)',
                       style: TextStyle(color: dc.textMuted, fontSize: 12),
                     ),
                     trailing: Switch(
@@ -2803,7 +2970,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 SliverToBoxAdapter(
                   child: _settingsTile(
                     Icons.bedtime_outlined,
-                    _service.hasTimer ? 'Sleep timer: ${_service.timerMinutes}m remaining' : 'Sleep timer: Off',
+                    _service.hasTimer
+                        ? 'Sleep timer: ${_service.timerMinutes}m remaining (10s fade-out)'
+                        : 'Sleep timer: Off',
                     () => _timerSheet(),
                   ),
                 ),
@@ -3004,6 +3173,26 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                     inactiveColor: dc.borderStrong,
                     onChanged: (v) async {
                       await _service.setBassBoost(v);
+                      setEqState(() {});
+                      parentSetDlg(() {});
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Loudness Boost', style: TextStyle(color: dc.textSecondary, fontSize: 13)),
+                      Text('${(_service.loudnessGain * 100).round()}%', style: TextStyle(color: dc.accent, fontSize: 12, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                  Slider(
+                    value: _service.loudnessGain,
+                    min: 0.0,
+                    max: 1.0,
+                    activeColor: dc.accent,
+                    inactiveColor: dc.borderStrong,
+                    onChanged: (v) async {
+                      await _service.setLoudnessGain(v);
                       setEqState(() {});
                       parentSetDlg(() {});
                     },

@@ -11,6 +11,7 @@ import android.os.Looper
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.provider.MediaStore
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
@@ -32,6 +33,7 @@ class MainActivity : FlutterActivity() {
     private var serviceStarted = false
     private var eq: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedAudioSessionId: Int = -1
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -219,8 +221,14 @@ class MainActivity : FlutterActivity() {
                         if (attachedAudioSessionId != sessionId) {
                             eq?.release()
                             bassBoost?.release()
+                            loudnessEnhancer?.release()
                             eq = Equalizer(0, sessionId)
                             bassBoost = BassBoost(0, sessionId)
+                            loudnessEnhancer = try {
+                                LoudnessEnhancer(sessionId)
+                            } catch (_: Exception) {
+                                null
+                            }
                             attachedAudioSessionId = sessionId
                         }
                         val e = eq!!
@@ -246,6 +254,7 @@ class MainActivity : FlutterActivity() {
                     try {
                         eq?.enabled = enabled
                         bassBoost?.enabled = enabled
+                        loudnessEnhancer?.enabled = enabled
                     } catch (_: Exception) {}
                     result.success(true)
                 }
@@ -263,6 +272,13 @@ class MainActivity : FlutterActivity() {
                         if (bassBoost?.strengthSupported == true) {
                             bassBoost?.setStrength(strength)
                         }
+                    } catch (_: Exception) {}
+                    result.success(true)
+                }
+                "setLoudnessGain" -> {
+                    val gainMb = (call.argument<Int>("gainMb") ?: 0).coerceIn(0, 1000)
+                    try {
+                        loudnessEnhancer?.setTargetGain(gainMb)
                     } catch (_: Exception) {}
                     result.success(true)
                 }
@@ -288,6 +304,8 @@ class MainActivity : FlutterActivity() {
             metadataExecutor.shutdown()
             eq?.release()
             bassBoost?.release()
+            loudnessEnhancer?.release()
+            loudnessEnhancer = null
         } catch (_: Exception) {}
         MediaSessionService.flutterCallback = null
         super.onDestroy()

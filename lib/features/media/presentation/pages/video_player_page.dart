@@ -3954,6 +3954,14 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             badgeColor = const Color(0xFFFBBF24);
             break;
         }
+        final continuity = f.kind == VideoFolderKind.series
+            ? VideoSeriesContinuityEngine.summarizeSeries(
+                f.videos,
+                isCompleted: _service.isCompleted,
+                hasResume: _service.hasResume,
+                resumePositionMs: _service.resumePosition,
+              )
+            : null;
         return Container(
           margin: const EdgeInsets.only(bottom: 8),
           decoration: BoxDecoration(
@@ -4010,15 +4018,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 builder: (_) {
                   final baseText =
                       '${f.videos.length} video${f.videos.length == 1 ? '' : 's'}  •  ${_fmtSize(f.totalSizeBytes)}${f.watchedCount > 0 ? '  •  ${f.watchedCount} watched' : ''}';
-                  final continuityBadge = f.kind == VideoFolderKind.series
-                      ? (VideoSeriesContinuityEngine.summarizeSeries(
-                            f.videos,
-                            isCompleted: _service.isCompleted,
-                            hasResume: _service.hasResume,
-                            resumePositionMs: _service.resumePosition,
-                          )?.statusBadge ??
-                          '')
-                      : '';
+                  final continuityBadge = continuity?.statusBadge ?? '';
                   if (continuityBadge.isEmpty) {
                     return Text(
                       baseText,
@@ -4063,6 +4063,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       _toast('Added ${f.videos.length} videos to queue');
                     } else if (opt == 'move') {
                       _moveVideosWithPicker(f.videos);
+                    } else if (opt == 'clean_watched' && continuity != null) {
+                      _confirmCleanWatchedSeries(f.title, continuity);
                     } else if (opt == 'select') {
                       setState(() {
                         _openVirtualFolderId = f.id;
@@ -4071,11 +4073,22 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                       });
                     }
                   },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'play_all', child: Text('Play all')),
-                    PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
-                    PopupMenuItem(value: 'select', child: Text('Select videos')),
-                    PopupMenuItem(value: 'move', child: Text('Move folder videos…')),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'play_all', child: Text('Play all')),
+                    const PopupMenuItem(value: 'queue', child: Text('Add to play queue')),
+                    const PopupMenuItem(value: 'select', child: Text('Select videos')),
+                    const PopupMenuItem(value: 'move', child: Text('Move folder videos…')),
+                    if (continuity != null && continuity.watchedCount > 0)
+                      PopupMenuItem(
+                        value: 'clean_watched',
+                        child: Text(
+                          'Clean watched → Trash (${continuity.watchedCount})',
+                          style: const TextStyle(
+                            color: Color(0xFFF59E0B),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
                 Icon(Icons.chevron_right_rounded, color: _c.textSubtle),
@@ -4762,6 +4775,55 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         );
       },
     );
+  }
+
+  Future<void> _confirmCleanWatchedSeries(
+    String seriesTitle,
+    VideoSeriesSummary summary,
+  ) async {
+    if (summary.watchedFiles.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _kCard,
+        title: Text(
+          'Clean watched episodes?',
+          style: TextStyle(color: _c.textPrimary, fontSize: 16),
+        ),
+        content: Text(
+          'Move ${summary.watchedCount} watched episode${summary.watchedCount == 1 ? '' : 's'} of "$seriesTitle" (${_fmtSize(summary.watchedBytes)}) to Trash? Unwatched episodes stay untouched and you can restore trashed files anytime.',
+          style: TextStyle(color: _c.textSecondary, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Move to Trash',
+              style: TextStyle(
+                color: Color(0xFFF59E0B),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final paths = summary.watchedFiles.map((v) => v.filePath).toList();
+    final res = await FileActionService.deleteItems(
+      paths,
+      permanent: false,
+      originWorkspace: 'videos',
+    );
+    if (!mounted) return;
+    _toast(res.summaryMessage);
+    if (res.succeeded > 0) {
+      await _service.scanAllVideos(force: true);
+    }
   }
 
   Future<void> _moveVideosWithPicker(List<VideoFileInfo> videos) async {

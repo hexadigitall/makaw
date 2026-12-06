@@ -11,7 +11,9 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/services/media_notification_service.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../media/application/media_freshness_tracker.dart';
+import '../../application/music_smart_mixes.dart';
 import '../../domain/entities/entities.dart';
+export '../../application/music_smart_mixes.dart' show MusicSmartMix, SmartMixKind;
 export '../../domain/entities/entities.dart';
 
 class MusicPlayerService extends ChangeNotifier {
@@ -40,7 +42,9 @@ class MusicPlayerService extends ChangeNotifier {
       _eqEnabled = prefs.getBool('music_eq_enabled') ?? false;
       _eqPreset = prefs.getString('music_eq_preset') ?? 'Flat';
       _bassBoost = prefs.getDouble('music_bass_boost') ?? 0.0;
+      _loudnessGain = (prefs.getDouble('music_loudness_gain') ?? 0.0).clamp(0.0, 1.0);
       _gaplessEnabled = prefs.getBool('music_gapless') ?? true;
+      await _loadPlayHistory(prefs);
       final savedBands = prefs.getString('music_eq_bands');
       if (savedBands != null) {
         _eqBandDb = (jsonDecode(savedBands) as List).map((e) => (e as num).toDouble()).toList();
@@ -66,6 +70,7 @@ class MusicPlayerService extends ChangeNotifier {
       await prefs.setBool('music_eq_enabled', _eqEnabled);
       await prefs.setString('music_eq_preset', _eqPreset);
       await prefs.setDouble('music_bass_boost', _bassBoost);
+      await prefs.setDouble('music_loudness_gain', _loudnessGain);
       await prefs.setBool('music_gapless', _gaplessEnabled);
       await prefs.setString('music_eq_bands', jsonEncode(_eqBandDb));
       await prefs.setDouble('music_speed', player.speed);
@@ -214,14 +219,18 @@ class MusicPlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Native Android Equalizer + BassBoost state
+  // Native Android Equalizer + BassBoost + LoudnessEnhancer state
   static const _audioFxChannel = MethodChannel('com.hexadigitall.makaw/audio_fx');
+  @visibleForTesting
+  bool debugForceAndroidAudioFx = false;
   bool _eqEnabled = false;
   bool get eqEnabled => _eqEnabled;
   String _eqPreset = 'Flat';
   String get eqPreset => _eqPreset;
   double _bassBoost = 0.0;
   double get bassBoost => _bassBoost;
+  double _loudnessGain = 0.0;
+  double get loudnessGain => _loudnessGain;
   int _eqBandCount = 5;
   int get eqBandCount => _eqBandCount;
   List<int> _eqFreqsHz = [60, 230, 910, 3600, 14000];
@@ -242,6 +251,8 @@ class MusicPlayerService extends ChangeNotifier {
     'Jazz': [3, 2, -1, 2, 4],
     'Classical': [4, 2, 0, 2, 5],
     'Electronic': [6, 3, 0, 2, 5],
+    'Afrobeats': [6, 3, 1, 2, 4],
+    'Cinema': [4, 2, 1, 3, 4],
   };
 
   Future<void> _attachAudioFx(int sessionId) async {
@@ -267,7 +278,7 @@ class MusicPlayerService extends ChangeNotifier {
   }
 
   Future<void> _applyAudioFx() async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !debugForceAndroidAudioFx) return;
     try {
       await _audioFxChannel.invokeMethod('setEnabled', {'enabled': _eqEnabled});
       for (int i = 0; i < _eqBandDb.length && i < _eqBandCount; i++) {
@@ -276,6 +287,9 @@ class MusicPlayerService extends ChangeNotifier {
       }
       await _audioFxChannel.invokeMethod('setBassBoost', {
         'strength': (_bassBoost.clamp(0.0, 1.0) * 1000).round(),
+      });
+      await _audioFxChannel.invokeMethod('setLoudnessGain', {
+        'gainMb': (_loudnessGain.clamp(0.0, 1.0) * 1000).round(),
       });
     } catch (_) {}
   }
@@ -320,6 +334,89 @@ class MusicPlayerService extends ChangeNotifier {
     await _saveSettingsPref();
     notifyListeners();
   }
+
+  /// Sets hardware loudness gain (normalized 0.0..1.0 -> 0..1000 mB).
+  Future<void> setLoudnessGain(double norm) async {
+    _loudnessGain = norm.clamp(0.0, 1.0);
+    if (_loudnessGain > 0 && !_eqEnabled) _eqEnabled = true;
+    await _applyAudioFx();
+    await _saveSettingsPref();
+    notifyListeners();
+  }
+
+  final Map<String, int> _playCounts = {};
+  final Map<String, int> _lastPlayedMs = {};
+  Map<String, int> get playCounts => Map.unmodifiable(_playCounts);
+  Map<String, int> get lastPlayedMs => Map.unmodifiable(_lastPlayedMs);
+
+  @visibleForTesting
+  void setSongsForTest(List<SongInfo> songs) {
+    _allSongs = List<SongInfo>.from(songs);
+    _hasCompletedScan = true;
+    _lastScanTime = DateTime.now();
+    _catalogDirty = false;
+    _rebuildMultiFormatKeys(_allSongs);
+    notifyListeners();
+  }
+
+  Future<void> _loadPlayHistory(SharedPreferences prefs) async {
+    try {
+      _playCounts.clear();
+      _lastPlayedMs.clear();
+      final countsJson = prefs.getString('music_play_counts_v1');
+      if (countsJson != null) {
+        final decoded = jsonDecode(countsJson) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          if (FileExclusionFilter.shouldExclude(entry.key) ||
+              FileExclusionFilter.isPrivateManagedPath(entry.key)) {
+            continue;
+          }
+          _playCounts[entry.key] = (entry.value as num).toInt();
+        }
+      }
+      final lastJson = prefs.getString('music_last_played_v1');
+      if (lastJson != null) {
+        final decoded = jsonDecode(lastJson) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          if (FileExclusionFilter.shouldExclude(entry.key) ||
+              FileExclusionFilter.isPrivateManagedPath(entry.key)) {
+            continue;
+          }
+          _lastPlayedMs[entry.key] = (entry.value as num).toInt();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _savePlayHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('music_play_counts_v1', jsonEncode(_playCounts));
+      await prefs.setString('music_last_played_v1', jsonEncode(_lastPlayedMs));
+    } catch (_) {}
+  }
+
+  /// Records a track play into persisted play history (`MP5`), skipping
+  /// excluded or private vault paths.
+  void recordPlay(SongInfo song, {int? playedAtMs}) {
+    if (FileExclusionFilter.shouldExclude(song.filePath) ||
+        FileExclusionFilter.isPrivateManagedPath(song.filePath)) {
+      return;
+    }
+    _playCounts[song.filePath] = (_playCounts[song.filePath] ?? 0) + 1;
+    _lastPlayedMs[song.filePath] =
+        playedAtMs ?? DateTime.now().millisecondsSinceEpoch;
+    unawaited(_savePlayHistory());
+    notifyListeners();
+  }
+
+  /// Auto-generated offline smart mixes from local play history & favorites.
+  List<MusicSmartMix> get smartMixes => MusicSmartMixes.buildAll(
+        _allSongs,
+        playCounts: _playCounts,
+        lastPlayedMs: _lastPlayedMs,
+        favoritePaths: favorites.map((s) => s.filePath).toSet(),
+      );
 
   List<int> _favoriteIds = [];
   List<int> get favoriteIds => _favoriteIds;
@@ -715,6 +812,7 @@ class MusicPlayerService extends ChangeNotifier {
 
   void _playSource(SongInfo song) {
     MediaFreshnessTracker.instance.markOpened(song.filePath);
+    recordPlay(song);
     _duration = Duration(milliseconds: song.duration);
     _position = Duration.zero;
     player.setVolume(1.0);
@@ -1036,7 +1134,8 @@ class MusicPlayerService extends ChangeNotifier {
   Map<String, List<SongInfo>> get folders {
     final map = <String, List<SongInfo>>{};
     for (final s in _allSongs) {
-      final folder = s.filePath.substring(0, s.filePath.lastIndexOf(Platform.pathSeparator));
+      final sepIdx = max(s.filePath.lastIndexOf('/'), s.filePath.lastIndexOf('\\'));
+      final folder = sepIdx > 0 ? s.filePath.substring(0, sepIdx) : s.filePath;
       map.putIfAbsent(folder, () => []).add(s);
     }
     return map;
