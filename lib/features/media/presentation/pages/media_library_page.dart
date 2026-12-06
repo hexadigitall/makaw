@@ -13,6 +13,7 @@ import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../music/data/services/music_player_service.dart';
 import '../../../terminal/data/workstation_companion_service.dart';
 import '../../data/services/video_player_service.dart';
+import '../../application/lan_peer_discovery.dart';
 import '../../data/services/image_viewer_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
 
@@ -1364,6 +1365,8 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     if (!mounted) return;
     final pairCtrl = TextEditingController();
     var busy = false;
+    var scanningPeers = false;
+    var discoveredPeers = <LanPeerAnnouncement>[];
     String? statusMsg;
 
     await showModalBottomSheet<void>(
@@ -1409,6 +1412,56 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                     'Pair with a local Makaw Workstation Companion over Wi-Fi to sync watch progress and pull media with SHA-256 verification.',
                     style: TextStyle(color: c.textMuted, fontSize: 12),
                   ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: (busy || scanningPeers)
+                            ? null
+                            : () async {
+                                setSheet(() {
+                                  scanningPeers = true;
+                                  statusMsg = 'Scanning Wi-Fi for Makaw devices...';
+                                });
+                                final found = await LanPeerDiscoveryService.discoverPeers();
+                                if (!sheetCtx.mounted) return;
+                                setSheet(() {
+                                  scanningPeers = false;
+                                  discoveredPeers = found;
+                                  statusMsg = found.isEmpty
+                                      ? 'No peers answered UDP broadcast — paste makaw-pair:// link below'
+                                      : 'Found ${found.length} Makaw peer${found.length == 1 ? '' : 's'}';
+                                });
+                              },
+                        icon: Icon(
+                          scanningPeers ? Icons.sync_rounded : Icons.wifi_find_rounded,
+                          size: 16,
+                        ),
+                        label: Text(scanningPeers ? 'Scanning…' : 'Scan Wi-Fi'),
+                      ),
+                    ],
+                  ),
+                  if (discoveredPeers.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    for (final peer in discoveredPeers)
+                      Card(
+                        color: c.surfaceAlt,
+                        margin: const EdgeInsets.only(bottom: 6),
+                        child: ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.laptop_mac_rounded, color: Color(0xFF38BDF8)),
+                          title: Text(peer.deviceName, style: TextStyle(color: c.textPrimary, fontSize: 13)),
+                          subtitle: Text('${peer.host}:${peer.port}', style: TextStyle(color: c.textMuted, fontSize: 11.5)),
+                          trailing: TextButton(
+                            onPressed: () {
+                              pairCtrl.text = peer.pairingPrefix;
+                              setSheet(() => statusMsg = 'Enter token from ${peer.deviceName} to finish pairing');
+                            },
+                            child: const Text('Use'),
+                          ),
+                        ),
+                      ),
+                  ],
                   const SizedBox(height: 12),
                   Row(
                     children: [

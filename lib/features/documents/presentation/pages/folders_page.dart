@@ -779,7 +779,9 @@ class _FoldersPageState extends State<FoldersPage> {
   // ─── Directory listing ────────────────────────────────────────────────────
 
   Widget _buildDirectory() {
-    if (_loading) return const Center(child: CircularProgressIndicator(color: _kAccent));
+    if (_loading && _entries.isEmpty) {
+      return const Center(child: CircularProgressIndicator(color: _kAccent));
+    }
     if (_error != null) return _buildAccessIssueState();
     if (_entries.isEmpty) {
       return Center(child: Text('Folder is empty', style: TextStyle(color: _c.textSubtle)));
@@ -787,7 +789,7 @@ class _FoldersPageState extends State<FoldersPage> {
     return RefreshIndicator(
       color: _kAccent,
       backgroundColor: _kCard,
-      onRefresh: () async => _load(_currentPath),
+      onRefresh: () => _load(_currentPath),
       child: ListView.builder(
         controller: _dirScrollCtrl,
         padding: const EdgeInsets.all(12),

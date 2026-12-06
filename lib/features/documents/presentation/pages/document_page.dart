@@ -60,6 +60,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   bool _gridMode = false;
   bool _showSearch = false;
   bool _selectMode = false;
+  bool _isPullRefreshing = false;
   final Set<String> _selectedPaths = {};
   String _searchQuery = '';
   _DocSort _sortBy = _DocSort.recent;
@@ -701,7 +702,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         Expanded(
           child: RefreshIndicator(
             color: _kAccent,
-            onRefresh: _service.scanAllDocuments,
+            onRefresh: _handlePullRefresh,
             child: _activeFilter == 'folders'
                 ? _buildFoldersView()
                 : docs.isEmpty && continueItems.isEmpty
@@ -1484,6 +1485,16 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     );
   }
 
+  Future<void> _handlePullRefresh() async {
+    if (_isPullRefreshing) return;
+    setState(() => _isPullRefreshing = true);
+    try {
+      await _service.scanAllDocuments();
+    } finally {
+      if (mounted) setState(() => _isPullRefreshing = false);
+    }
+  }
+
   Widget _buildEmptyState() {
     return ListView(
       children: [
@@ -1504,7 +1515,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                 style: TextStyle(color: _kMuted, fontSize: 12),
               ),
               const SizedBox(height: 14),
-              if (_service.isScanning)
+              if (_service.isScanning && !_isPullRefreshing)
                 const CircularProgressIndicator(strokeWidth: 2, color: _kAccent)
               else
                 OutlinedButton.icon(

@@ -1693,17 +1693,22 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     final host = uri?.host ?? parsed.url;
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF141824),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
       builder: (sheetCtx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(sheetCtx).size.height * 0.88,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               Row(
                 children: [
                   const Icon(Icons.share_rounded, color: Color(0xFF38BDF8), size: 20),
@@ -1799,6 +1804,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
                 },
               ),
             ],
+            ),
           ),
         ),
       ),

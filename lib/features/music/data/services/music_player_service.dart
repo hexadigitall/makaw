@@ -11,8 +11,10 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/services/media_notification_service.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../media/application/media_freshness_tracker.dart';
+import '../../application/audio_tag_editor_service.dart';
 import '../../application/music_smart_mixes.dart';
 import '../../domain/entities/entities.dart';
+export '../../application/audio_tag_editor_service.dart' show AudioTagMetadata;
 export '../../application/music_smart_mixes.dart' show MusicSmartMix, SmartMixKind;
 export '../../domain/entities/entities.dart';
 
@@ -45,6 +47,7 @@ class MusicPlayerService extends ChangeNotifier {
       _loudnessGain = (prefs.getDouble('music_loudness_gain') ?? 0.0).clamp(0.0, 1.0);
       _gaplessEnabled = prefs.getBool('music_gapless') ?? true;
       await _loadPlayHistory(prefs);
+      await loadTagOverrides();
       final savedBands = prefs.getString('music_eq_bands');
       if (savedBands != null) {
         _eqBandDb = (jsonDecode(savedBands) as List).map((e) => (e as num).toDouble()).toList();
@@ -91,6 +94,7 @@ class MusicPlayerService extends ChangeNotifier {
             .where((s) =>
                 !FileExclusionFilter.isPrivateManagedPath(s.filePath) &&
                 !FileExclusionFilter.shouldExclude(s.filePath))
+            .map(_applyTagOverride)
             .toList();
         _rebuildMultiFormatKeys(_allSongs);
         _applySort();
@@ -176,6 +180,20 @@ class MusicPlayerService extends ChangeNotifier {
 
   static const String lyricsOffsetsPrefKey = 'music_lyrics_offset_v1';
   final Map<String, int> _lyricsOffsets = {};
+  Map<String, AudioTagMetadata> _tagOverrides = {};
+
+  AudioTagMetadata? tagOverrideForSong(String filePath) =>
+      _tagOverrides[filePath.trim()];
+
+  SongInfo _applyTagOverride(SongInfo song) {
+    final ov = _tagOverrides[song.filePath];
+    if (ov == null) return song;
+    return song.copyWith(
+      title: ov.title.isNotEmpty ? ov.title : song.title,
+      artist: ov.artist.isNotEmpty ? ov.artist : song.artist,
+      album: ov.album.isNotEmpty ? ov.album : song.album,
+    );
+  }
   void setBufferMs(int ms) {
     _bufferMs = ms;
     _saveSettingsPref();
@@ -1282,6 +1300,158 @@ class MusicPlayerService extends ChangeNotifier {
     final data = prefs.getString('music_favorites');
     if (data != null) _favoriteIds = (jsonDecode(data) as List).cast<int>();
     await loadLyricsOffsets();
+    await loadTagOverrides();
+  }
+
+  Future<void> loadTagOverrides() async {
+    _tagOverrides = await AudioTagEditorService.loadOverrides();
+    if (_tagOverrides.isEmpty) return;
+    bool changed = false;
+    for (int i = 0; i < _allSongs.length; i++) {
+      final updated = _applyTagOverride(_allSongs[i]);
+      if (updated.title != _allSongs[i].title ||
+          updated.artist != _allSongs[i].artist ||
+          updated.album != _allSongs[i].album) {
+        _allSongs[i] = updated;
+        changed = true;
+      }
+    }
+    for (int i = 0; i < _queue.length; i++) {
+      final updated = _applyTagOverride(_queue[i]);
+      if (updated.title != _queue[i].title ||
+          updated.artist != _queue[i].artist ||
+          updated.album != _queue[i].album) {
+        _queue[i] = updated;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
+  /// Updates ID3v2.3 metadata (for existing local `.mp3` files) and persists
+  /// universal `AudioTagMetadata` overrides (`MP3`), blocking Private/excluded paths.
+  Future<SongInfo?> updateSongTags(
+    SongInfo song, {
+    required String title,
+    required String artist,
+    required String album,
+    String? year,
+    String? genre,
+    String? trackNumber,
+    String? coverPath,
+  }) async {
+    if (AudioTagEditorService.isBlockedPath(song.filePath)) return null;
+    final cleanTitle = title.trim().isNotEmpty ? title.trim() : song.title;
+    final cleanArtist = artist.trim().isNotEmpty ? artist.trim() : song.artist;
+    final cleanAlbum = album.trim().isNotEmpty ? album.trim() : song.album;
+    final meta = AudioTagMetadata(
+      title: cleanTitle,
+      artist: cleanArtist,
+      album: cleanAlbum,
+      year: year?.trim().isEmpty == true ? null : year?.trim(),
+      genre: genre?.trim().isEmpty == true ? null : genre?.trim(),
+      trackNumber: trackNumber?.trim().isEmpty == true ? null : trackNumber?.trim(),
+      coverPath: coverPath?.trim().isEmpty == true ? null : coverPath?.trim(),
+    );
+
+    final f = File(song.filePath);
+    if (song.filePath.toLowerCase().endsWith('.mp3') && f.existsSync()) {
+      await AudioTagEditorService.writeMp3Id3Tags(f, meta);
+    }
+    await AudioTagEditorService.saveOverride(song.filePath, meta);
+    _tagOverrides[song.filePath] = meta;
+
+    final updated = song.copyWith(
+      title: meta.title,
+      artist: meta.artist,
+      album: meta.album,
+    );
+    for (int i = 0; i < _allSongs.length; i++) {
+      if (_allSongs[i].filePath == song.filePath) {
+        _allSongs[i] = updated;
+      }
+    }
+    for (int i = 0; i < _queue.length; i++) {
+      if (_queue[i].filePath == song.filePath) {
+        _queue[i] = updated;
+      }
+    }
+    unawaited(_saveSongsToCache());
+    notifyListeners();
+    return updated;
+  }
+
+  /// Safely renames a non-private audio file without double extensions or silent
+  /// overwrites, migrating tag overrides, lyric offsets, and play history.
+  Future<SongInfo?> renameSongFile(SongInfo song, String newBaseName) async {
+    final oldPath = song.filePath;
+    if (AudioTagEditorService.isBlockedPath(oldPath)) return null;
+    final file = File(oldPath);
+    if (!file.existsSync()) return null;
+
+    var trimmed = newBaseName.trim();
+    if (trimmed.isEmpty || RegExp(r'[\\/:*?"<>|]').hasMatch(trimmed)) {
+      return null;
+    }
+
+    final dotIdx = oldPath.lastIndexOf('.');
+    final extWithDot = dotIdx > oldPath.lastIndexOf(Platform.pathSeparator)
+        ? oldPath.substring(dotIdx)
+        : '';
+    if (extWithDot.isNotEmpty &&
+        trimmed.toLowerCase().endsWith(extWithDot.toLowerCase())) {
+      trimmed = trimmed.substring(0, trimmed.length - extWithDot.length).trim();
+    }
+    if (trimmed.isEmpty) return null;
+
+    final dir = File(oldPath).parent.path;
+    final newPath = '$dir${Platform.pathSeparator}$trimmed$extWithDot';
+    if (newPath == oldPath) return song;
+    if (AudioTagEditorService.isBlockedPath(newPath) ||
+        File(newPath).existsSync()) {
+      return null;
+    }
+
+    try {
+      await file.rename(newPath);
+    } catch (_) {
+      return null;
+    }
+
+    final updated = song.copyWith(filePath: newPath);
+    for (int i = 0; i < _allSongs.length; i++) {
+      if (_allSongs[i].filePath == oldPath) _allSongs[i] = updated;
+    }
+    for (int i = 0; i < _queue.length; i++) {
+      if (_queue[i].filePath == oldPath) _queue[i] = updated;
+    }
+
+    final ov = _tagOverrides.remove(oldPath);
+    if (ov != null) {
+      _tagOverrides[newPath] = ov;
+      await AudioTagEditorService.clearOverride(oldPath);
+      await AudioTagEditorService.saveOverride(newPath, ov);
+    }
+    final offset = _lyricsOffsets.remove(oldPath);
+    if (offset != null) {
+      _lyricsOffsets[newPath] = offset;
+      await _saveLyricsOffsets();
+    }
+    final plays = _playCounts.remove(oldPath);
+    if (plays != null) {
+      _playCounts[newPath] = plays;
+    }
+    final lastMs = _lastPlayedMs.remove(oldPath);
+    if (lastMs != null) {
+      _lastPlayedMs[newPath] = lastMs;
+    }
+    if (plays != null || lastMs != null) {
+      unawaited(_savePlayHistory());
+    }
+
+    unawaited(_saveSongsToCache());
+    notifyListeners();
+    return updated;
   }
 
   /// Returns saved per-track lyric timing offset in milliseconds (`MP5`).

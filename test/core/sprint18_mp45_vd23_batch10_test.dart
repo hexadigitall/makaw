@@ -312,7 +312,7 @@ void main() {
       expect(VideoPlayerWidget.buildGuidedBrowserSearchUrl('.env secrets'), isEmpty);
     });
 
-    testWidgets('Open Cinema entry inside Watchlist sheet triggers onOpenInBrowser callback', (tester) async {
+    testWidgets('Video Discover & Episodes sheet renders 3 in-video tabs cleanly without Browser redirect', (tester) async {
       final videoSvc = VideoPlayerService();
       String? launchedUrl;
 
@@ -333,18 +333,20 @@ void main() {
       );
       await tester.pump();
       await tester.tap(find.byTooltip('Watchlist & Continuity'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
-      await tester.drag(find.byType(Scrollable).last, const Offset(0, -600));
-      await tester.pumpAndSettle();
-      final openBtn = find.byTooltip('Open in Browser');
-      expect(openBtn, findsWidgets);
-      await tester.ensureVisible(openBtn.first);
-      await tester.tap(openBtn.first);
-      await tester.pumpAndSettle();
+      expect(find.text('Video Discover & Episodes'), findsOneWidget);
+      expect(find.text('Episodes (0)'), findsOneWidget);
+      expect(find.text('Discover'), findsOneWidget);
+      expect(find.text('Downloads'), findsOneWidget);
 
-      expect(launchedUrl, isNotNull);
-      expect(launchedUrl, startsWith('https://'));
+      await tester.tap(find.text('Downloads'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Auto-Download Guardrails'), findsOneWidget);
+      expect(launchedUrl, isNull);
+      await tester.pump(const Duration(seconds: 7));
     });
   });
 }

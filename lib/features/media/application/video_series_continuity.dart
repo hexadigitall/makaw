@@ -68,6 +68,41 @@ class VideoSeriesSummary {
     this.missingEpisodeCodes = const [],
   });
 
+  int get highestSeason => seasons.isEmpty ? 1 : seasons.last.season;
+
+  int get highestEpisodeInLatestSeason {
+    if (seasons.isEmpty || seasons.last.episodes.isEmpty) return 0;
+    return seasons.last.episodes.last.episode;
+  }
+
+  /// Next unowned episode code immediately following the latest local episode
+  /// (e.g. owning `S01E10` yields `S01E11`, never the owned `S01E10` file).
+  String get nextEpisodeToGet =>
+      'S${highestSeason.toString().padLeft(2, '0')}E${(highestEpisodeInLatestSeason + 1).toString().padLeft(2, '0')}';
+
+  Set<String> get ownedEpisodeCodes => {
+        for (final s in seasons)
+          for (final ep in s.episodes) ep.episodeCode.toUpperCase(),
+      };
+
+  String get acquisitionBadge {
+    final parts = <String>[];
+    if (upNext != null && upNext!.hasResume) {
+      parts.add('Resume ${upNext!.episodeCode}');
+    }
+    if (missingEpisodeCodes.isNotEmpty) {
+      parts.add(
+        missingEpisodeCodes.length == 1
+            ? 'Missing ${missingEpisodeCodes.first}'
+            : 'Missing ${missingEpisodeCodes.length} (${missingEpisodeCodes.first}…)',
+      );
+    }
+    if (totalEpisodes > 0) {
+      parts.add('Next needed: $nextEpisodeToGet');
+    }
+    return parts.join(' · ');
+  }
+
   String get statusBadge {
     final parts = <String>[];
     if (upNext != null) {
@@ -191,8 +226,8 @@ class VideoSeriesContinuityEngine {
       final maxEp = eps.last.episode;
 
       final gaps = <String>[];
-      // Include modest missing premiere episodes (e.g., own S01E02..E05 -> Missing S01E01).
-      final startCheck = (minEp > 1 && minEp <= 3) ? 1 : minEp;
+      // Surface earlier missing episodes whenever a season doesn't start at E01.
+      final startCheck = minEp > 1 ? 1 : minEp;
       for (var epNum = startCheck; epNum < maxEp; epNum++) {
         if (!present.contains(epNum)) {
           gaps.add(

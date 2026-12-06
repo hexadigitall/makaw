@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../data/services/music_player_service.dart';
+import '../../../documents/data/services/file_action_service.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
 import '../../../../core/services/global_player_state.dart';
 import '../../../../core/theme/makaw_theme.dart';
@@ -113,32 +114,61 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
       for (final s in sel) widget.service.addToQueue(s);
       _exitSelectMode();
     } else if (v == 'add_playlist') {
-      if (sel.isNotEmpty) _addToPlaylistSheet(sel.first.id);
+      if (sel.isNotEmpty) _addToPlaylistSheet(sel.map((s) => s.id).toList());
       _exitSelectMode();
     } else if (v == 'share') {
       final paths = sel.map((s) => XFile(s.filePath)).toList();
       if (paths.isNotEmpty) Share.shareXFiles(paths);
       _exitSelectMode();
     } else if (v == 'delete') {
+      if (sel.isEmpty) return;
       showDialog(
         context: context,
         builder: (ctx) {
           final c = MakawColors.of(ctx);
           return AlertDialog(
             backgroundColor: c.popupBg,
-            title: Text('Delete selected files?', style: TextStyle(color: c.textPrimary)),
+            title: Text(
+              'Remove ${sel.length} track${sel.length == 1 ? '' : 's'}?',
+              style: TextStyle(color: c.textPrimary),
+            ),
+            content: Text(
+              'Move selected files to Makaw Trash (recoverable) or delete permanently from device storage?',
+              style: TextStyle(color: c.textMuted, fontSize: 13),
+            ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
               TextButton(
-                onPressed: () {
-                  for (final s in sel) {
-                    try { File(s.filePath).deleteSync(); } catch (_) {}
-                  }
-                  s.scanAllSongs();
-                  _exitSelectMode();
+                onPressed: () async {
                   Navigator.pop(ctx);
+                  final res = await FileActionService.deleteItems(
+                    sel.map((s) => s.filePath).toList(),
+                    permanent: true,
+                    originWorkspace: 'music_playlist',
+                  );
+                  await s.scanAllSongs(force: true);
+                  if (mounted) {
+                    _exitSelectMode();
+                    _toast(res.summaryMessage);
+                  }
                 },
-                child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+                child: const Text('Delete Forever', style: TextStyle(color: Colors.redAccent)),
+              ),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  final res = await FileActionService.deleteItems(
+                    sel.map((s) => s.filePath).toList(),
+                    permanent: false,
+                    originWorkspace: 'music_playlist',
+                  );
+                  await s.scanAllSongs(force: true);
+                  if (mounted) {
+                    _exitSelectMode();
+                    _toast(res.summaryMessage);
+                  }
+                },
+                child: Text('Move to Trash', style: TextStyle(color: c.accent, fontWeight: FontWeight.w700)),
               ),
             ],
           );
@@ -197,7 +227,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
     );
   }
 
-  void _addToPlaylistSheet(int songId) {
+  void _addToPlaylistSheet(List<int> songIds) {
     showModalBottomSheet(
       context: context,
       backgroundColor: _c.popupBg,
@@ -215,7 +245,9 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
               title: Text(p.name, style: TextStyle(color: c.textPrimary)),
               subtitle: Text('${p.songIds.length} songs', style: TextStyle(color: c.textMuted, fontSize: 12)),
               onTap: () {
-                s.addToPlaylist(p.name, songId);
+                for (final id in songIds) {
+                  s.addToPlaylist(p.name, id);
+                }
                 Navigator.pop(ctx);
               },
             )),
@@ -224,7 +256,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
               title: Text('New Playlist', style: TextStyle(color: c.accent)),
               onTap: () {
                 Navigator.pop(ctx);
-                _newPlaylistDialog(songId);
+                _newPlaylistDialog(songIds);
               },
           ),
         ],
@@ -233,7 +265,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
     );
   }
 
-  void _newPlaylistDialog(int songId) {
+  void _newPlaylistDialog(List<int> songIds) {
     final ctrl = TextEditingController();
     showDialog(
       context: context,
@@ -256,7 +288,13 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             TextButton(
               onPressed: () {
-                if (ctrl.text.isNotEmpty) { s.addToPlaylist(ctrl.text, songId); Navigator.pop(ctx); }
+                final name = ctrl.text.trim();
+                if (name.isNotEmpty) {
+                  for (final id in songIds) {
+                    s.addToPlaylist(name, id);
+                  }
+                  Navigator.pop(ctx);
+                }
               },
               child: Text('Create', style: TextStyle(color: c.accent)),
             ),
@@ -443,7 +481,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                       s.addToQueue(song);
                       _toast('Added to queue');
                     } else if (v == 'add_playlist') {
-                      _addToPlaylistSheet(song.id);
+                      _addToPlaylistSheet([song.id]);
                     } else if (v == 'share') {
                       Share.shareXFiles([XFile(song.filePath)]);
                     }

@@ -280,7 +280,9 @@ void main() {
       expect(bridge, contains('"extractAudioToM4a"'));
       expect(mainAct, contains('bindMediaExtractChannel'));
       expect(videoPage, contains('_extractAudioFromCurrent'));
-      expect(videoPage, contains('OpenCinemaCatalogAdapter'));
+      expect(videoPage, contains('TvMazeCatalogService'));
+      expect(videoPage, contains('InVideoAcquisitionSheet'));
+      expect(videoPage, contains('RssVideoFeedParser'));
     });
   });
 }

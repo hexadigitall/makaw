@@ -44,6 +44,7 @@ class VideoPlayerService extends ChangeNotifier {
   static const String _categoryOverridesPrefKey = 'video_category_overrides_v1';
   static const String seriesSpeedsPrefKey = 'video_series_speed_v1';
   static const String seriesIntroMsPrefKey = 'video_series_intro_ms_v1';
+  static const String seriesSubPrefKey = 'video_series_sub_pref_v1';
   static const MethodChannel _metadataChannel = MethodChannel('com.hexadigitall.makaw/metadata');
 
   final List<String> _videoExts = [
@@ -54,6 +55,7 @@ class VideoPlayerService extends ChangeNotifier {
   final Map<String, VideoCategory> _categoryOverrides = {};
   final Map<String, double> _seriesSpeeds = {};
   final Map<String, int> _seriesIntroMs = {};
+  final Map<String, bool> _seriesSubPrefs = {};
   List<VideoFileInfo>? _cachedPublicVideos;
   String? _cachedLastInProgress;
   bool _hasLastInProgressCache = false;
@@ -873,6 +875,7 @@ class VideoPlayerService extends ChangeNotifier {
     }
     await loadSeriesSpeeds();
     await loadSeriesIntroMarkers();
+    await loadSeriesSubtitlePrefs();
     _invalidateLastInProgressCache();
     pruneMissingResumeEntries();
   }
@@ -976,6 +979,46 @@ class VideoPlayerService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(seriesIntroMsPrefKey, jsonEncode(_seriesIntroMs));
+    } catch (_) {}
+  }
+
+  /// Returns per-series subtitle enabled preference (`VD3`), or null if unset/excluded.
+  bool? preferredSubtitlesForVideo(String filePath) {
+    final key = seriesKeyForVideo(filePath);
+    if (key == null) return null;
+    return _seriesSubPrefs[key];
+  }
+
+  Future<void> setPreferredSubtitlesForVideo(
+    String filePath,
+    bool enabled,
+  ) async {
+    final key = seriesKeyForVideo(filePath);
+    if (key == null) return;
+    _seriesSubPrefs[key] = enabled;
+    await _saveSeriesSubtitlePrefs();
+  }
+
+  Future<void> loadSeriesSubtitlePrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(seriesSubPrefKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        for (final entry in decoded.entries) {
+          if (entry.value is bool) {
+            _seriesSubPrefs[entry.key.toString()] = entry.value as bool;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveSeriesSubtitlePrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(seriesSubPrefKey, jsonEncode(_seriesSubPrefs));
     } catch (_) {}
   }
 

@@ -28,6 +28,9 @@ import '../../data/services/media_thumbnail_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
 import '../../../music/data/services/music_player_service.dart';
 import '../../../../app/providers/service_providers.dart';
+import '../../../../features/browser/presentation/providers/download_manager_provider.dart';
+import '../../../../features/browser/presentation/providers/download_service.dart';
+import '../widgets/in_video_acquisition_sheet.dart';
 import '../../../../core/storage/subtitle_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/utils/natural_sort.dart';
@@ -192,6 +195,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       }
       await _resumeService.loadSeriesSpeeds();
       await _resumeService.loadSeriesIntroMarkers();
+      await _resumeService.loadSeriesSubtitlePrefs();
     } catch (_) {}
   }
 
@@ -1622,14 +1626,14 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
               onTap: () { Navigator.pop(ctx); _showVideoInfo(); },
             ),
             ListTile(
-              leading: const Icon(Icons.cast_rounded, color: Colors.white70),
-              title: const Text('Cast', style: TextStyle(color: Colors.white)),
-              onTap: () { Navigator.pop(ctx); _toastCast(); },
+              leading: const Icon(Icons.share_rounded, color: Colors.white70),
+              title: const Text('Share Video', style: TextStyle(color: Colors.white)),
+              onTap: () { Navigator.pop(ctx); _shareCurrentVideo(); },
             ),
             ListTile(
-              leading: const Icon(Icons.audiotrack_rounded, color: Colors.white70),
-              title: const Text('Audio Track', style: TextStyle(color: Colors.white)),
-              onTap: () { Navigator.pop(ctx); _toastAudio(); },
+              leading: const Icon(Icons.graphic_eq_rounded, color: Colors.white70),
+              title: const Text('Audio & Sound Controls', style: TextStyle(color: Colors.white)),
+              onTap: () { Navigator.pop(ctx); _showAudioSoundSheet(); },
             ),
             ListTile(
               leading: const Icon(Icons.settings_rounded, color: Color(0xFF818CF8)),
@@ -1646,7 +1650,22 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   bool _isMuted = false;
   double _volumeBeforeMute = 1.0;
 
-  void _toastCast() => _toast('Cast not supported on this device');
+  Future<void> _shareCurrentVideo() async {
+    final path = _currentFile();
+    if (path == null || path.isEmpty) {
+      _toast('No video selected');
+      return;
+    }
+    try {
+      if (widget.attachmentUri == null && File(path).existsSync()) {
+        await Share.shareXFiles([XFile(path)], text: _currentTitle());
+      } else {
+        await Share.share('${_currentTitle()}\n$path');
+      }
+    } catch (_) {
+      _toast('Unable to share video on this device');
+    }
+  }
 
   Future<void> _toastCapture() async {
     if (_controller == null || !_controller!.value.isInitialized) return;
@@ -1689,7 +1708,88 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     }
   }
 
-  void _toastAudio() => _toast('Audio track not available');
+  Future<void> _showAudioSoundSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF141826),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Audio & Sound Controls',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    IconButton(
+                      icon: Icon(
+                        _isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                        color: const Color(0xFF38BDF8),
+                      ),
+                      onPressed: () {
+                        unawaited(_toastMute());
+                        setSheet(() {});
+                      },
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: (_isMuted ? 0.0 : _volume).clamp(0.0, 1.0),
+                        activeColor: const Color(0xFF818CF8),
+                        onChanged: (v) {
+                          setState(() {
+                            _isMuted = v <= 0.01;
+                            _volume = v;
+                          });
+                          final vol = (_volume * _maxVolume).round();
+                          _videoChannel.invokeMethod('setVolume', {'volume': vol});
+                          setSheet(() {});
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                if (widget.attachmentUri == null && _currentFile() != null) ...[
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.headphones_rounded, color: Color(0xFF10B981)),
+                    title: const Text('Play as Audio (Background)',
+                        style: TextStyle(color: Colors.white)),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _playCurrentAsAudio();
+                    },
+                  ),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.music_note_rounded, color: Color(0xFFF59E0B)),
+                    title: const Text('Extract Lossless Audio (.m4a)',
+                        style: TextStyle(color: Colors.white)),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _extractAudioFromCurrent();
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   void _showPlaylistSheet() {
     final list = widget.playlist;
@@ -1782,10 +1882,15 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _controller?.setPlaybackSpeed(savedSpeed);
     }
     final savedIntro = _resumeService.introSkipMsForVideo(path);
+    final savedSubPref = _resumeService.preferredSubtitlesForVideo(path);
     if (mounted) {
-      setState(() => _seriesIntroSkipMs = savedIntro);
+      setState(() {
+        _seriesIntroSkipMs = savedIntro;
+        if (savedSubPref != null) _subtitleOn = savedSubPref;
+      });
     } else {
       _seriesIntroSkipMs = savedIntro;
+      if (savedSubPref != null) _subtitleOn = savedSubPref;
     }
   }
 
@@ -1996,7 +2101,11 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     _subtitleIndex = SubtitleCueIndex.fromLines(parsed);
     _subtitlePath = subPath;
     _subtitleFileLabel = subPath.split('\\').last.split('/').last;
-    _subtitleOn = true;
+    final curPath = _currentFile();
+    final savedSubPref = (widget.attachmentUri == null && curPath != null)
+        ? _resumeService.preferredSubtitlesForVideo(curPath)
+        : null;
+    _subtitleOn = savedSubPref ?? true;
     _refreshActiveSubtitle();
     _syncSubtitleTimer();
     if (mounted) setState(() {});
@@ -2128,6 +2237,18 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     );
   }
 
+  void _setSubtitlesEnabled(bool enabled) {
+    setState(() => _subtitleOn = enabled);
+    _refreshActiveSubtitle();
+    _syncSubtitleTimer();
+    if (widget.attachmentUri == null) {
+      final path = _currentFile();
+      if (path != null && path.isNotEmpty) {
+        unawaited(_resumeService.setPreferredSubtitlesForVideo(path, enabled));
+      }
+    }
+  }
+
   void _showSubtitlePanel() {
     showModalBottomSheet(
       context: context,
@@ -2180,9 +2301,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                 groupValue: _subtitleOn,
                 activeColor: const Color(0xFF818CF8),
                 onChanged: (v) {
-                  setState(() => _subtitleOn = v ?? false);
-                  _refreshActiveSubtitle();
-                  _syncSubtitleTimer();
+                  _setSubtitlesEnabled(v ?? false);
                   setDlg(() {});
                 },
               ),
@@ -2194,9 +2313,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                   groupValue: _subtitleOn,
                   activeColor: const Color(0xFF818CF8),
                   onChanged: (v) {
-                    setState(() => _subtitleOn = v ?? false);
-                    _refreshActiveSubtitle();
-                    _syncSubtitleTimer();
+                    _setSubtitlesEnabled(v ?? false);
                     setDlg(() {});
                   },
                 ),
@@ -3405,6 +3522,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   bool _hidePrivateChanged = false;
   String _sortMode = 'name_az';
   bool _selectMode = false;
+  bool _isPullRefreshing = false;
   final Set<String> _selectedVideoPaths = {};
   List<String>? _customPlayQueue;
   final Map<String, String> _thumbCache = {};
@@ -3776,11 +3894,17 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     if (_page == 'more') return _buildMorePage();
     if (_page == 'settings') return Center(child: Text('Settings', style: TextStyle(color: _c.textPrimary)));
     if (_page == 'history') return Center(child: Text('History', style: TextStyle(color: _c.textPrimary)));
-    return RefreshIndicator(
-      onRefresh: () => _service.scanAllVideos(force: true),
-      color: const Color(0xFF818CF8),
-      child: _buildHomePage(),
-    );
+    return _buildHomePage();
+  }
+
+  Future<void> _handlePullRefresh() async {
+    if (_isPullRefreshing) return;
+    setState(() => _isPullRefreshing = true);
+    try {
+      await _service.scanAllVideos(force: true);
+    } finally {
+      if (mounted) setState(() => _isPullRefreshing = false);
+    }
   }
 
   Widget _buildFullPlayer() {
@@ -4159,7 +4283,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     final openFolder = _openVirtualFolderId != null ? _resolveOpenFolder() : null;
     return Column(
       children: [
-        if (_service.isScanning && _service.allVideos.isNotEmpty)
+        if (_service.isScanning && !_isPullRefreshing && _service.allVideos.isNotEmpty)
           const LinearProgressIndicator(
             minHeight: 2,
             color: Color(0xFF818CF8),
@@ -4288,7 +4412,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       return RefreshIndicator(
         color: _kAccent,
         backgroundColor: _kCard,
-        onRefresh: () async => await _service.scanAllVideos(force: true),
+        onRefresh: _handlePullRefresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
@@ -4312,7 +4436,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       return RefreshIndicator(
         color: _kAccent,
         backgroundColor: _kCard,
-        onRefresh: () async => await _service.scanAllVideos(force: true),
+        onRefresh: _handlePullRefresh,
         child: _renderVideosByDisplayMode(videos),
       );
     }
@@ -4321,7 +4445,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       return RefreshIndicator(
         color: _kAccent,
         backgroundColor: _kCard,
-        onRefresh: () async => await _service.scanAllVideos(force: true),
+        onRefresh: _handlePullRefresh,
         child: _renderVideosByDisplayMode(_sortedVideos),
       );
     }
@@ -4330,7 +4454,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     return RefreshIndicator(
       color: _kAccent,
       backgroundColor: _kCard,
-      onRefresh: () async => await _service.scanAllVideos(force: true),
+      onRefresh: _handlePullRefresh,
       child: _buildVirtualFolderList(folders),
     );
   }
@@ -5307,11 +5431,31 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     );
   }
 
+  void _launchInVideoAcquisition({
+    required String title,
+    String? episodeCode,
+    String? episodeName,
+    String? initialUrl,
+  }) {
+    final dlMgr = ref.read(downloadServiceProvider);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => InVideoAcquisitionSheet(
+        title: title,
+        episodeCode: episodeCode,
+        episodeName: episodeName,
+        initialUrl: initialUrl,
+        downloadService: dlMgr,
+      ),
+    );
+  }
+
   Future<void> _openWatchlistSheet() async {
     final wl = VideoWatchlistService.instance;
     final feedReg = VideoFeedRegistryService.instance;
     await Future.wait([wl.load(), feedReg.load()]);
-    final openCatalog = await OpenCinemaCatalogAdapter().fetchCatalog();
     if (!mounted) return;
 
     final profile = VideoTasteProfile.build(
@@ -5322,7 +5466,22 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       favoritePaths: _service.favorites.map((v) => v.filePath).toSet(),
     );
 
-    await showModalBottomSheet<void>(
+    final catalogService = TvMazeCatalogService();
+    final dlMgr = ref.read(downloadServiceProvider);
+    final discoverCtrl = TextEditingController();
+    final directUrlCtrl = TextEditingController();
+
+    final Map<String, SeriesEpisodeGapReport> reconciledMap = {};
+    List<TvMazeShowSummary> recommended = const [];
+    List<TvMazeShowSummary> searchResults = const [];
+    List<VideoCatalogItem> rssItems = const [];
+    bool loadingRecs = true;
+    bool loadingSearch = false;
+    bool loadingRss = false;
+    bool initializedLoads = false;
+
+    try {
+      await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _kCard,
       isScrollControlled: true,
@@ -5331,387 +5490,659 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       ),
       builder: (sheetCtx) => StatefulBuilder(
         builder: (sheetCtx, setSheetState) {
+          if (!initializedLoads) {
+            initializedLoads = true;
+            unawaited(() async {
+              final recs = await catalogService.fetchRecommendedShows(limit: 16);
+              if (sheetCtx.mounted) {
+                setSheetState(() {
+                  recommended = recs;
+                  loadingRecs = false;
+                });
+              }
+            }());
+            for (final s in profile.activeSeries.take(5)) {
+              unawaited(() async {
+                final guide = await catalogService.lookupShowGuide(s.displayName);
+                if (guide != null && sheetCtx.mounted) {
+                  final report = TvMazeCatalogService.reconcileEpisodes(
+                    localSeries: s,
+                    remoteShow: guide,
+                  );
+                  setSheetState(() => reconciledMap[s.seriesKey] = report);
+                }
+              }());
+            }
+            if (feedReg.feedUrls.isNotEmpty) {
+              loadingRss = true;
+              unawaited(() async {
+                final collected = <VideoCatalogItem>[];
+                for (final feedUrl in feedReg.feedUrls.take(4)) {
+                  try {
+                    final resp = await http.get(Uri.parse(feedUrl)).timeout(const Duration(seconds: 6));
+                    if (resp.statusCode == 200) {
+                      collected.addAll(
+                        RssVideoFeedParser.parseXml(
+                          resp.body,
+                          sourceName: Uri.tryParse(feedUrl)?.host ?? 'RSS',
+                        ).take(8),
+                      );
+                    }
+                  } catch (_) {}
+                }
+                if (sheetCtx.mounted) {
+                  setSheetState(() {
+                    rssItems = collected;
+                    loadingRss = false;
+                  });
+                }
+              }());
+            }
+          }
+
           final guard = wl.guardrails;
           final entries = wl.entries;
-          return DraggableScrollableSheet(
-            expand: false,
-            initialChildSize: 0.72,
-            minChildSize: 0.45,
-            maxChildSize: 0.92,
-            builder: (_, scrollCtrl) => ListView(
-              controller: scrollCtrl,
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.bookmarks_rounded, color: Color(0xFF38BDF8), size: 22),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Watchlist & Series Continuity',
-                        style: TextStyle(
-                          color: _c.textPrimary,
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    FilledButton.icon(
-                      onPressed: () async {
-                        await _promptAddWatchlistItem(sheetCtx, wl);
-                        if (sheetCtx.mounted) setSheetState(() {});
-                      },
-                      icon: const Icon(Icons.add_rounded, size: 16),
-                      label: const Text('Track'),
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        backgroundColor: _kAccent,
-                      ),
-                    ),
-                  ],
-                ),
-                if (profile.activeSeries.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Text(
-                    'Continue & Gaps (${profile.activeSeries.length} series)',
-                    style: TextStyle(
-                      color: _c.textSecondary,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  for (final series in profile.activeSeries.take(8))
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      decoration: BoxDecoration(
-                        color: _c.surfaceAlt,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: _c.divider, width: 0.7),
-                      ),
-                      child: Material(
-                        type: MaterialType.transparency,
-                        borderRadius: BorderRadius.circular(12),
-                        clipBehavior: Clip.antiAlias,
-                        child: ListTile(
-                          dense: true,
-                          title: Text(
-                            series.displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+          final activeList = searchResults.isNotEmpty ? searchResults : recommended;
+
+          return DefaultTabController(
+            length: 3,
+            child: DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.78,
+              minChildSize: 0.45,
+              maxChildSize: 0.94,
+              builder: (_, scrollCtrl) => Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 10, 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.explore_rounded, color: Color(0xFF38BDF8), size: 22),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Video Discover & Episodes',
                             style: TextStyle(
                               color: _c.textPrimary,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13.5,
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w700,
                             ),
-                          ),
-                          subtitle: Text(
-                            series.statusBadge.isNotEmpty
-                                ? series.statusBadge
-                                : '${series.totalEpisodes} episodes',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: _c.textMuted, fontSize: 11.5),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (series.missingEpisodeCodes.isNotEmpty &&
-                                  widget.onOpenInBrowser != null)
-                                IconButton(
-                                  icon: const Icon(Icons.travel_explore_rounded,
-                                      color: Color(0xFF34D399), size: 19),
-                                  tooltip: 'Find ${series.missingEpisodeCodes.first} in Browser',
-                                  onPressed: () {
-                                    final url = VideoPlayerWidget.buildGuidedBrowserSearchUrl(
-                                      series.displayName,
-                                      episodeCode: series.missingEpisodeCodes.first,
-                                    );
-                                    if (url.isEmpty) return;
-                                    Navigator.pop(sheetCtx);
-                                    widget.onOpenInBrowser!(url);
-                                  },
-                                ),
-                              if (series.missingEpisodeCodes.isNotEmpty &&
-                                  !wl.containsTitle(series.displayName))
-                                IconButton(
-                                  icon: const Icon(Icons.bookmark_add_outlined,
-                                      color: Color(0xFF38BDF8), size: 20),
-                                  tooltip: 'Track ${series.missingEpisodeCodes.first}',
-                                  onPressed: () async {
-                                    await wl.addEntry(
-                                      title: series.displayName,
-                                      kind: WatchlistItemKind.series,
-                                      nextExpectedEpisode: series.missingEpisodeCodes.first,
-                                    );
-                                    if (sheetCtx.mounted) setSheetState(() {});
-                                  },
-                                ),
-                              if (series.upNext != null)
-                                IconButton(
-                                  icon: Icon(Icons.play_circle_fill_rounded,
-                                      color: _kAccent, size: 24),
-                                  tooltip: 'Play ${series.upNext!.episodeCode}',
-                                  onPressed: () {
-                                    Navigator.pop(sheetCtx);
-                                    final eps = series.seasons
-                                        .expand((s) => s.episodes.map((e) => e.video))
-                                        .toList();
-                                    final idx = eps.indexWhere(
-                                      (v) => v.filePath == series.upNext!.video.filePath,
-                                    );
-                                    _playVideoFromList(eps, idx >= 0 ? idx : 0);
-                                  },
-                                ),
-                            ],
                           ),
                         ),
-                      ),
-                    ),
-                ],
-                const SizedBox(height: 12),
-                Text(
-                  'My Watchlist (${entries.length})',
-                  style: TextStyle(
-                    color: _c.textSecondary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                if (entries.isEmpty)
-                  Text(
-                    'No tracked series, movies, or anthologies yet. Tap Track to add one or bookmark missing episodes above.',
-                    style: TextStyle(color: _c.textMuted, fontSize: 12),
-                  )
-                else
-                  for (final entry in entries)
-                    ListTile(
-                      dense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      leading: Icon(
-                        entry.kind == WatchlistItemKind.movie
-                            ? Icons.movie_outlined
-                            : (entry.kind == WatchlistItemKind.anthology
-                                ? Icons.collections_bookmark_outlined
-                                : Icons.tv_rounded),
-                        color: const Color(0xFF38BDF8),
-                        size: 20,
-                      ),
-                      title: Text(
-                        entry.title,
-                        style: TextStyle(color: _c.textPrimary, fontSize: 13.5),
-                      ),
-                      subtitle: Text(
-                        '${entry.kind.label}${entry.nextExpectedEpisode != null ? ' • Next: ${entry.nextExpectedEpisode}' : ''}',
-                        style: TextStyle(color: _c.textMuted, fontSize: 11.5),
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (widget.onOpenInBrowser != null &&
-                              !TvMazeCatalogService.isBlockedQuery(entry.title))
-                            IconButton(
-                              icon: const Icon(Icons.travel_explore_rounded,
-                                  color: Color(0xFF34D399), size: 19),
-                              tooltip: 'Find in Browser',
-                              onPressed: () {
-                                final url = VideoPlayerWidget.buildGuidedBrowserSearchUrl(
-                                  entry.title,
-                                  episodeCode: entry.nextExpectedEpisode,
-                                );
-                                if (url.isEmpty) return;
-                                Navigator.pop(sheetCtx);
-                                widget.onOpenInBrowser!(url);
-                              },
-                            ),
-                          if (entry.kind == WatchlistItemKind.series)
-                            IconButton(
-                              icon: const Icon(Icons.live_tv_rounded,
-                                  color: Color(0xFF38BDF8), size: 19),
-                              tooltip: 'Check upcoming episode',
-                              onPressed: () => _checkUpcomingTvMazeEpisode(
-                                entry.title,
-                                watchlist: wl,
-                                onUpdated: () {
-                                  if (sheetCtx.mounted) setSheetState(() {});
-                                },
-                              ),
-                            ),
-                          IconButton(
-                            icon: Icon(Icons.delete_outline_rounded,
-                                color: _c.textMuted, size: 19),
-                            onPressed: () async {
-                              await wl.removeEntry(entry.id);
-                              if (sheetCtx.mounted) setSheetState(() {});
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                const Divider(height: 24),
-                Text(
-                  'Auto-Download Guardrails',
-                  style: TextStyle(
-                    color: _c.textSecondary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('Wi-Fi only', style: TextStyle(color: _c.textPrimary, fontSize: 13)),
-                  value: guard.wifiOnly,
-                  activeColor: _kAccent,
-                  onChanged: (v) async {
-                    await wl.updateGuardrails(guard.copyWith(wifiOnly: v));
-                    if (sheetCtx.mounted) setSheetState(() {});
-                  },
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('Charging only', style: TextStyle(color: _c.textPrimary, fontSize: 13)),
-                  value: guard.chargingOnly,
-                  activeColor: _kAccent,
-                  onChanged: (v) async {
-                    await wl.updateGuardrails(guard.copyWith(chargingOnly: v));
-                    if (sheetCtx.mounted) setSheetState(() {});
-                  },
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('Auto-archive watched → Trash',
-                      style: TextStyle(color: _c.textPrimary, fontSize: 13)),
-                  value: guard.autoArchiveWatchedToTrash,
-                  activeColor: _kAccent,
-                  onChanged: (v) async {
-                    await wl.updateGuardrails(guard.copyWith(autoArchiveWatchedToTrash: v));
-                    if (sheetCtx.mounted) setSheetState(() {});
-                  },
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Rolling buffer (${guard.keepNextUnwatched} unwatched)',
-                        style: TextStyle(color: _c.textPrimary, fontSize: 13),
-                      ),
-                    ),
-                    Wrap(
-                      spacing: 6,
-                      children: [1, 3, 5].map((n) {
-                        final selected = guard.keepNextUnwatched == n;
-                        return ChoiceChip(
-                          label: Text('$n'),
-                          selected: selected,
-                          onSelected: (_) async {
-                            await wl.updateGuardrails(guard.copyWith(keepNextUnwatched: n));
-                            if (sheetCtx.mounted) setSheetState(() {});
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-                const Divider(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Open Cinema & RSS Feeds',
-                        style: TextStyle(
-                          color: _c.textSecondary,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () async {
-                        await _promptAddRssFeed(sheetCtx, feedReg);
-                        if (sheetCtx.mounted) setSheetState(() {});
-                      },
-                      icon: const Icon(Icons.rss_feed_rounded, size: 16),
-                      label: const Text('Add RSS'),
-                    ),
-                  ],
-                ),
-                for (final item in openCatalog.take(4))
-                  ListTile(
-                    dense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    leading: const Icon(Icons.public_rounded, color: Color(0xFF10B981), size: 19),
-                    title: Text(
-                      item.title,
-                      style: TextStyle(color: _c.textPrimary, fontSize: 13),
-                    ),
-                    subtitle: Text(
-                      '${item.sourceName} • ${item.licenseLabel}${item.year != null ? ' • ${item.year}' : ''}',
-                      style: TextStyle(color: _c.textMuted, fontSize: 11.5),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (widget.onOpenInBrowser != null &&
-                            (item.url.startsWith('https://') ||
-                                item.url.startsWith('http://')))
-                          IconButton(
-                            icon: const Icon(Icons.open_in_browser_rounded,
-                                color: Color(0xFF34D399), size: 19),
-                            tooltip: 'Open in Browser',
-                            onPressed: () {
-                              Navigator.pop(sheetCtx);
-                              widget.onOpenInBrowser!(item.url);
-                            },
-                          ),
-                        IconButton(
-                          icon: Icon(
-                            wl.containsTitle(item.title)
-                                ? Icons.bookmark_added_rounded
-                                : Icons.bookmark_add_outlined,
-                            color: const Color(0xFF38BDF8),
-                            size: 20,
-                          ),
+                        FilledButton.icon(
                           onPressed: () async {
-                            await wl.addEntry(
-                              title: item.title,
-                              kind: item.kind,
-                              sourceHint: item.url,
-                            );
+                            await _promptAddWatchlistItem(sheetCtx, wl);
                             if (sheetCtx.mounted) setSheetState(() {});
                           },
+                          icon: const Icon(Icons.add_rounded, size: 16),
+                          label: const Text('Track'),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor: _kAccent,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                for (final feedUrl in feedReg.feedUrls)
-                  ListTile(
-                    dense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    leading: const Icon(Icons.rss_feed_rounded, color: Color(0xFFF59E0B), size: 18),
-                    title: Text(
-                      feedUrl,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: _c.textPrimary, fontSize: 12.5),
-                    ),
-                    trailing: IconButton(
-                      icon: Icon(Icons.close_rounded, color: _c.textMuted, size: 18),
-                      onPressed: () async {
-                        await feedReg.removeFeedUrl(feedUrl);
-                        if (sheetCtx.mounted) setSheetState(() {});
-                      },
+                  TabBar(
+                    labelColor: _kAccent,
+                    unselectedLabelColor: _c.textMuted,
+                    indicatorColor: _kAccent,
+                    tabs: [
+                      Tab(text: 'Episodes (${profile.activeSeries.length})'),
+                      const Tab(text: 'Discover'),
+                      const Tab(text: 'Downloads'),
+                    ],
+                  ),
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        // Tab 1: Missing & Next Episodes + Watchlist
+                        ListView(
+                          controller: scrollCtrl,
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                          children: [
+                            if (profile.activeSeries.isEmpty)
+                              Text(
+                                'No local episodic series detected yet. Use Discover or Track to queue upcoming series.',
+                                style: TextStyle(color: _c.textMuted, fontSize: 12.5),
+                              ),
+                            for (final series in profile.activeSeries) ...[
+                              () {
+                                final report = reconciledMap[series.seriesKey];
+                                final nextEp = report?.nextAiredToDownload.isNotEmpty == true
+                                    ? report!.nextAiredToDownload.first.episodeCode
+                                    : series.nextEpisodeToGet;
+                                final nextEpName = report?.nextAiredToDownload.isNotEmpty == true
+                                    ? report!.nextAiredToDownload.first.name
+                                    : null;
+                                final missingList = report != null
+                                    ? report.missingEarlierAired.map((e) => e.episodeCode).toList()
+                                    : series.missingEpisodeCodes;
+                                final upcoming = report?.nextUpcoming;
+
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: _c.surfaceAlt,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(color: _c.divider, width: 0.7),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              series.displayName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: _c.textPrimary,
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                          ),
+                                          if (series.upNext != null)
+                                            IconButton(
+                                              icon: Icon(Icons.play_circle_fill_rounded,
+                                                  color: _kAccent, size: 22),
+                                              tooltip: 'Play ${series.upNext!.episodeCode}',
+                                              onPressed: () {
+                                                Navigator.pop(sheetCtx);
+                                                final eps = series.seasons
+                                                    .expand((s) => s.episodes.map((e) => e.video))
+                                                    .toList();
+                                                final idx = eps.indexWhere(
+                                                  (v) => v.filePath == series.upNext!.video.filePath,
+                                                );
+                                                _playVideoFromList(eps, idx >= 0 ? idx : 0);
+                                              },
+                                            ),
+                                        ],
+                                      ),
+                                      Text(
+                                        'Owned: ${series.totalEpisodes} • Latest: S${series.highestSeason.toString().padLeft(2, '0')}E${series.highestEpisodeInLatestSeason.toString().padLeft(2, '0')}',
+                                        style: TextStyle(color: _c.textMuted, fontSize: 11.5),
+                                      ),
+                                      if (upcoming != null) ...[
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          'Upcoming: ${upcoming.episodeCode}${upcoming.airdate != null ? ' • Airs ${upcoming.airdate}' : ''}',
+                                          style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5),
+                                        ),
+                                      ],
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        children: [
+                                          FilledButton.icon(
+                                            style: FilledButton.styleFrom(
+                                              visualDensity: VisualDensity.compact,
+                                              backgroundColor: const Color(0xFF10B981),
+                                              foregroundColor: Colors.black,
+                                            ),
+                                            icon: const Icon(Icons.download_rounded, size: 15),
+                                            label: Text('Get $nextEp'),
+                                            onPressed: () => _launchInVideoAcquisition(
+                                              title: series.displayName,
+                                              episodeCode: nextEp,
+                                              episodeName: nextEpName,
+                                            ),
+                                          ),
+                                          if (missingList.isNotEmpty)
+                                            OutlinedButton.icon(
+                                              style: OutlinedButton.styleFrom(
+                                                visualDensity: VisualDensity.compact,
+                                              ),
+                                              icon: const Icon(Icons.playlist_add_check_rounded, size: 15),
+                                              label: Text('Missing: ${missingList.first}${missingList.length > 1 ? ' (+${missingList.length - 1})' : ''}'),
+                                              onPressed: () => _launchInVideoAcquisition(
+                                                title: series.displayName,
+                                                episodeCode: missingList.first,
+                                              ),
+                                            ),
+                                          if (!wl.containsTitle(series.displayName))
+                                            IconButton(
+                                              icon: const Icon(Icons.bookmark_add_outlined,
+                                                  color: Color(0xFF38BDF8), size: 20),
+                                              tooltip: 'Track $nextEp',
+                                              onPressed: () async {
+                                                await wl.addEntry(
+                                                  title: series.displayName,
+                                                  kind: WatchlistItemKind.series,
+                                                  nextExpectedEpisode: nextEp,
+                                                );
+                                                if (sheetCtx.mounted) setSheetState(() {});
+                                              },
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }(),
+                            ],
+                            const Divider(height: 22),
+                            Text(
+                              'My Watchlist (${entries.length})',
+                              style: TextStyle(
+                                color: _c.textSecondary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            if (entries.isEmpty)
+                              Text(
+                                'No tracked series, movies, or anthologies yet.',
+                                style: TextStyle(color: _c.textMuted, fontSize: 12),
+                              )
+                            else
+                              for (final entry in entries)
+                                ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(
+                                    entry.kind == WatchlistItemKind.movie
+                                        ? Icons.movie_outlined
+                                        : (entry.kind == WatchlistItemKind.anthology
+                                            ? Icons.collections_bookmark_outlined
+                                            : Icons.tv_rounded),
+                                    color: const Color(0xFF38BDF8),
+                                    size: 20,
+                                  ),
+                                  title: Text(entry.title,
+                                      style: TextStyle(color: _c.textPrimary, fontSize: 13.5)),
+                                  subtitle: Text(
+                                    '${entry.kind.label}${entry.nextExpectedEpisode != null ? ' • Need: ${entry.nextExpectedEpisode}' : ''}',
+                                    style: TextStyle(color: _c.textMuted, fontSize: 11.5),
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        icon: const Icon(Icons.download_rounded,
+                                            color: Color(0xFF34D399), size: 19),
+                                        tooltip: 'Get in Video Tool',
+                                        onPressed: () => _launchInVideoAcquisition(
+                                          title: entry.title,
+                                          episodeCode: entry.nextExpectedEpisode,
+                                        ),
+                                      ),
+                                      if (entry.kind == WatchlistItemKind.series)
+                                        IconButton(
+                                          icon: const Icon(Icons.live_tv_rounded,
+                                              color: Color(0xFF38BDF8), size: 19),
+                                          tooltip: 'Check upcoming episode',
+                                          onPressed: () => _checkUpcomingTvMazeEpisode(
+                                            entry.title,
+                                            watchlist: wl,
+                                            onUpdated: () {
+                                              if (sheetCtx.mounted) setSheetState(() {});
+                                            },
+                                          ),
+                                        ),
+                                      IconButton(
+                                        icon: Icon(Icons.delete_outline_rounded,
+                                            color: _c.textMuted, size: 19),
+                                        onPressed: () async {
+                                          await wl.removeEntry(entry.id);
+                                          if (sheetCtx.mounted) setSheetState(() {});
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                          ],
+                        ),
+                        // Tab 2: Live Discover Search & Recommendations
+                        ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: discoverCtrl,
+                                    style: TextStyle(color: _c.textPrimary, fontSize: 13),
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      hintText: 'Search series, anthologies, movies…',
+                                      prefixIcon: Icon(Icons.search_rounded, size: 18),
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    onSubmitted: (q) async {
+                                      setSheetState(() => loadingSearch = true);
+                                      final found = await catalogService.searchShows(q);
+                                      if (!sheetCtx.mounted) return;
+                                      setSheetState(() {
+                                        searchResults = found;
+                                        loadingSearch = false;
+                                      });
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton(
+                                  onPressed: () async {
+                                    setSheetState(() => loadingSearch = true);
+                                    final found = await catalogService.searchShows(discoverCtrl.text);
+                                    if (!sheetCtx.mounted) return;
+                                    setSheetState(() {
+                                      searchResults = found;
+                                      loadingSearch = false;
+                                    });
+                                  },
+                                  child: const Text('Find'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            if (loadingSearch || loadingRecs)
+                              const Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Center(child: CircularProgressIndicator()),
+                              )
+                            else if (activeList.isEmpty)
+                              Text(
+                                'Offline or no results matched. Search or connect to Wi-Fi to browse series.',
+                                style: TextStyle(color: _c.textMuted, fontSize: 12.5),
+                              )
+                            else
+                              for (final show in activeList)
+                                Card(
+                                  color: _c.surfaceAlt,
+                                  margin: const EdgeInsets.only(bottom: 8),
+                                  child: ListTile(
+                                    leading: (show.posterUrl != null)
+                                        ? ClipRRect(
+                                            borderRadius: BorderRadius.circular(6),
+                                            child: Image.network(
+                                              show.posterUrl!,
+                                              width: 42,
+                                              height: 60,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, __, ___) =>
+                                                  const Icon(Icons.tv_rounded, size: 28),
+                                            ),
+                                          )
+                                        : const Icon(Icons.tv_rounded, color: Color(0xFF38BDF8)),
+                                    title: Text(
+                                      show.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: _c.textPrimary,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      [
+                                        if (show.rating != null) '★ ${show.rating!.toStringAsFixed(1)}',
+                                        if (show.premieredYear != null) '${show.premieredYear}',
+                                        if (show.genres.isNotEmpty) show.genres.take(2).join(', '),
+                                      ].join(' • '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: _c.textMuted, fontSize: 11.5),
+                                    ),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        FilledButton.tonal(
+                                          style: FilledButton.styleFrom(
+                                            visualDensity: VisualDensity.compact,
+                                          ),
+                                          onPressed: () => _launchInVideoAcquisition(title: show.name),
+                                          child: const Text('Get'),
+                                        ),
+                                        IconButton(
+                                          icon: Icon(
+                                            wl.containsTitle(show.name)
+                                                ? Icons.bookmark_added_rounded
+                                                : Icons.bookmark_add_outlined,
+                                            color: const Color(0xFF38BDF8),
+                                            size: 20,
+                                          ),
+                                          onPressed: () async {
+                                            await wl.addEntry(
+                                              title: show.name,
+                                              kind: WatchlistItemKind.series,
+                                              sourceHint: show.officialSite,
+                                            );
+                                            if (sheetCtx.mounted) setSheetState(() {});
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                          ],
+                        ),
+                        // Tab 3: In-Video Downloads, RSS Feeds & Guardrails
+                        ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                          children: [
+                            if (dlMgr != null)
+                              ListenableBuilder(
+                                listenable: dlMgr,
+                                builder: (_, __) {
+                                  final vDls = dlMgr.downloads
+                                      .where((d) =>
+                                          d.filename.toLowerCase().endsWith('.mp4') ||
+                                          d.filename.toLowerCase().endsWith('.mkv') ||
+                                          d.filename.toLowerCase().endsWith('.webm') ||
+                                          d.state == DownloadState.downloading ||
+                                          d.state == DownloadState.queued)
+                                      .take(5)
+                                      .toList();
+                                  if (vDls.isEmpty) {
+                                    return Text(
+                                      'No active video downloads yet.',
+                                      style: TextStyle(color: _c.textMuted, fontSize: 12),
+                                    );
+                                  }
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Video Downloads (${vDls.length})',
+                                        style: TextStyle(
+                                          color: _c.textSecondary,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      for (final d in vDls)
+                                        ListTile(
+                                          dense: true,
+                                          contentPadding: EdgeInsets.zero,
+                                          title: Text(d.filename,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(color: _c.textPrimary, fontSize: 12.5)),
+                                          subtitle: Text(
+                                            d.state == DownloadState.completed
+                                                ? 'Completed'
+                                                : '${d.state.name} • ${(d.progress * 100).round()}%',
+                                            style: TextStyle(color: _c.textMuted, fontSize: 11),
+                                          ),
+                                          trailing: d.state == DownloadState.completed && d.savePath != null
+                                              ? IconButton(
+                                                  icon: Icon(Icons.play_arrow_rounded, color: _kAccent),
+                                                  onPressed: () {
+                                                    Navigator.pop(sheetCtx);
+                                                    final path = d.savePath!;
+                                                    final match = _service.allVideos
+                                                        .where((v) => v.filePath == path)
+                                                        .firstOrNull;
+                                                    final f = File(path);
+                                                    final info = match ??
+                                                        VideoFileInfo(
+                                                          id: path.hashCode,
+                                                          filePath: path,
+                                                          fileName: d.filename,
+                                                          folder: f.parent.path,
+                                                          fileSize: f.existsSync()
+                                                              ? f.lengthSync()
+                                                              : 0,
+                                                        );
+                                                    if (match == null) {
+                                                      unawaited(_service.scanAllVideos(force: true));
+                                                    }
+                                                    _playVideoFromList([info], 0);
+                                                  },
+                                                )
+                                              : null,
+                                        ),
+                                      const Divider(height: 18),
+                                    ],
+                                  );
+                                },
+                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: directUrlCtrl,
+                                    style: TextStyle(color: _c.textPrimary, fontSize: 12.5),
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      hintText: 'Direct video URL (https://.../ep.mp4)',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton(
+                                  onPressed: () {
+                                    final u = directUrlCtrl.text.trim();
+                                    if (!u.startsWith('http://') && !u.startsWith('https://')) {
+                                      _toast('Enter a valid http:// or https:// video URL');
+                                      return;
+                                    }
+                                    _launchInVideoAcquisition(
+                                      title: Uri.tryParse(u)?.pathSegments.lastOrNull ?? 'Video',
+                                      initialUrl: u,
+                                    );
+                                    directUrlCtrl.clear();
+                                  },
+                                  child: const Text('Get'),
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 22),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'RSS / Video Podcast Feeds (${feedReg.feedUrls.length})',
+                                    style: TextStyle(
+                                      color: _c.textSecondary,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () async {
+                                    await _promptAddRssFeed(sheetCtx, feedReg);
+                                    if (sheetCtx.mounted) setSheetState(() {});
+                                  },
+                                  icon: const Icon(Icons.rss_feed_rounded, size: 16),
+                                  label: const Text('Add RSS'),
+                                ),
+                              ],
+                            ),
+                            if (loadingRss)
+                              const LinearProgressIndicator(minHeight: 2),
+                            for (final ep in rssItems)
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.podcasts_rounded, color: Color(0xFFF59E0B), size: 18),
+                                title: Text(ep.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: _c.textPrimary, fontSize: 12.5)),
+                                subtitle: Text(ep.sourceName,
+                                    style: TextStyle(color: _c.textMuted, fontSize: 11)),
+                                trailing: FilledButton.tonal(
+                                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                                  onPressed: () => _launchInVideoAcquisition(
+                                    title: ep.title,
+                                    initialUrl: ep.url,
+                                  ),
+                                  child: const Text('Get'),
+                                ),
+                              ),
+                            const Divider(height: 22),
+                            Text(
+                              'Auto-Download Guardrails',
+                              style: TextStyle(
+                                color: _c.textSecondary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            SwitchListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('Wi-Fi only', style: TextStyle(color: _c.textPrimary, fontSize: 13)),
+                              value: guard.wifiOnly,
+                              activeColor: _kAccent,
+                              onChanged: (v) async {
+                                await wl.updateGuardrails(guard.copyWith(wifiOnly: v));
+                                if (sheetCtx.mounted) setSheetState(() {});
+                              },
+                            ),
+                            SwitchListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('Charging only', style: TextStyle(color: _c.textPrimary, fontSize: 13)),
+                              value: guard.chargingOnly,
+                              activeColor: _kAccent,
+                              onChanged: (v) async {
+                                await wl.updateGuardrails(guard.copyWith(chargingOnly: v));
+                                if (sheetCtx.mounted) setSheetState(() {});
+                              },
+                            ),
+                            SwitchListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('Auto-archive watched → Trash',
+                                  style: TextStyle(color: _c.textPrimary, fontSize: 13)),
+                              value: guard.autoArchiveWatchedToTrash,
+                              activeColor: _kAccent,
+                              onChanged: (v) async {
+                                await wl.updateGuardrails(guard.copyWith(autoArchiveWatchedToTrash: v));
+                                if (sheetCtx.mounted) setSheetState(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
           );
         },
       ),
     );
+    } finally {
+      catalogService.close();
+      discoverCtrl.dispose();
+      directUrlCtrl.dispose();
+    }
   }
 
   Future<void> _promptAddRssFeed(

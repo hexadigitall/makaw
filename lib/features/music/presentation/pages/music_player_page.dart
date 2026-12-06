@@ -10,6 +10,7 @@ import 'package:palette_generator/palette_generator.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../data/services/music_player_service.dart';
+import '../../application/audio_tag_editor_service.dart';
 import '../../application/music_smart_mixes.dart';
 import '../../../documents/data/services/file_action_service.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
@@ -45,6 +46,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   final TextEditingController _searchCtrl = TextEditingController();
   final Set<int> _selectedIds = {};
   bool _selectMode = false;
+  bool _isPullRefreshing = false;
   bool _isSearchPage = false;
   bool _showLyrics = false;
   bool _driveMode = false;
@@ -716,7 +718,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       return RefreshIndicator(
         color: _c.accent,
         backgroundColor: _c.surface,
-        onRefresh: () async => await _service.scanAllSongs(force: true),
+        onRefresh: _handlePullRefresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
@@ -744,7 +746,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       child: RefreshIndicator(
         color: _c.accent,
         backgroundColor: _c.surface,
-        onRefresh: () async => await _service.scanAllSongs(force: true),
+        onRefresh: _handlePullRefresh,
         child: ListView.builder(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.only(bottom: 8),
@@ -760,7 +762,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         children: [
           Column(
             children: [
-              if (_service.isScanning && songs.isNotEmpty)
+              if (_service.isScanning && !_isPullRefreshing && songs.isNotEmpty)
                 const LinearProgressIndicator(
                   minHeight: 2,
                   color: Color(0xFF818CF8),
@@ -798,7 +800,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
 
     return Column(
       children: [
-        if (_service.isScanning && songs.isNotEmpty)
+        if (_service.isScanning && !_isPullRefreshing && songs.isNotEmpty)
           const LinearProgressIndicator(
             minHeight: 2,
             color: Color(0xFF818CF8),
@@ -995,34 +997,72 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       for (final s in sel) _service.addToQueue(s);
       setState(() { _selectMode = false; _selectedIds.clear(); });
     } else if (v == 'add_playlist') {
-      if (sel.isNotEmpty) _addToPlaylistSheet(sel.first.id);
+      if (sel.isNotEmpty) _addToPlaylistSheet(sel.map((s) => s.id).toList());
       setState(() { _selectMode = false; _selectedIds.clear(); });
     }
   }
 
+  Future<void> _handlePullRefresh() async {
+    if (_isPullRefreshing) return;
+    setState(() => _isPullRefreshing = true);
+    try {
+      await _service.scanAllSongs(force: true);
+    } finally {
+      if (mounted) setState(() => _isPullRefreshing = false);
+    }
+  }
+
   void _deleteSelected(List<SongInfo> songs) {
+    final targets = songs.where((s) => _selectedIds.contains(s.id)).toList();
+    if (targets.isEmpty) return;
     showDialog(
       context: context,
       builder: (ctx) {
         final dc = MakawColors.of(ctx);
         return AlertDialog(
           backgroundColor: dc.popupBg,
-          title: Text('Delete selected files?', style: TextStyle(color: dc.textPrimary)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () {
-              for (final s in songs.where((s) => _selectedIds.contains(s.id))) {
-                try { File(s.filePath).deleteSync(); } catch (_) {}
-              }
-              _service.scanAllSongs(force: true);
-              setState(() { _selectedIds.clear(); _selectMode = false; });
-              Navigator.pop(ctx);
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+          title: Text(
+            'Remove ${targets.length} selected track${targets.length == 1 ? '' : 's'}?',
+            style: TextStyle(color: dc.textPrimary),
           ),
-        ],
-      );
+          content: Text(
+            'Move selected audio files to Makaw Trash (recoverable) or delete permanently from device storage?',
+            style: TextStyle(color: dc.textSecondary, fontSize: 13),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                final res = await FileActionService.deleteItems(
+                  targets.map((s) => s.filePath).toList(),
+                  permanent: true,
+                  originWorkspace: 'music',
+                );
+                if (!mounted) return;
+                setState(() { _selectedIds.clear(); _selectMode = false; });
+                _toast(res.summaryMessage);
+                await _service.scanAllSongs(force: true);
+              },
+              child: const Text('Delete Forever', style: TextStyle(color: Colors.redAccent)),
+            ),
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                final res = await FileActionService.deleteItems(
+                  targets.map((s) => s.filePath).toList(),
+                  permanent: false,
+                  originWorkspace: 'music',
+                );
+                if (!mounted) return;
+                setState(() { _selectedIds.clear(); _selectMode = false; });
+                _toast(res.summaryMessage);
+                await _service.scanAllSongs(force: true);
+              },
+              child: Text('Move to Trash', style: TextStyle(color: dc.accent, fontWeight: FontWeight.w700)),
+            ),
+          ],
+        );
       },
     );
   }
@@ -1263,7 +1303,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         if (v == 'play') _service.playSongInfo(song);
         else if (v == 'play_next') _service.playNext(song);
         else if (v == 'add_queue') _service.addToQueue(song);
-        else if (v == 'add_playlist') _addToPlaylistSheet(song.id);
+        else if (v == 'add_playlist') _addToPlaylistSheet([song.id]);
+        else if (v == 'edit_tags') _showEditTagsDialog(song);
+        else if (v == 'rename') _renameDialog(song);
         else if (v == 'copy') _copyOrMoveSong(song, move: false);
         else if (v == 'move') _copyOrMoveSong(song, move: true);
         else if (v == 'share') _shareSong(song);
@@ -1274,12 +1316,100 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         const PopupMenuItem(value: 'play_next', child: Text('Play Next')),
         const PopupMenuItem(value: 'add_queue', child: Text('Add to Queue')),
         const PopupMenuItem(value: 'add_playlist', child: Text('Add to Playlist')),
+        const PopupMenuItem(value: 'edit_tags', child: Text('Edit Tags')),
+        const PopupMenuItem(value: 'rename', child: Text('Rename File')),
         const PopupMenuItem(value: 'copy', child: Text('Copy to…')),
         const PopupMenuItem(value: 'move', child: Text('Move to…')),
         const PopupMenuItem(value: 'share', child: Text('Share')),
         const PopupMenuItem(value: 'delete', child: Text('Move to Trash / Delete', style: TextStyle(color: Colors.redAccent))),
       ],
     );
+  }
+
+  Future<void> _showEditTagsDialog(SongInfo song) async {
+    final saved = _service.tagOverrideForSong(song.filePath) ??
+        AudioTagEditorService.readMp3Id3Tags(File(song.filePath));
+    final titleCtrl = TextEditingController(
+      text: (saved?.title.isNotEmpty == true) ? saved!.title : song.displayTitle,
+    );
+    final artistCtrl = TextEditingController(
+      text: (saved?.artist.isNotEmpty == true) ? saved!.artist : song.artist,
+    );
+    final albumCtrl = TextEditingController(
+      text: (saved?.album.isNotEmpty == true) ? saved!.album : song.album,
+    );
+    final yearCtrl = TextEditingController(text: saved?.year ?? '');
+    final genreCtrl = TextEditingController(text: saved?.genre ?? '');
+    final trackCtrl = TextEditingController(text: saved?.trackNumber ?? '');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: _c.surface,
+        title: Text('Edit Track Metadata', style: TextStyle(color: _c.textPrimary, fontSize: 16)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: const InputDecoration(labelText: 'Title'),
+              ),
+              TextField(
+                controller: artistCtrl,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: const InputDecoration(labelText: 'Artist'),
+              ),
+              TextField(
+                controller: albumCtrl,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: const InputDecoration(labelText: 'Album'),
+              ),
+              TextField(
+                controller: yearCtrl,
+                keyboardType: TextInputType.number,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: const InputDecoration(labelText: 'Year'),
+              ),
+              TextField(
+                controller: genreCtrl,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: const InputDecoration(labelText: 'Genre'),
+              ),
+              TextField(
+                controller: trackCtrl,
+                keyboardType: TextInputType.number,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: const InputDecoration(labelText: 'Track #'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: Text('Cancel', style: TextStyle(color: _c.textMuted)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Save Tags'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final updated = await _service.updateSongTags(
+      song,
+      title: titleCtrl.text,
+      artist: artistCtrl.text,
+      album: albumCtrl.text,
+      year: yearCtrl.text,
+      genre: genreCtrl.text,
+      trackNumber: trackCtrl.text,
+    );
+    if (!mounted) return;
+    _toast(updated != null ? 'Updated metadata for ${updated.displayTitle}' : 'Unable to edit protected track');
   }
 
   Future<void> _shareSong(SongInfo song) async {
@@ -1631,7 +1761,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     );
   }
 
-  void _newPlaylistDialog({int? songId}) {
+  void _newPlaylistDialog({List<int> songIds = const []}) {
     final ctrl = TextEditingController();
     showDialog(
       context: context,
@@ -1656,9 +1786,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               onPressed: () {
                 final name = ctrl.text.trim();
                 if (name.isNotEmpty) {
-                  if (songId != null && songId > 0) {
-                    _service.addToPlaylist(name, songId);
-                    _toast('Created "$name" and added song');
+                  final validIds = songIds.where((id) => id > 0).toList();
+                  if (validIds.isNotEmpty) {
+                    for (final id in validIds) {
+                      _service.addToPlaylist(name, id);
+                    }
+                    _toast('Created "$name" and added ${validIds.length} track${validIds.length == 1 ? '' : 's'}');
                   } else {
                     _service.addToPlaylist(name, -1);
                     _toast('Created playlist "$name"');
@@ -2829,8 +2962,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   }
 
   void _npMenu(String v, SongInfo song) {
-    if (v == 'add_playlist') _addToPlaylistSheet(song.id);
-    else if (v == 'tag_editor') _tagEditorDialog(song);
+    if (v == 'add_playlist') _addToPlaylistSheet([song.id]);
+    else if (v == 'tag_editor') _showEditTagsDialog(song);
     else if (v == 'edit_lyrics') _openLyricsCreator();
     else if (v == 'lyrics_folder') _openMakawLyricsFolder();
     else if (v == 'rename') _renameDialog(song);
@@ -2845,42 +2978,44 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   }
 
   void _renameDialog(SongInfo song) {
-    final ctrl = TextEditingController(text: song.fileName);
+    final ctrl = TextEditingController(text: p.basenameWithoutExtension(song.filePath));
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Rename', style: TextStyle(color: Colors.white)),
+        backgroundColor: _c.surface,
+        title: Text('Rename Track File', style: TextStyle(color: _c.textPrimary)),
         content: TextField(
-          controller: ctrl, autofocus: true, style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-            hintText: 'New name', hintStyle: TextStyle(color: Color(0xFF94A3B8)),
-            enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2A2A4E))),
-            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF818CF8))),
+          controller: ctrl,
+          autofocus: true,
+          style: TextStyle(color: _c.textPrimary),
+          decoration: InputDecoration(
+            hintText: 'New filename',
+            hintStyle: TextStyle(color: _c.textMuted),
           ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () {
-              if (ctrl.text.isNotEmpty) {
-                try {
-                  final dir = song.filePath.substring(0, song.filePath.lastIndexOf(Platform.pathSeparator));
-                  final ext = song.filePath.split('.').last;
-                  File(song.filePath).renameSync('$dir${Platform.pathSeparator}${ctrl.text}.$ext');
-                  _service.scanAllSongs();
-                } catch (_) {}
-                Navigator.pop(ctx);
-              }
+          FilledButton(
+            onPressed: () async {
+              final nextName = ctrl.text.trim();
+              if (nextName.isEmpty) return;
+              Navigator.pop(ctx);
+              final renamed = await _service.renameSongFile(song, nextName);
+              if (!mounted) return;
+              _toast(
+                renamed != null
+                    ? 'Renamed to ${p.basename(renamed.filePath)}'
+                    : 'Could not rename track (invalid name or file already exists)',
+              );
             },
-            child: const Text('Rename', style: TextStyle(color: Color(0xFF818CF8))),
+            child: const Text('Rename'),
           ),
         ],
       ),
     );
   }
 
-  void _addToPlaylistSheet(int songId) {
+  void _addToPlaylistSheet(List<int> songIds) {
     showModalBottomSheet(
       context: context,
       backgroundColor: _c.popupBg,
@@ -2897,12 +3032,18 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 child: Padding(padding: const EdgeInsets.all(16),
                     child: Text('Add to Playlist', style: TextStyle(color: dc.textPrimary, fontSize: 16, fontWeight: FontWeight.bold))),
               ),
-              if (_service.favorites.every((s) => s.id != songId))
+              if (songIds.any((id) => _service.favorites.every((s) => s.id != id)))
                 SliverToBoxAdapter(
                   child: ListTile(
                     leading: Icon(Icons.favorite, color: dc.accent),
                     title: Text('Favourites', style: TextStyle(color: dc.textPrimary)),
-                    onTap: () { _service.toggleFavorite(songId); Navigator.pop(sheetCtx); _toast('Added to Favourites'); },
+                    onTap: () {
+                      for (final id in songIds) {
+                        if (!_service.isFavorite(id)) _service.toggleFavorite(id);
+                      }
+                      Navigator.pop(sheetCtx);
+                      _toast('Added to Favourites');
+                    },
                   ),
                 ),
               SliverList(
@@ -2912,7 +3053,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                     return ListTile(
                       leading: Icon(Icons.playlist_play, color: dc.accent),
                       title: Text(pl.name, style: TextStyle(color: dc.textPrimary)),
-                      onTap: () { _service.addToPlaylist(pl.name, songId); Navigator.pop(sheetCtx); _toast('Added to ${pl.name}'); },
+                      onTap: () {
+                        for (final id in songIds) {
+                          _service.addToPlaylist(pl.name, id);
+                        }
+                        Navigator.pop(sheetCtx);
+                        _toast('Added ${songIds.length} track${songIds.length == 1 ? '' : 's'} to ${pl.name}');
+                      },
                     );
                   },
                   childCount: _service.playlists.length,
@@ -2921,8 +3068,8 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               SliverToBoxAdapter(
                 child: ListTile(
                   leading: Icon(Icons.add, color: dc.accent),
-                  title: Text('New Playlist', style: TextStyle(color: dc.textPrimary)),
-                  onTap: () { Navigator.pop(sheetCtx); _newPlaylistDialog(songId: songId); },
+                  title: Text('New Playlist', style: TextStyle(color: dc.accent)),
+                  onTap: () { Navigator.pop(sheetCtx); _newPlaylistDialog(songIds: songIds); },
                 ),
               ),
               const SliverToBoxAdapter(child: SizedBox(height: 16)),
@@ -2930,86 +3077,6 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           ),
         );
       },
-    );
-  }
-
-  // ─── ID3 Tag Editor ─────────────────────────────────────────────────────────
-  void _tagEditorDialog(SongInfo song) {
-    final titleCtrl = TextEditingController(text: song.displayTitle);
-    final artistCtrl = TextEditingController(text: song.displayArtist);
-    final albumCtrl = TextEditingController(text: song.displayAlbum);
-    final yearCtrl = TextEditingController();
-    final genreCtrl = TextEditingController();
-    final trackCtrl = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: const Text('Edit Tags', style: TextStyle(color: Colors.white, fontSize: 16)),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _tagField('Title', titleCtrl),
-                _tagField('Artist', artistCtrl),
-                _tagField('Album', albumCtrl),
-                _tagField('Year', yearCtrl),
-                _tagField('Genre', genreCtrl),
-                _tagField('Track #', trackCtrl),
-                const SizedBox(height: 8),
-                Text('Tags are saved to the audio file via platform channel.',
-                    style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 11)),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: Colors.white70))),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              _toast('Saving tags...');
-              try {
-                await _metadataChannel.invokeMethod('writeMetadata', {
-                  'path': song.filePath,
-                  'title': titleCtrl.text.trim(),
-                  'artist': artistCtrl.text.trim(),
-                  'album': albumCtrl.text.trim(),
-                  'year': yearCtrl.text.trim(),
-                  'genre': genreCtrl.text.trim(),
-                  'track': trackCtrl.text.trim(),
-                });
-                await _service.scanAllSongs();
-                _toast('Tags saved');
-              } catch (e) {
-                _toast('Failed to save tags: $e');
-              }
-            },
-            child: const Text('Save', style: TextStyle(color: Color(0xFF818CF8))),
-          ),
-        ],
-      ),
-    );
-  }
-
-  static const _metadataChannel = MethodChannel('com.hexadigitall.makaw/metadata');
-
-  Widget _tagField(String label, TextEditingController ctrl) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: TextField(
-        controller: ctrl,
-        style: const TextStyle(color: Colors.white, fontSize: 14),
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-          enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2A2A4E))),
-          focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF818CF8))),
-        ),
-      ),
     );
   }
 
