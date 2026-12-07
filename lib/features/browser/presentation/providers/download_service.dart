@@ -133,6 +133,7 @@ class DownloadService extends ChangeNotifier {
           String? originPageTitle,
           String? originPageUrl,
           bool isBatch,
+          Map<String, String>? requestHeaders,
         })
       >{};
 
@@ -468,6 +469,7 @@ class DownloadService extends ChangeNotifier {
     String? originPageTitle,
     String? originPageUrl,
     String? contentType,
+    Map<String, String>? requestHeaders,
   }) async {
     await ready;
     if (_isDisposed) throw StateError('Download manager is closed');
@@ -516,6 +518,7 @@ class DownloadService extends ChangeNotifier {
       originPageTitle: originPageTitle,
       originPageUrl: originPageUrl,
       isBatch: isBatch,
+      requestHeaders: requestHeaders,
     );
     _listFor(isPrivate).insert(0, item);
     notifyListeners();
@@ -569,6 +572,7 @@ class DownloadService extends ChangeNotifier {
         },
         segmentedSegments: enableSegmentedDownloads ? 3 : 1,
         maxBytesPerSecond: () => _maxBytesPerSecond,
+        requestHeaders: ctx?.requestHeaders,
         resolveFinalFilename: ({
           required finalUrl,
           contentDisposition,

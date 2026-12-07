@@ -10,6 +10,8 @@ import 'package:makaw/app/providers/service_providers.dart';
 import 'package:makaw/core/theme/makaw_theme.dart';
 import 'package:makaw/features/media/application/cinemeta_catalog_service.dart';
 import 'package:makaw/features/media/application/tvmaze_catalog_service.dart';
+import 'package:makaw/features/media/application/video_download_resolver.dart';
+import 'package:makaw/features/media/application/video_source_adapter.dart';
 import 'package:makaw/features/media/data/services/video_player_service.dart';
 import 'package:makaw/features/media/presentation/pages/video_player_page.dart';
 import 'package:makaw/features/media/presentation/widgets/in_video_acquisition_sheet.dart';
@@ -173,7 +175,7 @@ void main() {
   });
 
   group('VD0 & VD1 — Interactive Series Cards & First-Class VideoDiscoverView', () {
-    testWidgets('VideoPlayerWidget renders Smart|Discover|Folders|All & tappable Play/Get/Missing pills on Series card', (tester) async {
+    testWidgets('VideoPlayerWidget renders clean Smart tab without Series continuity pills and hosts continuity in Discover', (tester) async {
       final tmpDir = Directory.systemTemp.createTempSync('makaw_s19_cards_');
       addTearDown(() {
         if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
@@ -209,16 +211,21 @@ void main() {
       expect(find.text('Folders'), findsOneWidget);
       expect(find.text('All'), findsOneWidget);
 
-      // Tappable action pills replace dead continuity text right on the Series card.
-      expect(find.text('Play S04E08'), findsOneWidget);
-      expect(find.text('Get S04E09'), findsOneWidget);
-      expect(find.text('Missing S04E01 (+6)'), findsOneWidget);
+      // Smart tab must remain free of continuity/acquisition tags.
+      expect(find.text('Play S04E08'), findsNothing);
+      expect(find.text('Get S04E09'), findsNothing);
+      expect(find.textContaining('Missing S04E01'), findsNothing);
+
+      // Switching to Discover surfaces continuity & direct-download workflows.
+      await tester.tap(find.text('Discover'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Continue & Missing Episodes'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('VideoDiscoverView renders Movies, Series, Episodes & Franchises cleanly and invokes onAcquireVideo', (tester) async {
-      String? acquiredTitle;
-      String? acquiredEp;
+    testWidgets('VideoDiscoverView renders Movies, Series, Episodes & Open Cinema cleanly with verified playback trigger', (tester) async {
+      VideoFileInfo? playedLocal;
 
       final cinemeta = CinemetaCatalogService(
         client: MockClient((req) async {
@@ -278,9 +285,15 @@ void main() {
           );
         }),
       );
+      final resolver = VideoDownloadResolver(
+        client: MockClient((req) async => http.Response('', 404)),
+        connectors: VideoConnectorRegistry(),
+        feedRegistry: VideoFeedRegistryService(),
+      );
       addTearDown(() {
         cinemeta.close();
         tvMaze.close();
+        resolver.close();
       });
 
       final localEp = VideoFileInfo(
@@ -304,16 +317,8 @@ void main() {
               downloadService: null,
               cinemetaService: cinemeta,
               tvMazeService: tvMaze,
-              onAcquireVideo: ({
-                required title,
-                episodeCode,
-                episodeName,
-                initialUrl,
-              }) {
-                acquiredTitle = title;
-                acquiredEp = episodeCode;
-              },
-              onPlayLocalVideo: (_) {},
+              resolver: resolver,
+              onPlayLocalVideo: (v) => playedLocal = v,
               onPlayDownloadedPath: (_, __) {},
             ),
           ),
@@ -326,12 +331,11 @@ void main() {
       expect(find.text('New & Trending Blockbuster Movies'), findsOneWidget);
       expect(find.text('Trending & New Series'), findsOneWidget);
       expect(find.text('Dune: Part Two (2024)'), findsOneWidget);
-      expect(find.text('Get S04E09'), findsOneWidget);
+      expect(find.text('Play S04E08'), findsOneWidget);
 
-      await tester.tap(find.text('Get S04E09'));
+      await tester.tap(find.text('Play S04E08'));
       await tester.pump();
-      expect(acquiredTitle, 'Tracker');
-      expect(acquiredEp, 'S04E09');
+      expect(playedLocal?.fileName, 'Tracker - S04E08.mp4');
       expect(tester.takeException(), isNull);
     });
   });

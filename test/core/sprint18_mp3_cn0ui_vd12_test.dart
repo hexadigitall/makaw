@@ -281,7 +281,7 @@ void main() {
       expect(mainAct, contains('bindMediaExtractChannel'));
       expect(videoPage, contains('_extractAudioFromCurrent'));
       expect(videoPage, contains('TvMazeCatalogService'));
-      expect(videoPage, contains('InVideoAcquisitionSheet'));
+      expect(videoPage, contains('VideoDiscoverView'));
       expect(videoPage, contains('RssVideoFeedParser'));
     });
   });

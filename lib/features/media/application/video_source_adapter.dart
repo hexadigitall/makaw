@@ -17,6 +17,8 @@ class VideoCatalogItem {
   final int? year;
   final int? durationMinutes;
   final String licenseLabel;
+  final String? archiveIdentifier;
+  final String? directDownloadUrl;
 
   const VideoCatalogItem({
     required this.id,
@@ -28,6 +30,8 @@ class VideoCatalogItem {
     this.year,
     this.durationMinutes,
     this.licenseLabel = 'Public Domain / CC',
+    this.archiveIdentifier,
+    this.directDownloadUrl,
   });
 }
 
@@ -53,11 +57,12 @@ class OpenCinemaCatalogAdapter implements VideoSourceAdapter {
       kind: WatchlistItemKind.movie,
       synopsis:
           'Blender Foundation open animated fantasy short about a girl searching for her dragon.',
-      url: 'https://durian.blender.org/',
-      sourceName: 'Blender Studio',
+      url: 'https://archive.org/details/Sintel',
+      sourceName: 'Blender Studio / Archive',
       year: 2010,
       durationMinutes: 15,
       licenseLabel: 'CC-BY 3.0',
+      archiveIdentifier: 'Sintel',
     ),
     VideoCatalogItem(
       id: 'blender_tears_of_steel',
@@ -65,11 +70,12 @@ class OpenCinemaCatalogAdapter implements VideoSourceAdapter {
       kind: WatchlistItemKind.movie,
       synopsis:
           'Open sci-fi short directed by Ian Huberta showcasing open VFX tools in Amsterdam.',
-      url: 'https://mango.blender.org/',
-      sourceName: 'Blender Studio',
+      url: 'https://archive.org/details/Tears-of-Steel',
+      sourceName: 'Blender Studio / Archive',
       year: 2012,
       durationMinutes: 12,
       licenseLabel: 'CC-BY 3.0',
+      archiveIdentifier: 'Tears-of-Steel',
     ),
     VideoCatalogItem(
       id: 'blender_big_buck_bunny',
@@ -77,23 +83,25 @@ class OpenCinemaCatalogAdapter implements VideoSourceAdapter {
       kind: WatchlistItemKind.movie,
       synopsis:
           'Open animated comedy short featuring a giant rabbit standing up to forest bullies.',
-      url: 'https://peach.blender.org/',
-      sourceName: 'Blender Studio',
+      url: 'https://archive.org/details/BigBuckBunny_124',
+      sourceName: 'Blender Studio / Archive',
       year: 2008,
       durationMinutes: 10,
       licenseLabel: 'CC-BY 3.0',
+      archiveIdentifier: 'BigBuckBunny_124',
     ),
     VideoCatalogItem(
-      id: 'blender_spring',
-      title: 'Spring',
+      id: 'blender_elephants_dream',
+      title: 'Elephants Dream',
       kind: WatchlistItemKind.movie,
       synopsis:
-          'Poetic fantasy short about a shepherdess and her dog confronting ancient spirits.',
-      url: 'https://studio.blender.org/films/spring/',
-      sourceName: 'Blender Studio',
-      year: 2019,
-      durationMinutes: 8,
-      licenseLabel: 'CC-BY 4.0',
+          'First open movie made entirely with free and open-source 3D creation tools.',
+      url: 'https://archive.org/details/ElephantsDream',
+      sourceName: 'Blender Studio / Archive',
+      year: 2006,
+      durationMinutes: 11,
+      licenseLabel: 'CC-BY 2.5',
+      archiveIdentifier: 'ElephantsDream',
     ),
     VideoCatalogItem(
       id: 'ia_charade_1963',
@@ -106,6 +114,7 @@ class OpenCinemaCatalogAdapter implements VideoSourceAdapter {
       year: 1963,
       durationMinutes: 113,
       licenseLabel: 'Public Domain',
+      archiveIdentifier: 'Charade1963',
     ),
     VideoCatalogItem(
       id: 'ia_night_of_the_living_dead',
@@ -118,17 +127,7 @@ class OpenCinemaCatalogAdapter implements VideoSourceAdapter {
       year: 1968,
       durationMinutes: 96,
       licenseLabel: 'Public Domain',
-    ),
-    VideoCatalogItem(
-      id: 'nasa_earth_4k',
-      title: 'NASA Earth & Space 4K Series',
-      kind: WatchlistItemKind.series,
-      synopsis:
-          'Ultra-HD orbital photography & mission documentaries in the public domain.',
-      url: 'https://plus.nasa.gov/',
-      sourceName: 'NASA Public Media',
-      year: 2024,
-      licenseLabel: 'Public Domain (U.S. Gov)',
+      archiveIdentifier: 'night_of_the_living_dead',
     ),
   ];
 

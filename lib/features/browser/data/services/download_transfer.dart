@@ -90,6 +90,7 @@ class DownloadTransfer {
     int segmentedSegments = 1,
     int segmentedMinBytes = 4 * 1024 * 1024,
     int Function()? maxBytesPerSecond,
+    Map<String, String>? requestHeaders,
   }) async {
     if (!validFilename(filename) || !p.isAbsolute(directory.path)) {
       throw const FileSystemException('Invalid download destination');
@@ -119,6 +120,7 @@ class DownloadTransfer {
         url,
         token,
         minBytes: segmentedMinBytes,
+        requestHeaders: requestHeaders,
       );
       if (probe != null) {
         final segCount = segmentedSegments.clamp(2, 4);
@@ -132,6 +134,7 @@ class DownloadTransfer {
           segCount: segCount,
           progress: progress,
           maxBytesPerSecond: maxBytesPerSecond,
+          requestHeaders: requestHeaders,
         );
         if (segOutcome != null) {
           completedBySegments = true;
@@ -153,6 +156,7 @@ class DownloadTransfer {
           responseType: ResponseType.stream,
           receiveTimeout: const Duration(seconds: 120),
           headers: {
+            if (requestHeaders != null) ...requestHeaders,
             'Accept-Encoding': 'identity',
             if (offset > 0) ...{'Range': 'bytes=$offset-', 'If-Range': _etag},
           },
@@ -273,13 +277,17 @@ class DownloadTransfer {
     String url,
     CancelToken token, {
     required int minBytes,
+    Map<String, String>? requestHeaders,
   }) async {
     try {
       final resp = await dio.head<void>(
         url,
         cancelToken: token,
         options: Options(
-          headers: {'Accept-Encoding': 'identity'},
+          headers: {
+            if (requestHeaders != null) ...requestHeaders,
+            'Accept-Encoding': 'identity',
+          },
           receiveTimeout: const Duration(seconds: 15),
         ),
       );
@@ -320,6 +328,7 @@ class DownloadTransfer {
     required int segCount,
     required ProgressCallback progress,
     int Function()? maxBytesPerSecond,
+    Map<String, String>? requestHeaders,
   }) async {
     final stage = _stage!;
     final chunkFiles = <File>[];
@@ -346,6 +355,7 @@ class DownloadTransfer {
               responseType: ResponseType.stream,
               receiveTimeout: const Duration(seconds: 120),
               headers: {
+                if (requestHeaders != null) ...requestHeaders,
                 'Accept-Encoding': 'identity',
                 'Range': 'bytes=${range.start}-${range.end}',
                 'If-Range': strongEtag,

@@ -30,7 +30,6 @@ import '../../../music/data/services/music_player_service.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../features/browser/presentation/providers/download_manager_provider.dart';
 import '../../../../features/browser/presentation/providers/download_service.dart';
-import '../widgets/in_video_acquisition_sheet.dart';
 import '../widgets/video_discover_view.dart';
 import '../../../../core/storage/subtitle_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
@@ -3562,6 +3561,18 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   List<String>? _customPlayQueue;
   final Map<String, String> _thumbCache = {};
   final Map<String, VideoSeriesSummary?> _seriesSummaryCache = {};
+  String? _discoverInitialSearch;
+
+  void _openDiscoverForQuery(String? query) {
+    setState(() {
+      _homeTab = 'videos';
+      _openVirtualFolderId = null;
+      _browseMode = _VideoBrowseMode.discover;
+      if (query != null && query.trim().isNotEmpty) {
+        _discoverInitialSearch = query.trim();
+      }
+    });
+  }
 
   void _toggleSelectVideo(VideoFileInfo v) {
     setState(() {
@@ -4346,8 +4357,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           _buildBrowseModeStrip(),
         if (_homeTab == 'videos' && openFolder != null && openFolder.kind == VideoFolderKind.movies)
           _buildOrganizeMoviesBanner(),
-        if (_homeTab == 'videos' && openFolder != null && openFolder.kind == VideoFolderKind.series)
-          _buildSeriesFolderActionBanner(openFolder),
         if (_homeTab == 'videos' && openFolder != null && openFolder.kind == VideoFolderKind.privateFolder)
           _buildPrivateStorageBanner(openFolder.videos),
         Expanded(child: _homeTab == 'videos' ? _buildVideosTab() : _buildPlaylistsTab()),
@@ -4473,104 +4482,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     );
   }
 
-  Widget _buildSeriesFolderActionBanner(VideoVirtualFolder folder) {
-    final continuity = _summaryForSeriesFolder(folder);
-    if (continuity == null) return const SizedBox.shrink();
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      decoration: BoxDecoration(
-        color: _kCard,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.35)),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            FilledButton.tonalIcon(
-              style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-              onPressed: () => _launchInVideoAcquisition(
-                title: folder.title,
-                episodeCode: continuity.nextEpisodeToGet,
-              ),
-              icon: const Icon(Icons.download_rounded, size: 15),
-              label: Text('Get ${continuity.nextEpisodeToGet}'),
-            ),
-            if (continuity.missingEpisodeCodes.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              ActionChip(
-                visualDensity: VisualDensity.compact,
-                label: Text('Missing (${continuity.missingEpisodeCodes.length})'),
-                onPressed: () => _openMissingEpisodesSheet(
-                  folder.title,
-                  continuity.missingEpisodeCodes,
-                ),
-              ),
-            ],
-            if (continuity.watchedFiles.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              ActionChip(
-                visualDensity: VisualDensity.compact,
-                label: Text('Clean ${continuity.watchedFiles.length} watched'),
-                onPressed: () => _confirmCleanWatchedSeries(folder.title, continuity),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openMissingEpisodesSheet(
-    String seriesTitle,
-    List<String> missingCodes,
-  ) async {
-    if (missingCodes.isEmpty) return;
-    if (missingCodes.length == 1) {
-      _launchInVideoAcquisition(title: seriesTitle, episodeCode: missingCodes.first);
-      return;
-    }
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: _kCard,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.all(14),
-          children: [
-            Text(
-              'Missing Episodes — $seriesTitle',
-              style: TextStyle(
-                color: _c.textPrimary,
-                fontSize: 15.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            for (final code in missingCodes)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.new_releases_outlined, color: Color(0xFFFBBF24), size: 18),
-                title: Text('$seriesTitle $code', style: TextStyle(color: _c.textPrimary, fontSize: 13)),
-                trailing: FilledButton.tonal(
-                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    _launchInVideoAcquisition(title: seriesTitle, episodeCode: code);
-                  },
-                  child: const Text('Get'),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildDiscoverTabView() {
     return VideoDiscoverView(
       publicVideos: _service.publicVideos,
@@ -4579,7 +4490,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       resumePositionMs: _service.resumePosition,
       favoritePaths: _service.favorites.map((v) => v.filePath).toSet(),
       downloadService: ref.read(downloadServiceProvider),
-      onAcquireVideo: _launchInVideoAcquisition,
+      onDownloadCompleted: _onInVideoDownloadCompleted,
+      initialSearchQuery: _discoverInitialSearch,
       onPlayLocalVideo: (v) => _playVideoFromList([v], 0),
       onPlayDownloadedPath: (savePath, filename) {
         final match = _service.allVideos.where((v) => v.filePath == savePath).firstOrNull;
@@ -4749,73 +4661,9 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             ),
             subtitle: Padding(
               padding: const EdgeInsets.only(top: 3),
-              child: Builder(
-                builder: (_) {
-                  final baseText =
-                      '${f.videos.length} video${f.videos.length == 1 ? '' : 's'}  •  ${_fmtSize(f.totalSizeBytes)}${f.watchedCount > 0 ? '  •  ${f.watchedCount} watched' : ''}';
-                  if (continuity == null) {
-                    return Text(
-                      baseText,
-                      style: TextStyle(color: _kMuted, fontSize: 12),
-                    );
-                  }
-                  final sortedFolderVideos = _sortVideoList(f.videos);
-                  final upNext = continuity.upNext;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        baseText,
-                        style: TextStyle(color: _kMuted, fontSize: 12),
-                      ),
-                      const SizedBox(height: 5),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          if (upNext != null)
-                            _buildSeriesPill(
-                              icon: Icons.play_arrow_rounded,
-                              label: 'Play ${upNext.episodeCode}',
-                              color: const Color(0xFF34D399),
-                              onTap: () {
-                                final idx = sortedFolderVideos.indexWhere(
-                                  (v) => v.filePath == upNext.video.filePath,
-                                );
-                                _playVideoFromList(
-                                  sortedFolderVideos,
-                                  idx >= 0 ? idx : 0,
-                                );
-                              },
-                            ),
-                          if (continuity.totalEpisodes > 0)
-                            _buildSeriesPill(
-                              icon: Icons.download_rounded,
-                              label: 'Get ${continuity.nextEpisodeToGet}',
-                              color: const Color(0xFF38BDF8),
-                              onTap: () => _launchInVideoAcquisition(
-                                title: f.title,
-                                episodeCode: continuity.nextEpisodeToGet,
-                              ),
-                            ),
-                          if (continuity.missingEpisodeCodes.isNotEmpty)
-                            _buildSeriesPill(
-                              icon: Icons.warning_amber_rounded,
-                              label: continuity.missingEpisodeCodes.length == 1
-                                  ? 'Missing ${continuity.missingEpisodeCodes.first}'
-                                  : 'Missing ${continuity.missingEpisodeCodes.first} (+${continuity.missingEpisodeCodes.length - 1})',
-                              color: const Color(0xFFFBBF24),
-                              onTap: () => _openMissingEpisodesSheet(
-                                f.title,
-                                continuity.missingEpisodeCodes,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  );
-                },
+              child: Text(
+                '${f.videos.length} video${f.videos.length == 1 ? '' : 's'}  •  ${_fmtSize(f.totalSizeBytes)}${f.watchedCount > 0 ? '  •  ${f.watchedCount} watched' : ''}',
+                style: TextStyle(color: _kMuted, fontSize: 12),
               ),
             ),
             trailing: Row(
@@ -5653,28 +5501,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     );
   }
 
-  void _launchInVideoAcquisition({
-    required String title,
-    String? episodeCode,
-    String? episodeName,
-    String? initialUrl,
-  }) {
-    final dlMgr = ref.read(downloadServiceProvider);
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => InVideoAcquisitionSheet(
-        title: title,
-        episodeCode: episodeCode,
-        episodeName: episodeName,
-        initialUrl: initialUrl,
-        downloadService: dlMgr,
-        onDownloadCompleted: (item) => unawaited(_onInVideoDownloadCompleted(item)),
-      ),
-    );
-  }
-
   Future<void> _onInVideoDownloadCompleted(DownloadItem item) async {
     unawaited(_service.scanAllVideos(force: true));
     final savePath = item.savePath?.trim() ?? '';
@@ -5695,44 +5521,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     } finally {
       subSvc.close();
     }
-  }
-
-  Widget _buildSeriesPill({
-    required IconData icon,
-    required String label,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: color.withValues(alpha: 0.16),
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: color.withValues(alpha: 0.55), width: 0.8),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 13, color: color),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   Future<void> _openWatchlistSheet() async {
@@ -5896,9 +5684,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                                 final nextEp = report?.nextAiredToDownload.isNotEmpty == true
                                     ? report!.nextAiredToDownload.first.episodeCode
                                     : series.nextEpisodeToGet;
-                                final nextEpName = report?.nextAiredToDownload.isNotEmpty == true
-                                    ? report!.nextAiredToDownload.first.name
-                                    : null;
                                 final missingList = report != null
                                     ? report.missingEarlierAired.map((e) => e.episodeCode).toList()
                                     : series.missingEpisodeCodes;
@@ -5969,13 +5754,12 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                                               backgroundColor: const Color(0xFF10B981),
                                               foregroundColor: Colors.black,
                                             ),
-                                            icon: const Icon(Icons.download_rounded, size: 15),
-                                            label: Text('Get $nextEp'),
-                                            onPressed: () => _launchInVideoAcquisition(
-                                              title: series.displayName,
-                                              episodeCode: nextEp,
-                                              episodeName: nextEpName,
-                                            ),
+                                            icon: const Icon(Icons.explore_rounded, size: 15),
+                                            label: Text('Find $nextEp'),
+                                            onPressed: () {
+                                              Navigator.pop(sheetCtx);
+                                              _openDiscoverForQuery(series.displayName);
+                                            },
                                           ),
                                           if (missingList.isNotEmpty)
                                             OutlinedButton.icon(
@@ -5984,10 +5768,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                                               ),
                                               icon: const Icon(Icons.playlist_add_check_rounded, size: 15),
                                               label: Text('Missing: ${missingList.first}${missingList.length > 1 ? ' (+${missingList.length - 1})' : ''}'),
-                                              onPressed: () => _launchInVideoAcquisition(
-                                                title: series.displayName,
-                                                episodeCode: missingList.first,
-                                              ),
+                                              onPressed: () {
+                                                Navigator.pop(sheetCtx);
+                                                _openDiscoverForQuery(series.displayName);
+                                              },
                                             ),
                                           if (!wl.containsTitle(series.displayName))
                                             IconButton(
@@ -6049,13 +5833,13 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       IconButton(
-                                        icon: const Icon(Icons.download_rounded,
+                                        icon: const Icon(Icons.explore_rounded,
                                             color: Color(0xFF34D399), size: 19),
-                                        tooltip: 'Get in Video Tool',
-                                        onPressed: () => _launchInVideoAcquisition(
-                                          title: entry.title,
-                                          episodeCode: entry.nextExpectedEpisode,
-                                        ),
+                                        tooltip: 'Find in Discover',
+                                        onPressed: () {
+                                          Navigator.pop(sheetCtx);
+                                          _openDiscoverForQuery(entry.title);
+                                        },
                                       ),
                                       if (entry.kind == WatchlistItemKind.series)
                                         IconButton(
@@ -6182,8 +5966,11 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                                           style: FilledButton.styleFrom(
                                             visualDensity: VisualDensity.compact,
                                           ),
-                                          onPressed: () => _launchInVideoAcquisition(title: show.name),
-                                          child: const Text('Get'),
+                                          onPressed: () {
+                                            Navigator.pop(sheetCtx);
+                                            _openDiscoverForQuery(show.name);
+                                          },
+                                          child: const Text('Find'),
                                         ),
                                         IconButton(
                                           icon: Icon(
@@ -6311,13 +6098,15 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                                       _toast('Enter a valid http:// or https:// video URL');
                                       return;
                                     }
-                                    _launchInVideoAcquisition(
-                                      title: Uri.tryParse(u)?.pathSegments.lastOrNull ?? 'Video',
-                                      initialUrl: u,
-                                    );
+                                    if (dlMgr != null) {
+                                      unawaited(dlMgr.enqueue(u));
+                                      _toast('Started direct download');
+                                    } else {
+                                      _toast('Download service unavailable');
+                                    }
                                     directUrlCtrl.clear();
                                   },
-                                  child: const Text('Get'),
+                                  child: const Text('Download'),
                                 ),
                               ],
                             ),
@@ -6359,11 +6148,16 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                                     style: TextStyle(color: _c.textMuted, fontSize: 11)),
                                 trailing: FilledButton.tonal(
                                   style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                                  onPressed: () => _launchInVideoAcquisition(
-                                    title: ep.title,
-                                    initialUrl: ep.url,
-                                  ),
-                                  child: const Text('Get'),
+                                  onPressed: () {
+                                    if (dlMgr != null) {
+                                      unawaited(dlMgr.enqueue(
+                                        ep.url,
+                                        explicitUserName: '${ep.title}.mp4',
+                                      ));
+                                      _toast('Downloading ${ep.title}');
+                                    }
+                                  },
+                                  child: const Text('Download'),
                                 ),
                               ),
                             const Divider(height: 22),
