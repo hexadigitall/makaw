@@ -1497,7 +1497,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     // saved screen has been restored, which would overwrite it with defaults.
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      passwordService.lock();
+      passwordService.lockOnBackground();
     }
     if (state == AppLifecycleState.paused) {
       _saveSession();
@@ -9291,6 +9291,16 @@ TappableIcon(
               }),
               const SizedBox(height: 12),
               _importButton(ctx, 'Import Passwords (CSV)', Icons.lock, () async {
+                if (passwordService.isLocked) {
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                  _showToast('Unlock Passwords to import CSV from another browser');
+                  if (mounted) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const PasswordsPage()),
+                    );
+                  }
+                  return;
+                }
                 final result = await importService.pickAndImportPasswords();
                 if (ctx.mounted) Navigator.of(ctx).pop();
                 _showToast(result.summary);

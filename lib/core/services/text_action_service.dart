@@ -60,6 +60,8 @@ class TextActionService {
   static List<NarrationSpeechChunk> _structuredChunks = const [];
   static NarrationPlan? _activePlan;
   static NarrationPlan Function(NarrationMode mode)? _activePlanBuilder;
+  static Future<NarrationPlan?> Function()? _onLoadNextPage;
+  static Timer? _pauseTimer;
   static int _chunkIndex = 0;
   static double _speechMultiplier = 1.0;
   static int _sessionToken = 0;
@@ -69,53 +71,55 @@ class TextActionService {
   static final ValueNotifier<int> speechVersion = ValueNotifier<int>(0);
 
   /// Splits long text into natural sentence/clause chunks <= [maxChunkLen] chars
-  /// so Android TextToSpeech never hits its 4000-char limit and Pause/Resume/Skip
-  /// track exact sentence position.
+  /// preserving paragraph breaks and avoiding false breaks on `Dr.` or `1.0.25`.
   static List<String> chunkSpeechText(String raw, {int maxChunkLen = 440}) {
-    final normalized = raw.replaceAll('\r\n', '\n').replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (normalized.isEmpty) return const [];
-
-    final sentences = normalized
-        .split(RegExp(r'(?<=[.!?])\s+|\n+'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty);
+    final paragraphs = raw
+        .replaceAll('\r\n', '\n')
+        .split(RegExp(r'\n{2,}'))
+        .map((p) => p.replaceAll(RegExp(r'\s+'), ' ').trim())
+        .where((p) => p.isNotEmpty)
+        .toList(growable: false);
+    if (paragraphs.isEmpty) return const [];
 
     final out = <String>[];
-    final buf = StringBuffer();
+    for (final para in paragraphs) {
+      final sentences = SpeechProsodyNormalizer.splitSentencesSmart(para);
+      final buf = StringBuffer();
 
-    void flushBuf() {
-      final s = buf.toString().trim();
-      if (s.isNotEmpty) out.add(s);
-      buf.clear();
-    }
+      void flushBuf() {
+        final s = buf.toString().trim();
+        if (s.isNotEmpty) out.add(s);
+        buf.clear();
+      }
 
-    for (final sentence in sentences) {
-      if (sentence.length > maxChunkLen) {
-        flushBuf();
-        var start = 0;
-        while (start < sentence.length) {
-          var end = (start + maxChunkLen).clamp(0, sentence.length);
-          if (end < sentence.length) {
-            final space = sentence.lastIndexOf(' ', end);
-            if (space > start + 40) end = space;
+      for (final sentence in sentences) {
+        if (sentence.length > maxChunkLen) {
+          flushBuf();
+          var start = 0;
+          while (start < sentence.length) {
+            var end = (start + maxChunkLen).clamp(0, sentence.length);
+            if (end < sentence.length) {
+              final space = sentence.lastIndexOf(' ', end);
+              if (space > start + 40) end = space;
+            }
+            final piece = sentence.substring(start, end).trim();
+            if (piece.isNotEmpty) out.add(piece);
+            start = end;
           }
-          final piece = sentence.substring(start, end).trim();
-          if (piece.isNotEmpty) out.add(piece);
-          start = end;
+          continue;
         }
-        continue;
-      }
 
-      if (buf.isEmpty) {
-        buf.write(sentence);
-      } else if (buf.length + 1 + sentence.length <= maxChunkLen) {
-        buf.write(' $sentence');
-      } else {
-        flushBuf();
-        buf.write(sentence);
+        if (buf.isEmpty) {
+          buf.write(sentence);
+        } else if (buf.length + 1 + sentence.length <= maxChunkLen) {
+          buf.write(' $sentence');
+        } else {
+          flushBuf();
+          buf.write(sentence);
+        }
       }
+      flushBuf();
     }
-    flushBuf();
     return out;
   }
 
@@ -139,10 +143,16 @@ class TextActionService {
       _tts.setCompletionHandler(() {
         final token = _sessionToken;
         if (!_isSpeaking || _isPaused || token != _sessionToken) return;
+        final finishedPauseMs =
+            (_chunkIndex >= 0 && _chunkIndex < _structuredChunks.length)
+                ? _structuredChunks[_chunkIndex].pauseAfterMs
+                : 240;
         if (_chunkIndex + 1 < _chunks.length) {
           _chunkIndex++;
           _notifySpeechChanged();
-          _speakCurrentChunk(token);
+          _scheduleNextUtterance(token, finishedPauseMs);
+        } else if (_onLoadNextPage != null) {
+          _scheduleNextPage(token);
         } else {
           _isSpeaking = false;
           _isPaused = false;
@@ -152,17 +162,84 @@ class TextActionService {
         }
       });
       _tts.setErrorHandler((_) {
+        _pauseTimer?.cancel();
         _isSpeaking = false;
         _isPaused = false;
+        _dismissListenOverlay();
         _notifySpeechChanged();
       });
     }
   }
 
+  static void _scheduleNextUtterance(int token, int basePauseMs) {
+    _pauseTimer?.cancel();
+    if (basePauseMs <= 0) {
+      _speakCurrentChunk(token);
+      return;
+    }
+    final scaledMs = (basePauseMs / _speechMultiplier).round().clamp(40, 700);
+    _pauseTimer = Timer(Duration(milliseconds: scaledMs), () {
+      if (token != _sessionToken || !_isSpeaking || _isPaused) return;
+      _speakCurrentChunk(token);
+    });
+  }
+
+  static void _scheduleNextPage(int token) {
+    _pauseTimer?.cancel();
+    final turnDelayMs = (480 / _speechMultiplier).round().clamp(120, 650);
+    _pauseTimer = Timer(Duration(milliseconds: turnDelayMs), () async {
+      if (token != _sessionToken || !_isSpeaking || _isPaused) return;
+      final loader = _onLoadNextPage;
+      if (loader == null) return;
+      NarrationPlan? nextPlan;
+      try {
+        nextPlan = await loader();
+      } catch (_) {
+        nextPlan = null;
+      }
+      if (token != _sessionToken || !_isSpeaking || _isPaused) return;
+      if (nextPlan != null) {
+        var structured = DocumentNarrationExtractor.toSpeechChunks(nextPlan);
+        if (structured.isEmpty &&
+            nextPlan.mode == NarrationMode.mainText &&
+            _activePlanBuilder != null) {
+          nextPlan = _activePlanBuilder!(NarrationMode.verbatim);
+          structured = DocumentNarrationExtractor.toSpeechChunks(nextPlan);
+        }
+        if (structured.isNotEmpty) {
+          _activePlan = nextPlan;
+          _structuredChunks = structured;
+          _currentText = nextPlan.fullTranscript;
+          _chunks = [for (final c in structured) c.text];
+          _chunkIndex = 0;
+          _notifySpeechChanged();
+          await _speakCurrentChunk(token);
+          return;
+        }
+      }
+      _onLoadNextPage = null;
+      _isSpeaking = false;
+      _isPaused = false;
+      _chunkIndex = 0;
+      _dismissListenOverlay();
+      _notifySpeechChanged();
+    });
+  }
+
   static Future<void> _speakCurrentChunk(int token) async {
     if (token != _sessionToken || _chunkIndex < 0 || _chunkIndex >= _chunks.length) return;
     try {
-      await _tts.setSpeechRate(ttsRateForMultiplier(_speechMultiplier));
+      final isHeading =
+          _chunkIndex >= 0 &&
+          _chunkIndex < _structuredChunks.length &&
+          _structuredChunks[_chunkIndex].isHeading;
+      final rate = ttsRateForMultiplier(
+        isHeading ? _speechMultiplier * 0.93 : _speechMultiplier,
+      );
+      await _tts.setSpeechRate(rate);
+      try {
+        await _tts.setPitch(isHeading ? 0.95 : 1.0);
+      } catch (_) {}
       await _tts.speak(_chunks[_chunkIndex]);
     } catch (_) {
       if (token == _sessionToken) {
@@ -191,6 +268,7 @@ class TextActionService {
 
   /// Stop any in-progress speech and close the floating listen overlay.
   static Future<void> stopSpeaking() async {
+    _pauseTimer?.cancel();
     _sessionToken++;
     try {
       await _tts.stop();
@@ -201,6 +279,7 @@ class TextActionService {
     _structuredChunks = const [];
     _activePlan = null;
     _activePlanBuilder = null;
+    _onLoadNextPage = null;
     _chunkIndex = 0;
     _dismissListenOverlay();
     _notifySpeechChanged();
@@ -208,6 +287,7 @@ class TextActionService {
 
   /// Pause at the exact current sentence chunk (preserved for resumeSpeaking).
   static Future<void> pauseSpeaking() async {
+    _pauseTimer?.cancel();
     _sessionToken++;
     try {
       await _tts.stop();
@@ -285,21 +365,43 @@ class TextActionService {
     await playFromBeginning(clean);
   }
 
-  /// Restart reading [text] from the very beginning using sentence chunks.
+  /// Restart reading [text] from the very beginning using paragraph-aware chunks.
   static Future<void> playFromBeginning(String text) async {
     await ensureInit();
     final clean = text.trim();
     if (clean.isEmpty) return;
+    _pauseTimer?.cancel();
     final token = ++_sessionToken;
     try {
       await _tts.stop();
     } catch (_) {}
     _activePlan = null;
     _activePlanBuilder = null;
-    _structuredChunks = const [];
+    _onLoadNextPage = null;
+
+    final structured = <NarrationSpeechChunk>[];
+    final paragraphs = clean
+        .replaceAll('\r\n', '\n')
+        .split(RegExp(r'\n{2,}'))
+        .map((p) => p.replaceAll(RegExp(r'\s+'), ' ').trim())
+        .where((p) => p.isNotEmpty)
+        .toList(growable: false);
+    for (var pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+      final prosody = SpeechProsodyNormalizer.normalizeForSpeech(paragraphs[pIdx]);
+      final subChunks = chunkSpeechText(prosody);
+      for (var cIdx = 0; cIdx < subChunks.length; cIdx++) {
+        structured.add(NarrationSpeechChunk(
+          sourceId: 'plain_$pIdx',
+          kind: NarrationBlockKind.paragraph,
+          text: subChunks[cIdx],
+          pauseAfterMs: cIdx == subChunks.length - 1 ? 420 : 140,
+        ));
+      }
+    }
+    if (structured.isEmpty) return;
+    _structuredChunks = structured;
     _currentText = clean;
-    _chunks = chunkSpeechText(clean);
-    if (_chunks.isEmpty) return;
+    _chunks = [for (final c in structured) c.text];
     _chunkIndex = 0;
     _isSpeaking = true;
     _isPaused = false;
@@ -312,6 +414,7 @@ class TextActionService {
   static Future<bool> playNarrationPlan(
     NarrationPlan plan, {
     NarrationPlan Function(NarrationMode mode)? planBuilder,
+    Future<NarrationPlan?> Function()? onLoadNextPage,
   }) async {
     await ensureInit();
     var effectivePlan = plan;
@@ -324,6 +427,7 @@ class TextActionService {
     }
     if (structured.isEmpty) return false;
 
+    _pauseTimer?.cancel();
     final token = ++_sessionToken;
     try {
       await _tts.stop();
@@ -331,6 +435,7 @@ class TextActionService {
 
     _activePlan = effectivePlan;
     _activePlanBuilder = planBuilder;
+    _onLoadNextPage = onLoadNextPage;
     _structuredChunks = structured;
     _currentText = effectivePlan.fullTranscript;
     _chunks = [for (final c in structured) c.text];
@@ -347,7 +452,11 @@ class TextActionService {
     final builder = _activePlanBuilder;
     if (builder == null) return;
     final nextPlan = builder(nextMode);
-    await playNarrationPlan(nextPlan, planBuilder: builder);
+    await playNarrationPlan(
+      nextPlan,
+      planBuilder: builder,
+      onLoadNextPage: _onLoadNextPage,
+    );
   }
 
   static bool get isSpeaking => _isSpeaking;

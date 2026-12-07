@@ -70,6 +70,7 @@ class PasswordService {
   bool _unlocked = false;
   int _idSeq = 0;
   Future<void> _serial = Future<void>.value();
+  DateTime? _pickerLeaseUntil;
 
   static const keyPrefix = 'makaw_pass_';
   static const neverSavePrefix = 'makaw_never_save_';
@@ -77,6 +78,8 @@ class PasswordService {
 
   bool get isUnlocked => _unlocked;
   bool get isLocked => !_unlocked;
+  bool get hasActiveExternalPickerLease =>
+      _pickerLeaseUntil != null && DateTime.now().isBefore(_pickerLeaseUntil!);
 
   void addLockListener(void Function() listener) {
     if (!_lockListeners.contains(listener)) {
@@ -95,6 +98,7 @@ class PasswordService {
   }
 
   void lock() {
+    _pickerLeaseUntil = null;
     final hadState = _unlocked || _loaded || _cache.isNotEmpty;
     _unlocked = false;
     _loaded = false;
@@ -102,6 +106,45 @@ class PasswordService {
     if (hadState) {
       _notifyLockListeners();
     }
+  }
+
+  /// Locks when the app moves to background UNLESS the user is inside an
+  /// active external file picker / share sheet opened from an unlocked vault.
+  void lockOnBackground() {
+    if (hasActiveExternalPickerLease) return;
+    lock();
+  }
+
+  /// Keeps an already-unlocked vault unlocked across an external OS picker /
+  /// share sheet transition (`AppLifecycleState.paused`), clearing on return.
+  Future<T> runWithExternalPickerLease<T>(
+    Future<T> Function() action, {
+    Duration maxDuration = const Duration(minutes: 3),
+  }) async {
+    if (_unlocked) {
+      _pickerLeaseUntil = DateTime.now().add(maxDuration);
+    }
+    try {
+      return await action();
+    } finally {
+      _pickerLeaseUntil = null;
+    }
+  }
+
+  Future<bool> changePin(String currentPin, String newPin) {
+    final cleanedNew = newPin.trim();
+    if (cleanedNew.length < 4) {
+      throw ArgumentError('PIN must be at least 4 characters.');
+    }
+    return _enqueue(() async {
+      final stored = await _storage.read(key: pinStorageKey);
+      if (stored == null || stored.isEmpty) return false;
+      if (!_constantTimeEquals(currentPin.trim(), stored)) return false;
+      await _storage.write(key: pinStorageKey, value: cleanedNew);
+      _unlocked = true;
+      _notifyLockListeners();
+      return true;
+    });
   }
 
   Future<bool> hasPin() async {
@@ -300,6 +343,138 @@ class PasswordService {
       _cache.add(entry);
       return entry;
     });
+  }
+
+  /// Imports a parsed batch inside a single serialized queue step with
+  /// duplicate detection (case-insensitive domain + username) and per-row
+  /// fault tolerance so one write failure never aborts valid neighbors.
+  Future<({int imported, int updated, int skipped, List<String> errors})>
+  importBatch(
+    List<({String url, String domain, String username, String password})> rows, {
+    bool updateExisting = false,
+  }) async {
+    _requireUnlocked();
+    return _enqueue(() async {
+      _requireUnlocked();
+      if (!_loaded) await _loadAll();
+      var imported = 0;
+      var updated = 0;
+      var skipped = 0;
+      final errors = <String>[];
+
+      for (final row in rows) {
+        final domKey = row.domain.trim().toLowerCase();
+        final userKey = row.username.trim().toLowerCase();
+        final idx = _cache.indexWhere(
+          (e) =>
+              e.domain.trim().toLowerCase() == domKey &&
+              e.username.trim().toLowerCase() == userKey,
+        );
+        try {
+          if (idx >= 0) {
+            final existing = _cache[idx];
+            if (updateExisting && existing.password != row.password) {
+              final next = PasswordEntry(
+                id: existing.id,
+                url: row.url.isNotEmpty ? row.url : existing.url,
+                domain: existing.domain,
+                username: existing.username,
+                password: row.password,
+                createdAt: existing.createdAt,
+                updatedAt: DateTime.now(),
+              );
+              await _writeRecord(next);
+              _cache[idx] = next;
+              updated++;
+            } else {
+              skipped++;
+            }
+          } else {
+            final now = DateTime.now();
+            final entry = PasswordEntry(
+              id: _generateId(now),
+              url: row.url,
+              domain: row.domain,
+              username: row.username,
+              password: row.password,
+              createdAt: now,
+              updatedAt: now,
+            );
+            await _writeRecord(entry);
+            _cache.add(entry);
+            imported++;
+          }
+        } catch (e) {
+          errors.add('Error importing password for ${row.domain}: $e');
+        }
+      }
+      return (
+        imported: imported,
+        updated: updated,
+        skipped: skipped,
+        errors: errors,
+      );
+    });
+  }
+
+  /// Generates a cryptographically random strong password containing upper,
+  /// lower, numeric, and (when enabled) symbol characters.
+  static String generateStrongPassword({
+    int length = 16,
+    bool includeSymbols = true,
+  }) {
+    final len = length.clamp(8, 64);
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const symbols = '!@#\$%^&*()-_=+';
+    final pool = '$upper$lower$digits${includeSymbols ? symbols : ""}';
+    final rng = Random.secure();
+    final chars = <String>[
+      upper[rng.nextInt(upper.length)],
+      lower[rng.nextInt(lower.length)],
+      digits[rng.nextInt(digits.length)],
+      if (includeSymbols) symbols[rng.nextInt(symbols.length)],
+    ];
+    while (chars.length < len) {
+      chars.add(pool[rng.nextInt(pool.length)]);
+    }
+    chars.shuffle(rng);
+    return chars.join();
+  }
+
+  /// Flags short (`< 8` chars) and domain-reused credentials cleanly in memory.
+  static ({
+    int weakCount,
+    int reusedCount,
+    Set<String> weakIds,
+    Set<String> reusedIds,
+  }) analyzeHealth(List<PasswordEntry> entries) {
+    final weakIds = <String>{};
+    final bySecret = <String, List<PasswordEntry>>{};
+    for (final e in entries) {
+      if (e.password.length < 8) {
+        weakIds.add(e.id);
+      }
+      if (e.password.isNotEmpty) {
+        bySecret.putIfAbsent(e.password, () => []).add(e);
+      }
+    }
+    final reusedIds = <String>{};
+    for (final group in bySecret.values) {
+      final domains = group.map((e) => e.domain.toLowerCase()).toSet();
+      if (domains.length > 1) {
+        for (final e in group) {
+          reusedIds.add(e.id);
+        }
+      }
+    }
+    return (
+      weakCount: weakIds.length,
+      reusedCount: reusedIds.length,
+      weakIds: weakIds,
+      reusedIds: reusedIds,
+    );
   }
 
   Future<void> delete(String id) async {

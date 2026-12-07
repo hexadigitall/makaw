@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'pdf_organizer_page.dart';
 import 'pdf_merger_page.dart';
+import '../../../documents/application/document_narration_extractor.dart';
+import '../../../documents/application/pdf_narration_extractor.dart';
 import '../../../documents/data/services/document_state_service.dart';
 import '../../../../core/services/text_action_service.dart';
 import '../../../../core/ui/in_app_browser_sheet.dart';
@@ -43,6 +45,23 @@ double computePdfProgressFraction({
 int resolvePdfPageForFraction(double fraction, int totalPages) {
   if (totalPages <= 1) return 0;
   return (fraction.clamp(0.0, 1.0) * (totalPages - 1)).round().clamp(0, totalPages - 1);
+}
+
+/// Computes the zoom scale so [pageWidth] fills [viewportWidth] cleanly with
+/// horizontal [margin] preserved (preventing portrait right/left cropping).
+double computePdfFitWidthZoom({
+  required double viewportWidth,
+  required double pageWidth,
+  double margin = 8.0,
+}) {
+  if (!viewportWidth.isFinite ||
+      !pageWidth.isFinite ||
+      viewportWidth <= 0 ||
+      pageWidth <= 0) {
+    return 1.0;
+  }
+  final usableWidth = math.max(1.0, viewportWidth - margin * 2);
+  return (usableWidth / pageWidth).clamp(0.25, 4.0);
 }
 
 class MakawPdfViewerPage extends StatefulWidget {
@@ -89,12 +108,15 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
   Rect? _menuTargetRect; // screen rect anchor for the floating context menu
   bool _showSelectionMenu = false;
   double _canvasTopInset = 0;
+  Offset? _doubleTapLocalPos;
 
   // Persistent TTS HUD.
   bool _showTtsHud = false;
   String _hudText = '';
   String _hudSource = '';
   Timer? _ttsPoller;
+  NarrationMode _narrationMode = NarrationMode.mainText;
+  final Map<int, PdfPageText> _pageTextCache = {};
 
   static const _kDark = Color(0xFF0F0F1A);
   static const _kCard = Color(0xFF1A1A2E);
@@ -444,6 +466,8 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                 bottom: 0,
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
+                  onDoubleTapDown: (d) => _doubleTapLocalPos = d.localPosition,
+                  onDoubleTap: _toggleDoubleTapZoom,
                   onTap: () {
                     if (_showSelectionMenu) {
                       _clearSelectionAndMenu();
@@ -473,10 +497,43 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                           }
                         },
                       ),
-                      boundaryMargin: const EdgeInsets.all(50),
-                      minScale: 0.5,
-                      maxScale: 5.0,
+                      boundaryMargin: const EdgeInsets.all(double.infinity),
+                      minScale: 0.25,
+                      maxScale: 6.0,
+                      useAlternativeFitScaleAsMinScale: true,
+                      panAxis: PanAxis.free,
+                      panEnabled: true,
+                      scaleEnabled: true,
                       backgroundColor: _kDark,
+                      calculateInitialZoom: (document, controller, fitZoom, coverZoom) {
+                        if (document.pages.isEmpty) return fitZoom;
+                        final idx = _currentPage.clamp(0, document.pages.length - 1);
+                        return computePdfFitWidthZoom(
+                          viewportWidth: controller.viewSize.width,
+                          pageWidth: document.pages[idx].width,
+                          margin: controller.params.margin,
+                        );
+                      },
+                      onViewSizeChanged: (viewSize, oldSize, ctrl) {
+                        if (oldSize == null ||
+                            (oldSize.width - viewSize.width).abs() < 8.0) {
+                          return;
+                        }
+                        if (_document == null || _document!.pages.isEmpty) return;
+                        final idx = _currentPage.clamp(0, _document!.pages.length - 1);
+                        final fitWidth = computePdfFitWidthZoom(
+                          viewportWidth: viewSize.width,
+                          pageWidth: _document!.pages[idx].width,
+                          margin: ctrl.params.margin,
+                        );
+                        unawaited(
+                          ctrl.setZoom(
+                            ctrl.centerPosition,
+                            fitWidth,
+                            duration: const Duration(milliseconds: 120),
+                          ),
+                        );
+                      },
                       errorBannerBuilder: (context, error, stackTrace, documentRef) =>
                           const Center(
                             child: Padding(
@@ -935,6 +992,14 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
+                      iconSize: 19,
+                      color: Colors.white70,
+                      onPressed: _fitPageWidth,
+                      icon: const Icon(Icons.fit_screen_rounded),
+                      tooltip: 'Fit Width',
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
                       iconSize: 20,
                       color: Colors.white70,
                       onPressed: _currentPage < _totalPages - 1
@@ -953,6 +1018,49 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
     );
   }
 
+  double _currentFitWidthScale() {
+    final ctrl = _controller;
+    final doc = _document;
+    if (ctrl == null || doc == null || doc.pages.isEmpty) return 1.0;
+    final idx = _currentPage.clamp(0, doc.pages.length - 1);
+    return computePdfFitWidthZoom(
+      viewportWidth: ctrl.viewSize.width,
+      pageWidth: doc.pages[idx].width,
+      margin: ctrl.params.margin,
+    );
+  }
+
+  void _fitPageWidth() {
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    final target = _currentFitWidthScale();
+    unawaited(
+      ctrl.setZoom(
+        ctrl.centerPosition,
+        target,
+        duration: const Duration(milliseconds: 180),
+      ),
+    );
+  }
+
+  void _toggleDoubleTapZoom() {
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    final fitWidth = _currentFitWidthScale();
+    final isZoomedIn = _zoom > fitWidth * 1.25;
+    final nextZoom = isZoomedIn ? fitWidth : (fitWidth * 2.0).clamp(fitWidth, 5.0);
+    final focal = _doubleTapLocalPos != null
+        ? ctrl.globalToDocument(_doubleTapLocalPos!) ?? ctrl.centerPosition
+        : ctrl.centerPosition;
+    unawaited(
+      ctrl.setZoom(
+        focal,
+        nextZoom,
+        duration: const Duration(milliseconds: 200),
+      ),
+    );
+  }
+
   // ── Bottom Sheet Menu ──────────────────────────────────────────────────
 
   void _showMenuSheet() {
@@ -962,7 +1070,8 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -983,15 +1092,28 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                   const SizedBox(width: 12),
                   const Text('Zoom', style: TextStyle(color: _kMuted, fontSize: 13)),
                   const Spacer(),
+                  TextButton(
+                    onPressed: () {
+                      _fitPageWidth();
+                      setSheetState(() {});
+                    },
+                    child: const Text('Fit', style: TextStyle(color: _kAccent, fontSize: 12)),
+                  ),
                   // Zoom buttons
-                  _menuZoomBtn(Icons.remove, () => _controller?.setZoom(_controller?.centerPosition ?? Offset.zero, _zoom / 1.2)),
+                  _menuZoomBtn(Icons.remove, () {
+                    _controller?.setZoom(_controller?.centerPosition ?? Offset.zero, _zoom / 1.2);
+                    setSheetState(() {});
+                  }),
                   Container(
                     margin: const EdgeInsets.symmetric(horizontal: 8),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
                     decoration: BoxDecoration(color: _kDark, borderRadius: BorderRadius.circular(4)),
                     child: Text('${(_zoom * 100).round()}%', style: const TextStyle(color: Colors.white70, fontSize: 12)),
                   ),
-                  _menuZoomBtn(Icons.add, () => _controller?.setZoom(_controller?.centerPosition ?? Offset.zero, _zoom * 1.2)),
+                  _menuZoomBtn(Icons.add, () {
+                    _controller?.setZoom(_controller?.centerPosition ?? Offset.zero, _zoom * 1.2);
+                    setSheetState(() {});
+                  }),
                 ],
               ),
             ),
@@ -1018,6 +1140,7 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
             }),
             const SizedBox(height: 8),
           ],
+        ),
         ),
       ),
     );
@@ -1286,14 +1409,52 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
     ));
   }
 
-  Future<String> _pageText(int pageIndex) async {
-    if (_document == null) return '';
+  Future<PdfPageText?> _loadPageTextCached(int pageIndex) async {
+    if (_document == null ||
+        pageIndex < 0 ||
+        pageIndex >= _document!.pages.length) {
+      return null;
+    }
+    final cached = _pageTextCache[pageIndex];
+    if (cached != null) return cached;
     try {
       final pt = await _document!.pages[pageIndex].loadText();
-      return pt.fullText.trim();
+      _pageTextCache[pageIndex] = pt;
+      return pt;
     } catch (_) {
-      return '';
+      return null;
     }
+  }
+
+  NarrationPlan _buildPdfPagePlanSync(
+    int pageIndex,
+    PdfPage page,
+    PdfPageText pt,
+    NarrationMode mode,
+  ) {
+    final boxes = <PdfTextBox>[
+      for (final f in pt.fragments)
+        PdfTextBox(
+          text: f.text,
+          left: f.bounds.left,
+          top: f.bounds.top,
+          right: f.bounds.right,
+          bottom: f.bounds.bottom,
+        ),
+    ];
+    return PdfNarrationExtractor.extractPage(
+      pageNumber: pageIndex + 1,
+      boxes: boxes,
+      pageWidth: page.width,
+      pageHeight: page.height,
+      mode: mode,
+      fallbackPlainText: pt.fullText,
+    );
+  }
+
+  Future<String> _pageText(int pageIndex) async {
+    final pt = await _loadPageTextCached(pageIndex);
+    return pt?.fullText.trim() ?? '';
   }
 
   void _setupTtsPolling() {
@@ -1326,24 +1487,114 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
   }
 
   Future<void> _playHudTarget(String text, String source) async {
-    if (text.trim().isEmpty) {
+    final clean = text.trim();
+    if (clean.isEmpty) {
       _showToast('No selectable text on this page');
       if (mounted) setState(() {});
       return;
     }
+    NarrationPlan buildSelectionPlan(NarrationMode mode) =>
+        PdfNarrationExtractor.extractPlainText(
+          pageNumber: _currentPage + 1,
+          plainText: clean,
+          mode: mode,
+        );
+    final initialPlan = buildSelectionPlan(_narrationMode);
     setState(() {
       _showTtsHud = true;
-      _hudText = text;
+      _hudText = initialPlan.fullTranscript.isNotEmpty
+          ? initialPlan.fullTranscript
+          : clean;
       _hudSource = source;
     });
-    await TextActionService.playFromBeginning(text);
+    await TextActionService.playNarrationPlan(
+      initialPlan,
+      planBuilder: buildSelectionPlan,
+    );
     _setupTtsPolling();
     if (mounted) setState(() {});
   }
 
   Future<void> _playPageInHud() async {
-    final text = await _pageText(_currentPage);
-    await _playHudTarget(text, 'Page ${_currentPage + 1}');
+    if (_document == null ||
+        _currentPage < 0 ||
+        _currentPage >= _document!.pages.length) {
+      _showToast('No selectable text on this page');
+      return;
+    }
+
+    var activePage = _currentPage;
+    final firstPt = await _loadPageTextCached(activePage);
+    if (firstPt == null || firstPt.fullText.trim().isEmpty) {
+      _showToast('No selectable text on this page');
+      if (mounted) setState(() {});
+      return;
+    }
+
+    NarrationPlan planForPage(int idx, PdfPageText pt, NarrationMode mode) =>
+        _buildPdfPagePlanSync(idx, _document!.pages[idx], pt, mode);
+
+    final initialPlan = planForPage(activePage, firstPt, _narrationMode);
+    if (initialPlan.spokenBlocks.isEmpty &&
+        planForPage(activePage, firstPt, NarrationMode.verbatim)
+            .spokenBlocks
+            .isEmpty) {
+      _showToast('No selectable text on this page');
+      if (mounted) setState(() {});
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _showTtsHud = true;
+        _hudText = initialPlan.fullTranscript;
+        _hudSource = 'Page ${activePage + 1}';
+      });
+    }
+
+    await TextActionService.playNarrationPlan(
+      initialPlan,
+      planBuilder: (mode) => planForPage(
+        activePage,
+        _pageTextCache[activePage] ?? firstPt,
+        mode,
+      ),
+      onLoadNextPage: () async {
+        final doc = _document;
+        if (doc == null) return null;
+        var nextIdx = activePage + 1;
+        while (nextIdx < doc.pages.length) {
+          final nextPt = await _loadPageTextCached(nextIdx);
+          if (nextPt != null && nextPt.fullText.trim().isNotEmpty) {
+            final mode =
+                TextActionService.activeNarrationMode ?? _narrationMode;
+            final nextPlan = planForPage(nextIdx, nextPt, mode);
+            if (nextPlan.spokenBlocks.isNotEmpty ||
+                planForPage(nextIdx, nextPt, NarrationMode.verbatim)
+                    .spokenBlocks
+                    .isNotEmpty) {
+              activePage = nextIdx;
+              unawaited(
+                _controller?.goToPage(pageNumber: nextIdx + 1) ??
+                    Future<void>.value(),
+              );
+              if (mounted) {
+                setState(() {
+                  _currentPage = nextIdx;
+                  _hudSource = 'Page ${nextIdx + 1}';
+                  _hudText = nextPlan.fullTranscript;
+                });
+              }
+              return nextPlan;
+            }
+          }
+          nextIdx++;
+        }
+        return null;
+      },
+    );
+    _setupTtsPolling();
+    if (mounted) setState(() {});
   }
 
   Future<void> _playSelectionInHud() async {
@@ -1351,12 +1602,14 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
     await _playHudTarget(_selectionText, 'Selection');
   }
 
-  // Context-menu Read Aloud: read the selection if present, else the page in
-  // the viewport. Keeps the HUD mounted and the selection intact so the HUD's
-  // Read Selection stays available.
+  // Context-menu Read Aloud: read the selection if present, else intelligently
+  // read the current page and continue smoothly into subsequent pages.
   Future<void> _readContextAloud() async {
-    final text = _selectionText.isNotEmpty ? _selectionText : await _pageText(_currentPage);
-    await _playHudTarget(text, _selectionText.isNotEmpty ? 'Selection' : 'Page ${_currentPage + 1}');
+    if (_selectionText.isNotEmpty) {
+      await _playHudTarget(_selectionText, 'Selection');
+    } else {
+      await _playPageInHud();
+    }
   }
 
   // -- Floating selection context menu -----------------------------------
@@ -1484,6 +1737,50 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        if (TextActionService.canSwitchNarrationMode)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () {
+                                final isVerbatim =
+                                    TextActionService.activeNarrationMode ==
+                                        NarrationMode.verbatim;
+                                final next = isVerbatim
+                                    ? NarrationMode.mainText
+                                    : NarrationMode.verbatim;
+                                setState(() => _narrationMode = next);
+                                TextActionService.switchNarrationMode(next);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: TextActionService.activeNarrationMode ==
+                                          NarrationMode.verbatim
+                                      ? const Color(0xFF334155)
+                                      : _kAccent.withValues(alpha: 0.22),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  TextActionService.activeNarrationMode ==
+                                          NarrationMode.verbatim
+                                      ? 'Full'
+                                      : 'Smart',
+                                  style: TextStyle(
+                                    color: TextActionService.activeNarrationMode ==
+                                            NarrationMode.verbatim
+                                        ? Colors.white70
+                                        : _kAccent,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         InkWell(
                           borderRadius: BorderRadius.circular(10),
                           onTap: () {
@@ -1508,11 +1805,30 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                   if (preview.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
-                      child: Text(
-                        preview,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5, height: 1.3),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            preview,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5, height: 1.3),
+                          ),
+                          if (TextActionService.omittedSummary.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                TextActionService.omittedSummary,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFF64748B),
+                                  fontSize: 10.5,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   Padding(

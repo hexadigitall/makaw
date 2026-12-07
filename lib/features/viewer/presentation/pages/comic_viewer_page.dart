@@ -318,10 +318,16 @@ class _ComicViewerPageState extends State<ComicViewerPage> {
     if (_direction == ComicReadDirection.vertical) {
       return GestureDetector(
         onTap: () => setState(() => _showChrome = !_showChrome),
-        child: ListView.builder(
-          controller: _verticalCtrl,
-          itemCount: _pages.length,
-          itemBuilder: (_, idx) => _pages[idx].buildImage(fit: BoxFit.fitWidth),
+        child: InteractiveViewer(
+          minScale: 0.85,
+          maxScale: 4.5,
+          panAxis: PanAxis.free,
+          boundaryMargin: const EdgeInsets.all(24),
+          child: ListView.builder(
+            controller: _verticalCtrl,
+            itemCount: _pages.length,
+            itemBuilder: (_, idx) => _pages[idx].buildImage(fit: BoxFit.fitWidth),
+          ),
         ),
       );
     }

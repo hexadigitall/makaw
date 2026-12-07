@@ -1,17 +1,22 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
 
 import 'password_service.dart';
 
 class ImportResult {
   final int bookmarksImported;
   final int passwordsImported;
+  final int updatedPasswords;
+  final int skippedPasswords;
   final List<String> errors;
 
   ImportResult({
     this.bookmarksImported = 0,
     this.passwordsImported = 0,
+    this.updatedPasswords = 0,
+    this.skippedPasswords = 0,
     this.errors = const [],
   });
 
@@ -19,15 +24,35 @@ class ImportResult {
   String get summary {
     final parts = <String>[];
     if (bookmarksImported > 0) parts.add('$bookmarksImported bookmarks');
-    if (passwordsImported > 0) parts.add('$passwordsImported passwords');
+    if (passwordsImported > 0 || updatedPasswords > 0 || skippedPasswords > 0) {
+      final passBits = <String>[];
+      if (passwordsImported > 0) passBits.add('$passwordsImported imported');
+      if (updatedPasswords > 0) passBits.add('$updatedPasswords updated');
+      if (skippedPasswords > 0) passBits.add('$skippedPasswords skipped');
+      parts.add('passwords (${passBits.join(', ')})');
+    }
     if (parts.isEmpty) {
       if (hasErrors) return errors.first;
       return 'Nothing imported';
     }
-    final result = 'Imported ${parts.join(', ')}';
+    final result = 'Processed ${parts.join(', ')}';
     if (hasErrors) return '$result (${errors.length} errors)';
     return result;
   }
+}
+
+/// Parsed preview of a multi-browser CSV file before committing to [PasswordService].
+class ParsedPasswordCsv {
+  final List<({String url, String domain, String username, String password})>
+      validRows;
+  final int skippedInvalid;
+  final List<String> errors;
+
+  const ParsedPasswordCsv({
+    this.validRows = const [],
+    this.skippedInvalid = 0,
+    this.errors = const [],
+  });
 }
 
 class ImportService {
@@ -44,27 +69,56 @@ class ImportService {
     if (result == null || result.files.isEmpty) {
       return ImportResult();
     }
-    final file = File(result.files.single.path!);
-    final content = await file.readAsString();
+    final path = result.files.single.path;
+    if (path == null) return ImportResult();
+    final content = await File(path).readAsString();
     return _parseBookmarksHtml(content);
   }
 
-  Future<ImportResult> pickAndImportPasswords() async {
+  /// Opens the system CSV file picker using an external-picker lease so
+  /// Android lifecycle pause during file selection does not re-lock the vault.
+  Future<ParsedPasswordCsv?> pickAndPreviewPasswordsCsv() async {
+    if (_passwords.isLocked) {
+      return const ParsedPasswordCsv(
+        errors: ['Passwords are locked. Unlock Passwords before importing.'],
+      );
+    }
+    final result = await _passwords.runWithExternalPickerLease(
+      () => FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['csv', 'txt'],
+      ),
+    );
+    if (result == null || result.files.isEmpty) {
+      return null;
+    }
+    final path = result.files.single.path;
+    if (path == null) return null;
+    final content = await File(path).readAsString();
+    return parsePasswordsCsv(content);
+  }
+
+  Future<ImportResult> pickAndImportPasswords({
+    bool updateExisting = false,
+  }) async {
     if (_passwords.isLocked) {
       return ImportResult(
         errors: ['Passwords are locked. Unlock Passwords before importing.'],
       );
     }
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['csv'],
+    final result = await _passwords.runWithExternalPickerLease(
+      () => FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['csv', 'txt'],
+      ),
     );
     if (result == null || result.files.isEmpty) {
       return ImportResult();
     }
-    final file = File(result.files.single.path!);
-    final content = await file.readAsString();
-    return importPasswordsCsv(content);
+    final path = result.files.single.path;
+    if (path == null) return ImportResult();
+    final content = await File(path).readAsString();
+    return importPasswordsCsv(content, updateExisting: updateExisting);
   }
 
   ImportResult _parseBookmarksHtml(String html) {
@@ -93,88 +147,236 @@ class ImportService {
     return ImportResult(bookmarksImported: count, errors: errors);
   }
 
-  Future<ImportResult> importPasswordsCsv(String csv) async {
-    if (_passwords.isLocked) {
-      return ImportResult(
-        errors: ['Passwords are locked. Unlock Passwords before importing.'],
-      );
+  /// Parses multi-line RFC 4180 CSV content (Chrome, Edge, Brave, Firefox,
+  /// Safari, Bitwarden, 1Password, KeePass) into candidate login rows.
+  static ParsedPasswordCsv parsePasswordsCsv(String csv) {
+    final table = parseCsvTable(csv);
+    if (table.isEmpty) {
+      return const ParsedPasswordCsv();
     }
-    int count = 0;
-    final errors = <String>[];
-    final lines = csv.split('\n');
-    if (lines.isEmpty) return ImportResult();
+    final headers = table.first.map((s) => s.trim().toLowerCase()).toList();
 
-    final rawHeader = lines[0].endsWith('\r')
-        ? lines[0].substring(0, lines[0].length - 1)
-        : lines[0];
-    final headers = _parseCsvLine(
-      rawHeader,
-    ).map((s) => s.trim().toLowerCase()).toList();
+    final urlIdx = headers.indexWhere(
+      (h) =>
+          h == 'url' ||
+          h == 'site' ||
+          h == 'hostname' ||
+          h == 'origin' ||
+          h == 'website' ||
+          h == 'login_uri' ||
+          h == 'httpRealm',
+    );
+    final resolvedUrlIdx = urlIdx >= 0
+        ? urlIdx
+        : headers.indexWhere((h) => h.contains('url') || h.contains('uri'));
 
-    final urlIdx = headers.indexWhere((h) => h == 'url' || h == 'site');
-    final usernameIdx = headers.indexWhere((h) => h.contains('user'));
-    final passwordIdx = headers.indexWhere((h) => h.contains('pass'));
+    final usernameIdx = headers.indexWhere(
+      (h) =>
+          h == 'username' ||
+          h == 'user' ||
+          h == 'login_username' ||
+          h == 'email' ||
+          h.contains('user') ||
+          h.contains('login'),
+    );
+    final passwordIdx = headers.indexWhere(
+      (h) =>
+          h == 'password' ||
+          h == 'pass' ||
+          h == 'login_password' ||
+          h.contains('pass'),
+    );
 
-    if (urlIdx < 0 || usernameIdx < 0 || passwordIdx < 0) {
-      return ImportResult(
+    if (resolvedUrlIdx < 0 || usernameIdx < 0 || passwordIdx < 0) {
+      return const ParsedPasswordCsv(
         errors: [
           'Unrecognized CSV format. Expected columns: url, username, password',
         ],
       );
     }
 
-    for (int i = 1; i < lines.length; i++) {
-      final rawLine = lines[i].endsWith('\r')
-          ? lines[i].substring(0, lines[i].length - 1)
-          : lines[i];
-      if (rawLine.trim().isEmpty) continue;
-      try {
-        final cols = _parseCsvLine(rawLine);
-        final url = cols[urlIdx].trim();
-        final username = cols[usernameIdx].trim();
-        // Preserve exact password characters (including leading/trailing spaces).
-        final password = cols[passwordIdx];
-        if (url.isNotEmpty && username.isNotEmpty && password.isNotEmpty) {
-          final parsedHost = Uri.tryParse(url)?.host ?? '';
-          final domain = parsedHost.isNotEmpty
-              ? parsedHost.replaceFirst('www.', '')
-              : url;
-          await _passwords.importPassword(domain, url, username, password);
-          count++;
-        }
-      } on PasswordVaultLockedException {
-        errors.add('Passwords were locked before import finished.');
-        break;
-      } catch (e) {
-        errors.add('Error importing line ${i + 1}: $e');
+    final validRows =
+        <({String url, String domain, String username, String password})>[];
+    final errors = <String>[];
+    var skippedInvalid = 0;
+
+    for (var i = 1; i < table.length; i++) {
+      final cols = table[i];
+      if (cols.every((c) => c.trim().isEmpty)) continue;
+      if (cols.length <= resolvedUrlIdx ||
+          cols.length <= usernameIdx ||
+          cols.length <= passwordIdx) {
+        skippedInvalid++;
+        continue;
       }
+      final url = cols[resolvedUrlIdx].trim();
+      final username = cols[usernameIdx].trim();
+      // Preserve exact password characters (including leading/trailing spaces).
+      final password = cols[passwordIdx];
+      final lowerUrl = url.toLowerCase();
+      if (url.isEmpty ||
+          username.isEmpty ||
+          password.isEmpty ||
+          lowerUrl.startsWith('chrome://') ||
+          lowerUrl.startsWith('edge://') ||
+          lowerUrl.startsWith('about:')) {
+        skippedInvalid++;
+        continue;
+      }
+      final parsedHost = Uri.tryParse(url)?.host ?? '';
+      final domain = parsedHost.isNotEmpty
+          ? parsedHost.replaceFirst('www.', '')
+          : url;
+      validRows.add((
+        url: url,
+        domain: domain,
+        username: username,
+        password: password,
+      ));
     }
 
-    return ImportResult(passwordsImported: count, errors: errors);
+    return ParsedPasswordCsv(
+      validRows: validRows,
+      skippedInvalid: skippedInvalid,
+      errors: errors,
+    );
   }
 
-  List<String> _parseCsvLine(String line) {
-    final result = <String>[];
-    bool inQuotes = false;
-    StringBuffer current = StringBuffer();
-    for (int i = 0; i < line.length; i++) {
-      final char = line[i];
-      if (char == '"') {
-        if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
-          current.write('"');
+  Future<ImportResult> importPasswordsCsv(
+    String csv, {
+    bool updateExisting = false,
+  }) async {
+    if (_passwords.isLocked) {
+      return ImportResult(
+        errors: ['Passwords are locked. Unlock Passwords before importing.'],
+      );
+    }
+    final parsed = parsePasswordsCsv(csv);
+    if (parsed.errors.isNotEmpty && parsed.validRows.isEmpty) {
+      return ImportResult(errors: parsed.errors);
+    }
+    if (parsed.validRows.isEmpty) {
+      return ImportResult(skippedPasswords: parsed.skippedInvalid);
+    }
+    try {
+      final batch = await _passwords.importBatch(
+        parsed.validRows,
+        updateExisting: updateExisting,
+      );
+      return ImportResult(
+        passwordsImported: batch.imported,
+        updatedPasswords: batch.updated,
+        skippedPasswords: batch.skipped + parsed.skippedInvalid,
+        errors: [...parsed.errors, ...batch.errors],
+      );
+    } on PasswordVaultLockedException {
+      return ImportResult(
+        errors: ['Passwords were locked before import finished.'],
+      );
+    }
+  }
+
+  /// Formats all [entries] in Chrome / Edge / Brave / Firefox / Safari /
+  /// Bitwarden-compatible RFC 4180 CSV format (`name,url,username,password,note`).
+  static String formatPasswordsCsv(List<PasswordEntry> entries) {
+    final buf = StringBuffer('name,url,username,password,note\r\n');
+    for (final e in entries) {
+      final url = e.url.isNotEmpty
+          ? e.url
+          : (e.domain.contains('://') ? e.domain : 'https://${e.domain}');
+      buf.writeAll([
+        _csvEscape(e.domain),
+        _csvEscape(url),
+        _csvEscape(e.username),
+        _csvEscape(e.password),
+        _csvEscape(''),
+      ], ',');
+      buf.write('\r\n');
+    }
+    return buf.toString();
+  }
+
+  /// Exports unlocked vault entries as a Chrome-compatible CSV into [dir]
+  /// using atomic temp-file write + rename.
+  Future<File> exportPasswordsToDirectory(Directory dir) async {
+    if (_passwords.isLocked) {
+      throw const PasswordVaultLockedException(
+        'Unlock Passwords before exporting.',
+      );
+    }
+    final entries = await _passwords.getAll();
+    final csv = formatPasswordsCsv(entries);
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    final now = DateTime.now();
+    final stamp =
+        '${now.year.toString().padLeft(4, '0')}'
+        '${now.month.toString().padLeft(2, '0')}'
+        '${now.day.toString().padLeft(2, '0')}-'
+        '${now.hour.toString().padLeft(2, '0')}'
+        '${now.minute.toString().padLeft(2, '0')}'
+        '${now.second.toString().padLeft(2, '0')}';
+    final target = File(p.join(dir.path, 'makaw-passwords-$stamp.csv'));
+    final tmp = File('${target.path}.tmp');
+    await tmp.writeAsString(csv);
+    return tmp.rename(target.path);
+  }
+
+  static String _csvEscape(String raw) {
+    if (raw.contains(',') ||
+        raw.contains('"') ||
+        raw.contains('\n') ||
+        raw.contains('\r')) {
+      return '"${raw.replaceAll('"', '""')}"';
+    }
+    return raw;
+  }
+
+  /// Full RFC 4180 CSV parser supporting UTF-8 BOM, escaped quotes, and
+  /// multiline quoted values (such as browser password export notes).
+  static List<List<String>> parseCsvTable(String rawCsv) {
+    var input = rawCsv;
+    if (input.startsWith('\uFEFF')) {
+      input = input.substring(1);
+    }
+    if (input.trim().isEmpty) return const [];
+
+    final rows = <List<String>>[];
+    var row = <String>[];
+    var cell = StringBuffer();
+    var inQuotes = false;
+
+    for (var i = 0; i < input.length; i++) {
+      final ch = input[i];
+      if (ch == '"') {
+        if (inQuotes && i + 1 < input.length && input[i + 1] == '"') {
+          cell.write('"');
           i++;
         } else {
           inQuotes = !inQuotes;
         }
-      } else if (char == ',' && !inQuotes) {
-        result.add(current.toString());
-        current = StringBuffer();
+      } else if (ch == ',' && !inQuotes) {
+        row.add(cell.toString());
+        cell = StringBuffer();
+      } else if ((ch == '\n' || ch == '\r') && !inQuotes) {
+        if (ch == '\r' && i + 1 < input.length && input[i + 1] == '\n') {
+          i++;
+        }
+        row.add(cell.toString());
+        rows.add(row);
+        row = <String>[];
+        cell = StringBuffer();
       } else {
-        current.write(char);
+        cell.write(ch);
       }
     }
-    result.add(current.toString());
-    return result;
+
+    if (cell.isNotEmpty || row.isNotEmpty) {
+      row.add(cell.toString());
+      rows.add(row);
+    }
+    return rows;
   }
 
   void _addBookmark(String title, String url) {

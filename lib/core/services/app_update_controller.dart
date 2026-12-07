@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -26,6 +27,10 @@ class AppUpdateController extends ChangeNotifier {
 
   static const String _dismissedVersionKey = 'makaw_dismissed_update_version';
   static const String _lastCheckMsKey = 'makaw_last_update_check_ms';
+  static const String _pendingApkPathKey = 'makaw_pending_apk_path';
+  static const String _pendingApkVersionKey = 'makaw_pending_apk_version';
+  static const String _pendingApkUrlKey = 'makaw_pending_apk_url';
+  static const String _pendingApkPromptedKey = 'makaw_pending_apk_prompted';
 
   UpdateService? _service;
   UpdateService get service => _service ??= UpdateService(
@@ -78,6 +83,14 @@ class AppUpdateController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _dismissedVersion = prefs.getString(_dismissedVersionKey);
+
+      final recovered = await _recoverPendingVerifiedApk(prefs, triggerIfFresh: true);
+      if (recovered && !manual) {
+        return UpdateCheckResponse(
+          result: UpdateCheckResult.available,
+          info: _availableUpdate,
+        );
+      }
 
       if (!manual) {
         final lastMs = prefs.getInt(_lastCheckMsKey) ?? 0;
@@ -194,8 +207,82 @@ class AppUpdateController extends ChangeNotifier {
     _progress = 1.0;
     _phase = AppUpdatePhase.readyToInstall;
     notifyListeners();
+    await _savePendingVerifiedApk(path, info);
 
     await triggerInstall();
+  }
+
+  Future<void> _savePendingVerifiedApk(String path, UpdateInfo info) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_pendingApkPathKey, path);
+      await prefs.setString(_pendingApkVersionKey, info.versionName);
+      await prefs.setString(_pendingApkUrlKey, info.apkUrl);
+      await prefs.setBool(_pendingApkPromptedKey, false);
+    } catch (_) {}
+  }
+
+  Future<void> _clearPendingVerifiedApk() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_pendingApkPathKey);
+      await prefs.remove(_pendingApkVersionKey);
+      await prefs.remove(_pendingApkUrlKey);
+      await prefs.remove(_pendingApkPromptedKey);
+    } catch (_) {}
+  }
+
+  Future<bool> _recoverPendingVerifiedApk(
+    SharedPreferences prefs, {
+    bool triggerIfFresh = false,
+  }) async {
+    try {
+      final pendingPath = prefs.getString(_pendingApkPathKey) ?? '';
+      final pendingVer = prefs.getString(_pendingApkVersionKey) ?? '';
+      final pendingUrl = prefs.getString(_pendingApkUrlKey) ?? '';
+      if (pendingPath.isEmpty || pendingVer.isEmpty) return false;
+
+      final file = File(pendingPath);
+      if (!file.existsSync() || file.lengthSync() <= 0) {
+        await _clearPendingVerifiedApk();
+        return false;
+      }
+
+      String currentVersion = '';
+      try {
+        final pkg = await service.packageInfo;
+        currentVersion = pkg.version;
+      } catch (_) {}
+
+      if (currentVersion.isNotEmpty &&
+          !UpdateService.isNewerVersion(pendingVer, currentVersion)) {
+        await _clearPendingVerifiedApk();
+        return false;
+      }
+
+      final alreadyPrompted = prefs.getBool(_pendingApkPromptedKey) ?? false;
+      final canInstall = await service.canInstallPackages();
+      _availableUpdate = UpdateInfo(
+        versionCode: 0,
+        versionName: pendingVer,
+        apkUrl: pendingUrl,
+        releaseNotes: 'Makaw v$pendingVer ready to install',
+      );
+      _downloadedApkPath = pendingPath;
+      _errorMessage = null;
+      _phase = canInstall
+          ? AppUpdatePhase.readyToInstall
+          : AppUpdatePhase.needsInstallPermission;
+      notifyListeners();
+
+      if (triggerIfFresh && canInstall && !alreadyPrompted) {
+        await prefs.setBool(_pendingApkPromptedKey, true);
+        await triggerInstall();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Launches the native Android installer for an already downloaded/verified APK.
@@ -226,12 +313,24 @@ class AppUpdateController extends ChangeNotifier {
         notifyListeners();
         break;
     }
+    if (status == ApkInstallStatus.started && _downloadedApkPath != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_pendingApkPromptedKey, true);
+      } catch (_) {}
+    }
     return status;
   }
 
   /// Handles foreground resume: auto-completes installation after the user grants
   /// `REQUEST_INSTALL_PACKAGES` in Android Settings, or runs a throttled check.
   Future<void> onAppResumed() async {
+    if (_phase == AppUpdatePhase.idle) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await _recoverPendingVerifiedApk(prefs, triggerIfFresh: true);
+      } catch (_) {}
+    }
     if (_phase == AppUpdatePhase.needsInstallPermission &&
         _downloadedApkPath != null) {
       final allowed = await service.canInstallPackages();
@@ -265,6 +364,7 @@ class AppUpdateController extends ChangeNotifier {
     _phase = AppUpdatePhase.idle;
     _progress = 0.0;
     _errorMessage = null;
+    unawaited(_clearPendingVerifiedApk());
     notifyListeners();
   }
 

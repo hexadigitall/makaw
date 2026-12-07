@@ -6,11 +6,14 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/platform/platform_paths.dart';
+import '../../../../core/services/app_update_controller.dart';
 import '../../../../core/services/root_service.dart';
 import '../../../../core/services/session_restore_state.dart';
+import '../../../../core/services/update_service.dart';
 import '../../../../core/storage/settings_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
+import '../../../../core/ui/makaw_toast.dart';
 import '../../../browser/data/services/content_blocker_service.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
 import '../../../music/data/services/music_player_service.dart';
@@ -65,6 +68,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
   bool _autoFetchLyrics = true;
   bool _saveLrcToFolder = true;
   bool _hidePrivateVideoFolder = false;
+  bool _checkingUpdates = false;
   String _versionLabel = 'Makaw';
 
   @override
@@ -428,6 +432,16 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             Divider(height: 1, color: colors.border),
             _tile(
               colors,
+              icon: Icons.system_update_rounded,
+              title: 'Check for updates',
+              subtitle: _checkingUpdates
+                  ? 'Checking latest Makaw release…'
+                  : 'Download & install updates in-app ($_versionLabel)',
+              onTap: _checkingUpdates ? null : _checkForUpdatesFromSettings,
+            ),
+            Divider(height: 1, color: colors.border),
+            _tile(
+              colors,
               icon: Icons.tune,
               title: 'Raw settings',
               subtitle: 'Inspect or edit stored key/value preferences',
@@ -464,6 +478,40 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
       cb.protectTyposquatting,
     ];
     return flags.where((f) => f).length;
+  }
+
+  Future<void> _checkForUpdatesFromSettings() async {
+    setState(() => _checkingUpdates = true);
+    try {
+      final resp = await AppUpdateController.instance.checkForUpdate(manual: true);
+      if (!mounted) return;
+      if (resp == null) {
+        MakawToast.info(context, 'Update check already in progress');
+        return;
+      }
+      switch (resp.result) {
+        case UpdateCheckResult.available:
+          final ver = resp.info?.versionName ?? '';
+          MakawToast.success(
+            context,
+            ver.isNotEmpty
+                ? 'Update v$ver ready — tap the Update pill'
+                : 'Update ready — tap the Update pill',
+          );
+          break;
+        case UpdateCheckResult.upToDate:
+          MakawToast.info(context, 'Makaw is already up to date ($_versionLabel)');
+          break;
+        case UpdateCheckResult.error:
+          MakawToast.warning(
+            context,
+            'Update check failed: ${resp.error ?? "network error"}',
+          );
+          break;
+      }
+    } finally {
+      if (mounted) setState(() => _checkingUpdates = false);
+    }
   }
 
   Future<void> _setAutoFetchLyrics(bool val) async {

@@ -1,7 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../../core/ui/makaw_folder_picker.dart';
+import '../../../browser/data/services/import_service.dart';
 import '../../../browser/data/services/password_service.dart';
 
 class PasswordsPage extends StatefulWidget {
@@ -46,8 +53,9 @@ class _PasswordsPageState extends State<PasswordsPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
+        state == AppLifecycleState.hidden) {
+      _service.lockOnBackground();
+    } else if (state == AppLifecycleState.detached) {
       _service.lock();
     }
   }
@@ -242,6 +250,55 @@ class _PasswordsPageState extends State<PasswordsPage>
               tooltip: 'Add password',
               onPressed: _showAddDialog,
             ),
+            PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert, color: c.textSecondary),
+              tooltip: 'Import, export & PIN',
+              onSelected: (value) {
+                switch (value) {
+                  case 'import_csv':
+                    _importFromBrowserCsv();
+                    break;
+                  case 'export_csv':
+                    _exportToBrowserCsv();
+                    break;
+                  case 'change_pin':
+                    _showChangePinDialog();
+                    break;
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'import_csv',
+                  child: Row(
+                    children: [
+                      Icon(Icons.file_download_outlined, size: 19),
+                      SizedBox(width: 10),
+                      Text('Import from browser (CSV)'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'export_csv',
+                  child: Row(
+                    children: [
+                      Icon(Icons.file_upload_outlined, size: 19),
+                      SizedBox(width: 10),
+                      Text('Export to browser (CSV)'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'change_pin',
+                  child: Row(
+                    children: [
+                      Icon(Icons.pin_outlined, size: 19),
+                      SizedBox(width: 10),
+                      Text('Change master PIN'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ],
         ],
       ),
@@ -301,32 +358,82 @@ class _PasswordsPageState extends State<PasswordsPage>
   Widget _buildEmptyState() {
     final c = MakawColors.of(context);
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.password, size: 64, color: c.textSubtle),
-          const SizedBox(height: 16),
-          Text(
-            _query.isNotEmpty ? 'No results' : 'No saved passwords',
-            style: TextStyle(color: c.textMuted, fontSize: 16),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Saved login credentials will appear here',
-            style: TextStyle(color: c.textSubtle, fontSize: 13),
-          ),
-        ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.password, size: 64, color: c.textSubtle),
+            const SizedBox(height: 16),
+            Text(
+              _query.isNotEmpty ? 'No results' : 'No saved passwords',
+              style: TextStyle(color: c.textMuted, fontSize: 16),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Saved login credentials will appear here',
+              style: TextStyle(color: c.textSubtle, fontSize: 13),
+              textAlign: TextAlign.center,
+            ),
+            if (_query.isEmpty) ...[
+              const SizedBox(height: 20),
+              OutlinedButton.icon(
+                onPressed: _importFromBrowserCsv,
+                icon: const Icon(Icons.file_download_outlined, size: 18),
+                label: const Text('Import from browser (CSV)'),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildList() {
     final c = MakawColors.of(context);
+    final health = PasswordService.analyzeHealth(_entries);
+    final showHealth =
+        _query.isEmpty && (health.weakCount > 0 || health.reusedCount > 0);
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 24),
-      itemCount: _entries.length,
-      itemBuilder: (_, i) {
-        final e = _entries[i];
+      itemCount: _entries.length + (showHealth ? 1 : 0),
+      itemBuilder: (_, rawIndex) {
+        if (showHealth && rawIndex == 0) {
+          final bits = <String>[
+            if (health.weakCount > 0) '${health.weakCount} weak',
+            if (health.reusedCount > 0) '${health.reusedCount} reused',
+          ];
+          return Container(
+            margin: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: const Color(0xFFF59E0B).withValues(alpha: 0.4),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.shield_outlined,
+                  size: 18,
+                  color: Color(0xFFF59E0B),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Vault health: ${bits.join(' · ')} — review logins to strengthen security',
+                    style: TextStyle(color: c.textPrimary, fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        final e = _entries[rawIndex - (showHealth ? 1 : 0)];
+        final isFlagged =
+            health.weakIds.contains(e.id) || health.reusedIds.contains(e.id);
         return ListTile(
           leading: CircleAvatar(
             backgroundColor: c.surface,
@@ -338,9 +445,26 @@ class _PasswordsPageState extends State<PasswordsPage>
               ),
             ),
           ),
-          title: Text(
-            e.domain,
-            style: TextStyle(color: c.textPrimary, fontSize: 14),
+          title: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  e.domain,
+                  style: TextStyle(color: c.textPrimary, fontSize: 14),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (isFlagged)
+                const Padding(
+                  padding: EdgeInsets.only(left: 6),
+                  child: Icon(
+                    Icons.warning_amber_rounded,
+                    size: 15,
+                    color: Color(0xFFF59E0B),
+                  ),
+                ),
+            ],
           ),
           subtitle: Text(
             '${e.username}  •  ••••••••',
@@ -354,6 +478,287 @@ class _PasswordsPageState extends State<PasswordsPage>
         );
       },
     );
+  }
+
+  Future<void> _importFromBrowserCsv() async {
+    if (_isLocked) return;
+    final importer = ImportService(passwords: _service);
+    final preview = await importer.pickAndPreviewPasswordsCsv();
+    if (!mounted || preview == null) return;
+    if (preview.errors.isNotEmpty && preview.validRows.isEmpty) {
+      _toast(preview.errors.first);
+      return;
+    }
+    if (preview.validRows.isEmpty) {
+      _toast('No valid logins found in CSV');
+      return;
+    }
+    var updateExisting = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
+            backgroundColor: c.surface,
+            title: Text(
+              'Import ${preview.validRows.length} passwords',
+              style: TextStyle(color: c.textPrimary, fontSize: 17),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Ready to import ${preview.validRows.length} login(s)'
+                  '${preview.skippedInvalid > 0 ? " (${preview.skippedInvalid} unsupported/empty rows skipped)" : ""}.',
+                  style: TextStyle(color: c.textMuted, fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: updateExisting,
+                  title: Text(
+                    'Update matching existing logins',
+                    style: TextStyle(color: c.textPrimary, fontSize: 13),
+                  ),
+                  subtitle: Text(
+                    'When off, duplicates with the same site & username are skipped.',
+                    style: TextStyle(color: c.textSubtle, fontSize: 11.5),
+                  ),
+                  onChanged: (v) =>
+                      setDlgState(() => updateExisting = v ?? false),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text('Cancel', style: TextStyle(color: c.textMuted)),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text(
+                  'Import',
+                  style: TextStyle(color: Color(0xFFF472B6)),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final batch = await _service.importBatch(
+        preview.validRows,
+        updateExisting: updateExisting,
+      );
+      await _load();
+      if (!mounted) return;
+      _toast(
+        'Imported ${batch.imported}'
+        '${batch.updated > 0 ? ", updated ${batch.updated}" : ""}'
+        '${batch.skipped > 0 ? ", skipped ${batch.skipped}" : ""}',
+      );
+    } on PasswordVaultLockedException {
+      if (mounted) _toast('Vault locked — unlock to finish import');
+    } catch (_) {
+      if (mounted) _toast('Could not import passwords');
+    }
+  }
+
+  Future<void> _exportToBrowserCsv() async {
+    if (_isLocked) return;
+    final entries = await _service.getAll();
+    if (!mounted) return;
+    if (entries.isEmpty) {
+      _toast('No saved passwords to export');
+      return;
+    }
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.surface,
+          title: Text(
+            'Export passwords (CSV)',
+            style: TextStyle(color: c.textPrimary, fontSize: 17),
+          ),
+          content: Text(
+            'Your ${entries.length} password(s) will be exported as an unencrypted Chrome/Firefox/Edge-compatible CSV file. Anyone who accesses that file can read them — delete it once imported.',
+            style: TextStyle(color: c.textMuted, fontSize: 13),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text('Cancel', style: TextStyle(color: c.textMuted)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('share'),
+              child: const Text('Share CSV'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('save'),
+              child: const Text(
+                'Save to folder',
+                style: TextStyle(color: Color(0xFFF472B6)),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (action == null || !mounted) return;
+
+    final importer = ImportService(passwords: _service);
+    if (action == 'save') {
+      final dirPath = await _service.runWithExternalPickerLease(
+        () => MakawFolderPicker.pickDirectory(
+          context,
+          title: 'Save passwords CSV',
+        ),
+      );
+      if (dirPath == null || !mounted) return;
+      try {
+        final file = await importer.exportPasswordsToDirectory(Directory(dirPath));
+        if (mounted) _toast('Saved ${p.basename(file.path)}');
+      } catch (_) {
+        if (mounted) _toast('Could not export passwords CSV');
+      }
+      return;
+    }
+
+    if (action == 'share') {
+      File? tmpFile;
+      try {
+        final tempDir = await getTemporaryDirectory();
+        tmpFile = await importer.exportPasswordsToDirectory(tempDir);
+        final pathToShare = tmpFile.path;
+        await _service.runWithExternalPickerLease(
+          () => Share.shareXFiles(
+            [XFile(pathToShare, mimeType: 'text/csv')],
+            text: 'Makaw Passwords CSV',
+          ),
+        );
+      } catch (_) {
+        if (mounted) _toast('Could not share passwords CSV');
+      } finally {
+        try {
+          if (tmpFile != null && tmpFile.existsSync()) {
+            await tmpFile.delete();
+          }
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> _showChangePinDialog() async {
+    if (_isLocked) return;
+    final curCtl = TextEditingController();
+    final newCtl = TextEditingController();
+    final confirmCtl = TextEditingController();
+    String? errorText;
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
+            backgroundColor: c.surface,
+            title: Text(
+              'Change master PIN',
+              style: TextStyle(color: c.textPrimary, fontSize: 17),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: curCtl,
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    style: TextStyle(color: c.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'Current PIN',
+                      labelStyle: TextStyle(color: c.textMuted),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: newCtl,
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    style: TextStyle(color: c.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'New PIN (min 4 chars)',
+                      labelStyle: TextStyle(color: c.textMuted),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: confirmCtl,
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    style: TextStyle(color: c.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'Confirm new PIN',
+                      labelStyle: TextStyle(color: c.textMuted),
+                    ),
+                  ),
+                  if (errorText != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorText!,
+                      style: const TextStyle(color: Color(0xFFF87171), fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text('Cancel', style: TextStyle(color: c.textMuted)),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final next = newCtl.text.trim();
+                  if (next.length < 4) {
+                    setDlgState(() => errorText = 'PIN must be at least 4 characters');
+                    return;
+                  }
+                  if (next != confirmCtl.text.trim()) {
+                    setDlgState(() => errorText = 'New PINs do not match');
+                    return;
+                  }
+                  final ok = await _service.changePin(curCtl.text, next);
+                  if (!ok) {
+                    setDlgState(() => errorText = 'Current PIN is incorrect');
+                    return;
+                  }
+                  if (ctx.mounted) Navigator.of(ctx).pop(true);
+                },
+                child: const Text(
+                  'Update PIN',
+                  style: TextStyle(color: Color(0xFFF472B6)),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    curCtl.dispose();
+    newCtl.dispose();
+    confirmCtl.dispose();
+    if (changed == true && mounted) {
+      _toast('Master PIN updated');
+    }
   }
 
   Future<void> _showAddDialog() async {
@@ -723,6 +1128,7 @@ class _PasswordEditorDialogState extends State<_PasswordEditorDialog> {
   late final TextEditingController _domainCtl;
   late final TextEditingController _userCtl;
   late final TextEditingController _passCtl;
+  bool _obscurePass = true;
   String? _errorText;
 
   @override
@@ -776,10 +1182,37 @@ class _PasswordEditorDialogState extends State<_PasswordEditorDialog> {
           TextField(
             controller: _passCtl,
             style: TextStyle(color: c.textPrimary),
-            obscureText: true,
+            obscureText: _obscurePass,
             decoration: InputDecoration(
               labelText: 'Password',
               labelStyle: TextStyle(color: c.textMuted),
+              suffixIcon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: Icon(
+                      _obscurePass ? Icons.visibility : Icons.visibility_off,
+                      size: 18,
+                      color: c.textMuted,
+                    ),
+                    tooltip: _obscurePass ? 'Show password' : 'Hide password',
+                    onPressed: () =>
+                        setState(() => _obscurePass = !_obscurePass),
+                  ),
+                  IconButton(
+                    icon: const Icon(
+                      Icons.auto_fix_high_rounded,
+                      size: 18,
+                      color: Color(0xFFF472B6),
+                    ),
+                    tooltip: 'Generate strong password',
+                    onPressed: () => setState(() {
+                      _passCtl.text = PasswordService.generateStrongPassword();
+                      _obscurePass = false;
+                    }),
+                  ),
+                ],
+              ),
             ),
           ),
           if (_errorText != null) ...[

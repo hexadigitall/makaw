@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../documents/application/document_narration_extractor.dart';
 import '../../../documents/data/services/document_state_service.dart';
 import '../../../../core/services/text_action_service.dart';
 import '../../../../core/ui/in_app_browser_sheet.dart';
@@ -122,11 +123,43 @@ class _HtmlViewerPageState extends State<HtmlViewerPage> {
             IconButton(
               icon: Icon(Icons.headphones_rounded, color: Theme.of(context).colorScheme.onSurface, size: 20),
               onPressed: () async {
-                final text = await _controller!.evaluateJavascript(source: 'document.body.innerText');
-                final clean = (text?.toString() ?? '').replaceAll(RegExp(r'^null$'), '').trim();
-                if (clean.isNotEmpty && mounted) {
-                  showReadAloudDialog(context, clean);
-                } else if (mounted) {
+                final rawHtml = await _controller!.evaluateJavascript(
+                  source: 'document.documentElement ? document.documentElement.outerHTML : ""',
+                );
+                final htmlStr =
+                    (rawHtml?.toString() ?? '').replaceAll(RegExp(r'^null$'), '').trim();
+                final text = await _controller!.evaluateJavascript(
+                  source: 'document.body ? document.body.innerText : ""',
+                );
+                final clean =
+                    (text?.toString() ?? '').replaceAll(RegExp(r'^null$'), '').trim();
+                if (!mounted) return;
+                if (htmlStr.isNotEmpty) {
+                  await showStructuredReadAloudDialog(
+                    context,
+                    planBuilder: (mode) {
+                      final plan = DocumentNarrationExtractor.extractFromXhtml(
+                        htmlStr,
+                        mode: mode,
+                      );
+                      if (plan.spokenBlocks.isNotEmpty || clean.isEmpty) {
+                        return plan;
+                      }
+                      return DocumentNarrationExtractor.extractFromPlainText(
+                        clean,
+                        mode: mode,
+                      );
+                    },
+                  );
+                } else if (clean.isNotEmpty) {
+                  await showStructuredReadAloudDialog(
+                    context,
+                    planBuilder: (mode) => DocumentNarrationExtractor.extractFromPlainText(
+                      clean,
+                      mode: mode,
+                    ),
+                  );
+                } else {
                   MakawToast.warning(context, 'No readable text on page');
                 }
               },

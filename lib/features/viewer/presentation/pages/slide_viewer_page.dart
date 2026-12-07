@@ -9,6 +9,7 @@ import 'package:xml/xml.dart';
 import '../../../../core/services/text_action_service.dart';
 import '../../../../core/ui/in_app_browser_sheet.dart';
 import '../../../../core/utils/natural_sort.dart';
+import '../../../documents/application/document_narration_extractor.dart';
 import '../../../documents/data/services/document_state_service.dart';
 
 class _SlideData {
@@ -307,13 +308,60 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
               tooltip: 'Listen to Slide',
               onPressed: () {
                 final s = _slides[_currentSlide];
-                final buf = StringBuffer()..writeln(s.title);
-                for (final line in s.lines) {
-                  buf.writeln(line);
+                if (s.title.trim().isEmpty &&
+                    s.lines.isEmpty &&
+                    s.notes.trim().isEmpty) {
+                  return;
                 }
-                if (s.notes.isNotEmpty) buf.writeln('Speaker notes: ${s.notes}');
-                final txt = buf.toString().trim();
-                if (txt.isNotEmpty) showReadAloudDialog(context, txt);
+                showStructuredReadAloudDialog(
+                  context,
+                  planBuilder: (mode) {
+                    final blocks = <NarrationBlock>[];
+                    if (s.title.trim().isNotEmpty) {
+                      blocks.add(NarrationBlock(
+                        sourceId: 'slide_${_currentSlide}_title',
+                        kind: NarrationBlockKind.heading,
+                        text: s.title.trim(),
+                        includedInMainText: true,
+                      ));
+                    }
+                    for (var i = 0; i < s.lines.length; i++) {
+                      final line = s.lines[i].trim();
+                      if (line.isEmpty) continue;
+                      blocks.add(NarrationBlock(
+                        sourceId: 'slide_${_currentSlide}_line_$i',
+                        kind: NarrationBlockKind.listItem,
+                        text: line,
+                        includedInMainText: true,
+                      ));
+                    }
+                    if (s.notes.trim().isNotEmpty) {
+                      blocks.add(NarrationBlock(
+                        sourceId: 'slide_${_currentSlide}_notes',
+                        kind: NarrationBlockKind.aside,
+                        text: 'Speaker notes: ${s.notes.trim()}',
+                        includedInMainText: false,
+                      ));
+                    }
+                    if (mode == NarrationMode.verbatim) {
+                      return NarrationPlan(
+                        mode: mode,
+                        language: 'en',
+                        spokenBlocks: List.unmodifiable(blocks),
+                      );
+                    }
+                    return NarrationPlan(
+                      mode: mode,
+                      language: 'en',
+                      spokenBlocks: List.unmodifiable(
+                        blocks.where((b) => b.includedInMainText),
+                      ),
+                      omittedBlocks: List.unmodifiable(
+                        blocks.where((b) => !b.includedInMainText),
+                      ),
+                    );
+                  },
+                );
               },
             ),
           if (_slides.isNotEmpty && _slides[_currentSlide].notes.isNotEmpty)

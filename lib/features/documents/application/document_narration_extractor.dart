@@ -34,17 +34,119 @@ class NarrationBlock {
   });
 }
 
+/// Normalizes document text into natural spoken prosody without stripping
+/// meaningful technical acronyms or breaking abbreviations/version numbers.
+class SpeechProsodyNormalizer {
+  SpeechProsodyNormalizer._();
+
+  static const Set<String> _keepAcronyms = {
+    'PDF', 'API', 'AI', 'URL', 'HTTP', 'HTTPS', 'HTML', 'CSS', 'JSON', 'XML',
+    'SQL', 'CLI', 'SDK', 'APK', 'UI', 'UX', 'OS', 'CPU', 'GPU', 'RAM', 'SSD',
+    'USB', 'WIFI', 'GPS', 'PIN', 'CSV', 'EPUB', 'DOCX', 'RTF', 'ODT', 'TTS',
+    'UK', 'US', 'USA', 'EU', 'UN', 'GDP', 'KPI', 'ROI', 'FAQ', 'OK', 'ID',
+    'DNS', 'VPN', 'SSL', 'TLS', 'QA', 'CI', 'CD', 'PR', 'PRD',
+  };
+
+  static final RegExp _urlRe = RegExp(
+    r'https?://([A-Za-z0-9.-]+)(?:/[^\s)>\]]*)?',
+    caseSensitive: false,
+  );
+  static final RegExp _inlineCiteRe = RegExp(
+    r'\s*\[\d+(?:[\s,\-–]+\d+)*\]',
+  );
+  static final RegExp _egRe = RegExp(r'\be\.g\.', caseSensitive: false);
+  static final RegExp _ieRe = RegExp(r'\bi\.e\.', caseSensitive: false);
+  static final RegExp _allCapsWordRe = RegExp(r'\b[A-Z]{4,}\b');
+  static final RegExp _protectedAbbrRe = RegExp(
+    r'\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs|No|Fig|Eq|Ch|Sec|Vol|etc|e\.g|i\.e)\.',
+    caseSensitive: false,
+  );
+  static final RegExp _decimalDotRe = RegExp(r'(?<=\d)\.(?=\d)');
+
+  static String normalizeForSpeech(
+    String raw, {
+    bool isHeading = false,
+    NarrationMode mode = NarrationMode.mainText,
+  }) {
+    var out = raw.replaceAll('\r\n', '\n').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (out.isEmpty) return '';
+
+    if (mode == NarrationMode.mainText) {
+      out = out.replaceAll(_inlineCiteRe, '');
+      out = out.replaceAllMapped(_urlRe, (m) => 'link to ${m.group(1)}');
+      out = out.replaceAll(_egRe, 'for example');
+      out = out.replaceAll(_ieRe, 'that is');
+    }
+
+    // Prevent TTS from spelling out ALL-CAPS headings/labels letter-by-letter,
+    // while keeping known acronyms like PDF, API, SQL, USA intact.
+    final lettersOnly = out.replaceAll(RegExp(r'[^A-Za-z]'), '');
+    final isMostlyAllCaps = lettersOnly.length >= 5 &&
+        lettersOnly == lettersOnly.toUpperCase();
+    if (isMostlyAllCaps || isHeading) {
+      final wordRe = isMostlyAllCaps ? RegExp(r'\b[A-Z]{2,}\b') : _allCapsWordRe;
+      out = out.replaceAllMapped(wordRe, (m) {
+        final w = m.group(0)!;
+        if (_keepAcronyms.contains(w)) return w;
+        return w[0].toUpperCase() + w.substring(1).toLowerCase();
+      });
+    }
+
+    return out.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// Splits sentences without falsely breaking on titles (`Dr.`), abbreviations
+  /// (`e.g.`), or version/decimal numbers (`1.0.25`, `3.14`).
+  static List<String> splitSentencesSmart(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return const [];
+    const sentinel = '\uE000';
+    var masked = trimmed.replaceAllMapped(
+      _protectedAbbrRe,
+      (m) => m.group(0)!.replaceAll('.', sentinel),
+    );
+    masked = masked.replaceAll(_decimalDotRe, sentinel);
+
+    return masked
+        .split(RegExp(r'(?<=[.!?]["”)]?)\s+|\n+'))
+        .map((s) => s.replaceAll(sentinel, '.').trim())
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  static int defaultPauseForBlock(
+    NarrationBlockKind kind, {
+    bool isEndOfBlock = true,
+  }) {
+    if (!isEndOfBlock) return 140;
+    return switch (kind) {
+      NarrationBlockKind.heading => 520,
+      NarrationBlockKind.listItem => 340,
+      NarrationBlockKind.table => 450,
+      NarrationBlockKind.paragraph => 420,
+      NarrationBlockKind.aside ||
+      NarrationBlockKind.navigation ||
+      NarrationBlockKind.footer =>
+        380,
+    };
+  }
+}
+
 /// A single bounded TTS utterance anchored to its originating [NarrationBlock].
 class NarrationSpeechChunk {
   final String sourceId;
   final NarrationBlockKind kind;
   final String text;
+  final int pauseAfterMs;
 
   const NarrationSpeechChunk({
     required this.sourceId,
     required this.kind,
     required this.text,
+    this.pauseAfterMs = 0,
   });
+
+  bool get isHeading => kind == NarrationBlockKind.heading;
 }
 
 /// Deterministic ordered narration plan distinguishing spoken content from
@@ -496,31 +598,31 @@ class DocumentNarrationExtractor {
   }) {
     final out = <NarrationSpeechChunk>[];
     for (final block in plan.spokenBlocks) {
-      final text = _normalizeWhitespace(block.text);
+      final rawText = _normalizeWhitespace(block.text);
+      final text = SpeechProsodyNormalizer.normalizeForSpeech(
+        rawText,
+        isHeading: block.kind == NarrationBlockKind.heading,
+        mode: plan.mode,
+      );
       if (text.isEmpty) continue;
       if (text.length <= maxChunkLen) {
         out.add(NarrationSpeechChunk(
           sourceId: block.sourceId,
           kind: block.kind,
           text: text,
+          pauseAfterMs: SpeechProsodyNormalizer.defaultPauseForBlock(block.kind),
         ));
         continue;
       }
       // Split oversize single block on sentence/word boundaries, keeping it
       // anchored to its block sourceId.
-      final sentences = text
-          .split(RegExp(r'(?<=[.!?])\s+'))
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty);
+      final blockChunks = <String>[];
+      final sentences = SpeechProsodyNormalizer.splitSentencesSmart(text);
       final buf = StringBuffer();
       void flush() {
         final s = buf.toString().trim();
         if (s.isNotEmpty) {
-          out.add(NarrationSpeechChunk(
-            sourceId: block.sourceId,
-            kind: block.kind,
-            text: s,
-          ));
+          blockChunks.add(s);
         }
         buf.clear();
       }
@@ -537,11 +639,7 @@ class DocumentNarrationExtractor {
             }
             final piece = sentence.substring(start, end).trim();
             if (piece.isNotEmpty) {
-              out.add(NarrationSpeechChunk(
-                sourceId: block.sourceId,
-                kind: block.kind,
-                text: piece,
-              ));
+              blockChunks.add(piece);
             }
             start = end;
           }
@@ -557,6 +655,19 @@ class DocumentNarrationExtractor {
         }
       }
       flush();
+
+      for (var i = 0; i < blockChunks.length; i++) {
+        final isLast = i == blockChunks.length - 1;
+        out.add(NarrationSpeechChunk(
+          sourceId: block.sourceId,
+          kind: block.kind,
+          text: blockChunks[i],
+          pauseAfterMs: SpeechProsodyNormalizer.defaultPauseForBlock(
+            block.kind,
+            isEndOfBlock: isLast,
+          ),
+        ));
+      }
     }
     return List.unmodifiable(out);
   }
