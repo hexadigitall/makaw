@@ -3880,7 +3880,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         backgroundColor: _kDark,
         appBar: _buildAppBar(),
         body: SafeArea(child: _buildBody()),
-        floatingActionButton: _page == 'home' && _homeTab == 'videos' && _service.allVideos.isNotEmpty
+        floatingActionButton: _page == 'home' &&
+                _homeTab == 'videos' &&
+                _browseMode != _VideoBrowseMode.discover &&
+                _service.allVideos.isNotEmpty
             ? Padding(
                 padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 60),
                 child: FloatingActionButton(

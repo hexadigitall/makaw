@@ -299,6 +299,48 @@ void main() {
       expect(multiRes.offers, hasLength(2));
       expect(multiRes.bestOffer!.sourceName, 'Home Jellyfin');
     });
+
+    test('OpenCinemaCatalogAdapter exposes verified Charade & Night of the Living Dead Archive IDs and skips Archive search for post-1985 movies', () async {
+      final catalog = await OpenCinemaCatalogAdapter().fetchCatalog();
+      final byId = {for (final item in catalog) item.id: item};
+      expect(
+        byId['ia_charade_1963']?.archiveIdentifier,
+        'charade-1963-cary-grant-audrey-hepburn-comedy-mystery-romance-thriller-full-movie',
+      );
+      expect(
+        byId['ia_night_of_the_living_dead']?.archiveIdentifier,
+        'Night.Of.The.Living.Dead_1080p',
+      );
+
+      final reg = VideoConnectorRegistry();
+      final feeds = VideoFeedRegistryService();
+      await reg.load();
+      await feeds.load();
+
+      final archiveSearchUrls = <String>[];
+      final client = MockClient((req) async {
+        final u = req.url.toString();
+        if (u.contains('archive.org/advancedsearch.php')) {
+          archiveSearchUrls.add(u);
+          return http.Response(jsonEncode({'response': {'docs': []}}), 200);
+        }
+        return http.Response('', 404);
+      });
+      addTearDown(client.close);
+
+      final resolver = VideoDownloadResolver(client: client, connectors: reg, feedRegistry: feeds);
+      addTearDown(resolver.close);
+
+      await resolver.resolve(
+        const VideoResolutionQuery(title: 'Modern Action Hit', year: 2025),
+      );
+      expect(archiveSearchUrls, isEmpty);
+
+      await resolver.resolve(
+        const VideoResolutionQuery(title: 'Classic Mystery', year: 1963),
+      );
+      expect(archiveSearchUrls, hasLength(1));
+    });
   });
 
   group('VD2 — End-to-End Direct DownloadService Headers & Inline Tile Progress (Zero Browser)', () {
@@ -548,6 +590,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(dlItem.state, DownloadState.completed);
+      expect(dlItem.filename, 'Dune Part Two (2024) 720p.mp4');
       expect(File(dlItem.savePath!).lengthSync(), payload.length);
       expect(find.text('Play'), findsWidgets);
 

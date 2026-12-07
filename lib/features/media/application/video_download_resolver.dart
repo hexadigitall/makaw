@@ -464,7 +464,7 @@ class _UnverifiedCandidate {
 class VideoDownloadResolver {
   static const int episodeTargetBytes = 200 * 1024 * 1024;
   static const int movieTargetBytes = 400 * 1024 * 1024;
-  static const Duration probeTimeout = Duration(seconds: 5);
+  static const Duration probeTimeout = Duration(seconds: 12);
   static const Duration cacheTtl = Duration(minutes: 15);
   static const int maxConcurrentProbes = 3;
 
@@ -569,7 +569,9 @@ class VideoDownloadResolver {
           ),
         );
       }());
-    } else if (!query.isSeries && query.directHintUrl == null) {
+    } else if (!query.isSeries &&
+        query.directHintUrl == null &&
+        (query.year == null || query.year! <= 1985)) {
       checkedSources++;
       tasks.add(() async {
         candidates.addAll(await _searchPublicDomainArchiveMovie(query));
@@ -876,14 +878,28 @@ class VideoDownloadResolver {
           ),
         );
       }
-      // Probe highest utility archive files first (prefer <= 400 MB MP4/MKV).
+      // Prefer modern containers (.mp4/.m4v/.mkv/.webm) over legacy .ogv,
+      // then <= 400 MB budget, then highest resolution descending.
+      int containerRank(String u) {
+        final lower = u.toLowerCase();
+        if (lower.endsWith('.mp4') ||
+            lower.endsWith('.m4v') ||
+            lower.endsWith('.mkv') ||
+            lower.endsWith('.webm')) {
+          return 0;
+        }
+        return 1;
+      }
+
       out.sort((a, b) {
+        final cDiff = containerRank(a.url).compareTo(containerRank(b.url));
+        if (cDiff != 0) return cDiff;
         final aOk = (a.hintedSizeBytes ?? 0) <= movieTargetBytes ? 0 : 1;
         final bOk = (b.hintedSizeBytes ?? 0) <= movieTargetBytes ? 0 : 1;
         if (aOk != bOk) return aOk.compareTo(bOk);
         return (b.height ?? 0).compareTo(a.height ?? 0);
       });
-      return out.take(4).toList(growable: false);
+      return out.take(3).toList(growable: false);
     } catch (_) {
       return const [];
     }

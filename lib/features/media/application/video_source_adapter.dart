@@ -109,12 +109,14 @@ class OpenCinemaCatalogAdapter implements VideoSourceAdapter {
       kind: WatchlistItemKind.movie,
       synopsis:
           'Classic 1963 mystery thriller restored in the Public Domain archive.',
-      url: 'https://archive.org/details/Charade1963',
+      url:
+          'https://archive.org/details/charade-1963-cary-grant-audrey-hepburn-comedy-mystery-romance-thriller-full-movie',
       sourceName: 'Internet Archive',
       year: 1963,
       durationMinutes: 113,
       licenseLabel: 'Public Domain',
-      archiveIdentifier: 'Charade1963',
+      archiveIdentifier:
+          'charade-1963-cary-grant-audrey-hepburn-comedy-mystery-romance-thriller-full-movie',
     ),
     VideoCatalogItem(
       id: 'ia_night_of_the_living_dead',
@@ -122,12 +124,12 @@ class OpenCinemaCatalogAdapter implements VideoSourceAdapter {
       kind: WatchlistItemKind.movie,
       synopsis:
           'Landmark 1968 horror classic preserved in the Public Domain collection.',
-      url: 'https://archive.org/details/night_of_the_living_dead',
+      url: 'https://archive.org/details/Night.Of.The.Living.Dead_1080p',
       sourceName: 'Internet Archive',
       year: 1968,
       durationMinutes: 96,
       licenseLabel: 'Public Domain',
-      archiveIdentifier: 'night_of_the_living_dead',
+      archiveIdentifier: 'Night.Of.The.Living.Dead_1080p',
     ),
   ];
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/material.dart';
 
@@ -77,6 +78,9 @@ class _VideoDiscoverViewState extends State<VideoDiscoverView> {
   final Map<String, List<CinemetaTitle>> _franchiseMissing = {};
   final Map<String, VideoResolutionResult> _resolutions = {};
   final Set<String> _resolvingKeys = {};
+  final Queue<VideoResolutionQuery> _resolveQueue = Queue<VideoResolutionQuery>();
+  int _activeResolveCount = 0;
+  static const int _maxConcurrentResolutions = 3;
   final Set<String> _notifiedCompletedIds = {};
   final Map<String, String> _enqueuedUrlByKey = {};
   final ValueNotifier<int> _resolutionTick = ValueNotifier<int>(0);
@@ -137,6 +141,7 @@ class _VideoDiscoverViewState extends State<VideoDiscoverView> {
     widget.downloadService?.removeListener(_onDownloadServiceTick);
     _connectors.removeListener(_onSourcesChanged);
     _feedRegistry.removeListener(_onSourcesChanged);
+    _resolveQueue.clear();
     _resolutionTick.dispose();
     _searchCtrl.dispose();
     if (_ownsCinemeta) _cinemeta.close();
@@ -160,6 +165,7 @@ class _VideoDiscoverViewState extends State<VideoDiscoverView> {
   void _onSourcesChanged() {
     if (!mounted) return;
     _resolver.clearCache();
+    _resolveQueue.clear();
     setState(() {
       _resolutions.clear();
       _resolvingKeys.clear();
@@ -251,12 +257,12 @@ class _VideoDiscoverViewState extends State<VideoDiscoverView> {
   }
 
   void _scheduleVisibleResolutions() {
+    for (final item in _openCinema) {
+      _ensureResolved(_queryForOpenItem(item));
+    }
     for (final s in _profile.activeSeries.take(6)) {
       final q = _queryForSeriesNext(s);
       _ensureResolved(q);
-    }
-    for (final item in _openCinema) {
-      _ensureResolved(_queryForOpenItem(item));
     }
     for (final m in _topMovies.take(8)) {
       _ensureResolved(_queryForCinemeta(m));
@@ -279,30 +285,48 @@ class _VideoDiscoverViewState extends State<VideoDiscoverView> {
 
   void _ensureResolved(VideoResolutionQuery query) {
     final key = query.cacheKey;
-    if (_resolutions.containsKey(key) || _resolvingKeys.contains(key)) {
+    if (_resolutions.containsKey(key) || !_resolvingKeys.add(key)) {
       return;
     }
-    _resolvingKeys.add(key);
-    unawaited(
-      _resolver.resolve(query).then((res) {
-        if (!mounted) return;
-        setState(() {
-          _resolvingKeys.remove(key);
-          _resolutions[key] = res;
-        });
-        _resolutionTick.value++;
-      }).catchError((_) {
-        if (!mounted) return;
-        setState(() {
-          _resolvingKeys.remove(key);
-          _resolutions.putIfAbsent(
-            key,
-            () => VideoResolutionResult(query: query, offers: const []),
-          );
-        });
-        _resolutionTick.value++;
-      }),
-    );
+    _resolveQueue.addLast(query);
+    _pumpResolveQueue();
+  }
+
+  void _pumpResolveQueue() {
+    while (mounted &&
+        _activeResolveCount < _maxConcurrentResolutions &&
+        _resolveQueue.isNotEmpty) {
+      final query = _resolveQueue.removeFirst();
+      final key = query.cacheKey;
+      if (_resolutions.containsKey(key)) {
+        _resolvingKeys.remove(key);
+        continue;
+      }
+      _activeResolveCount++;
+      unawaited(
+        _resolver.resolve(query).then((res) {
+          if (!mounted) return;
+          setState(() {
+            _resolvingKeys.remove(key);
+            _resolutions[key] = res;
+          });
+          _resolutionTick.value++;
+        }).catchError((_) {
+          if (!mounted) return;
+          setState(() {
+            _resolvingKeys.remove(key);
+            _resolutions.putIfAbsent(
+              key,
+              () => VideoResolutionResult(query: query, offers: const []),
+            );
+          });
+          _resolutionTick.value++;
+        }).whenComplete(() {
+          _activeResolveCount = (_activeResolveCount - 1).clamp(0, 999);
+          if (mounted) _pumpResolveQueue();
+        }),
+      );
+    }
   }
 
   VideoResolutionQuery _queryForOpenItem(VideoCatalogItem item) {
@@ -382,7 +406,6 @@ class _VideoDiscoverViewState extends State<VideoDiscoverView> {
       offer.url,
       filename: offer.filename,
       explicitUserName: offer.filename,
-      variantLabel: offer.qualityLabel,
       requestHeaders: offer.headers.isEmpty ? null : offer.headers,
     );
     if (mounted) setState(() {});
@@ -437,6 +460,8 @@ class _VideoDiscoverViewState extends State<VideoDiscoverView> {
       backgroundColor: const Color(0xFF141826),
       onRefresh: () async {
         _resolver.clearCache();
+        _resolveQueue.clear();
+        _resolvingKeys.clear();
         _resolutions.clear();
         await _hydrateAll();
       },
