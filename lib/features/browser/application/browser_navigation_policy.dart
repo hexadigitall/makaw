@@ -59,6 +59,7 @@ class BrowserNavigationPolicy {
     'juicyads.com', 'trafficfactory.com', 'galaksion.com', 'monuanceli.com',
     'surmounttemperbooklet.com', 'lievestcrasser.com', 'responservbzh.icu',
     'acscdn.com', 'd33f51dyacx7bd.cloudfront.net', 'dpjf9a2rbjbvp.cloudfront.net',
+    'zentrova.dev', 'excavatenearbywand.com',
     'casino.com', 'isatissalaam.cyou', 'alwingulla.com', 'monetag.com',
     'onclickmega.com', 'adnxs.com', 'criteo.com', 'pubmatic.com',
     'outbrain.com', 'taboola.com', 'revcontent.com', 'mgid.com', 'spotx.tv',
@@ -296,6 +297,45 @@ class BrowserNavigationPolicy {
     return const MainNavigationDecision(MainNavigationAction.allow, reason: 'allowed');
   }
 
+  static final RegExp _rotatingAdScriptPattern = RegExp(
+    r'/[a-f0-9]{24,40}/invoke\.js(\?|$)',
+    caseSensitive: false,
+  );
+
+  /// Evaluates third-party subresource requests (`shouldInterceptRequest`) to
+  /// neutralize ad/popup/screen-blocker scripts before they download or execute,
+  /// while leaving main-frame navigations, same-site assets, and trusted CDNs untouched.
+  static bool isBlockedSubresource({
+    required String requestUrl,
+    String? currentUrl,
+    bool isForMainFrame = false,
+    required bool contentBlocked,
+    required bool adBlocked,
+  }) {
+    if (isForMainFrame) return false;
+    final trimmed = requestUrl.trim();
+    if (trimmed.isEmpty) return false;
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      return false;
+    }
+    final host = _normalizeHost(trimmed);
+    if (host.isEmpty || isLoopbackHost(host) || isTrustedHost(trimmed)) {
+      return false;
+    }
+    if (isSameSite(currentUrl, trimmed)) return false;
+    if (contentBlocked || adBlocked || isBlockedRedirect(trimmed)) return true;
+
+    final lower = trimmed.toLowerCase();
+    if (_rotatingAdScriptPattern.hasMatch(lower) ||
+        lower.contains('/deliver/js/') ||
+        lower.contains('/aclib.js') ||
+        lower.contains('?aydfd=') ||
+        lower.contains('&aydfd=')) {
+      return true;
+    }
+    return false;
+  }
+
   /// Single decision path for `onLoadStart` so it never contradicts
   /// `shouldOverrideUrlLoading`.
   static bool shouldAbortLoadStart({
@@ -322,6 +362,8 @@ class BrowserNavigationPolicy {
     required bool contentBlocked,
     required bool adBlocked,
     bool shouldPerformDownload = false,
+    String? lastTappedHref,
+    bool? lastTapWasLink,
   }) {
     if (!inFront) {
       return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'background-tab');
@@ -342,22 +384,37 @@ class BrowserNavigationPolicy {
       return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'blocked-popup');
     }
 
-    // Keep download journeys, file-host handoffs, and cross-TLD brand mirrors
-    // (e.g. naijaprey.tv -> naijaprey.net / downloadwella) inside the current
-    // tab so every tap does not spawn another tab.
-    if (shouldPerformDownload ||
-        isDownloadJourneyUrl(trimmed, currentUrl: currentUrl)) {
+    final isJourney = shouldPerformDownload ||
+        isDownloadJourneyUrl(trimmed, currentUrl: currentUrl);
+    final sameSiteOrMirror = isSameSite(currentUrl, trimmed) ||
+        isSameBrandMirror(currentUrl, trimmed);
+
+    // Block parasitic cross-origin popups riding on a click to a different
+    // link or empty page whitespace even if their ad domain is unblocked yet.
+    final cleanTapped = lastTappedHref?.trim() ?? '';
+    if (cleanTapped.isNotEmpty) {
+      final matchesTapped = cleanTapped == trimmed || isSameSite(cleanTapped, trimmed);
+      if (!matchesTapped && !sameSiteOrMirror && !isJourney) {
+        return const CreateWindowDecision(
+          CreateWindowActionKind.deny,
+          reason: 'unmatched-popup-hijack',
+        );
+      }
+    } else if (lastTapWasLink == false &&
+        !sameSiteOrMirror &&
+        !isJourney &&
+        !isTrustedHost(trimmed)) {
       return const CreateWindowDecision(
-        CreateWindowActionKind.loadInCurrentTab,
-        reason: 'download-or-mirror-journey',
+        CreateWindowActionKind.deny,
+        reason: 'cross-site-click-popup',
       );
     }
 
-    // Explicit user-gestured target="_blank" to a non-download page opens cleanly
-    // in a new tab preserving the initiating tab's profile (regular vs incognito).
-    return const CreateWindowDecision(
-      CreateWindowActionKind.openNewTab,
-      reason: 'explicit-new-tab',
+    // Load all legitimate link navigations in the active tab instead of
+    // opening extra browser tabs on every tap.
+    return CreateWindowDecision(
+      CreateWindowActionKind.loadInCurrentTab,
+      reason: isJourney ? 'download-or-mirror-journey' : 'load-link-in-current-tab',
     );
   }
 
@@ -412,15 +469,18 @@ class BrowserNavigationPolicy {
       return false;
     }
 
-    // Passive click observer: records when the user taps an ordinary same-tab
-    // <a href> link so piggyback window.open() popups riding that tap are
-    // suppressed without ever blocking or delaying the user's real navigation.
+    // Passive tap observer: records the user's actual tap target so parasitic
+    // cross-origin popups (window.open / detached target=_blank / onCreateWindow)
+    // can be rejected without blocking or delaying real same-tab navigations.
     var _lastSameTabClick = null;
-    document.addEventListener('click', function(e) {
+    var _lastUserTap = null;
+    function _recordUserTap(e) {
       try {
         var el = e.target && e.target.closest ? e.target.closest('a[href]') : null;
         if (!el) {
           _lastSameTabClick = null;
+          _lastUserTap = { ts: Date.now(), href: '', host: '', isLink: false };
+          window.__makawLastTap = _lastUserTap;
           return;
         }
         var rawHref = (el.getAttribute('href') || '').trim();
@@ -428,13 +488,24 @@ class BrowserNavigationPolicy {
         var isNavigable = rawHref.length > 0 &&
             rawHref.charAt(0) !== '#' &&
             rawHref.toLowerCase().indexOf('javascript:') !== 0;
+        var absHref = isNavigable ? (el.href || rawHref) : '';
+        var linkHost = absHref ? _extractHost(absHref) : '';
+        _lastUserTap = {
+          ts: Date.now(),
+          href: absHref,
+          host: linkHost,
+          isLink: isNavigable
+        };
+        window.__makawLastTap = _lastUserTap;
         if (isNavigable && (!tgt || tgt === '_self')) {
-          _lastSameTabClick = { ts: Date.now(), href: el.href || rawHref };
+          _lastSameTabClick = { ts: Date.now(), href: absHref };
         } else {
           _lastSameTabClick = null;
         }
       } catch(err) {}
-    }, { capture: true, passive: true });
+    }
+    document.addEventListener('pointerdown', _recordUserTap, { capture: true, passive: true });
+    document.addEventListener('click', _recordUserTap, { capture: true, passive: true });
 
     var origReplace = window.location.replace.bind(window.location);
     var origAssign = window.location.assign.bind(window.location);
@@ -447,13 +518,39 @@ class BrowserNavigationPolicy {
       origAssign(url);
     };
 
+    function _notifyPopup(url) {
+      try {
+        if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+          window.flutter_inappwebview.callHandler('popupBlocked', url || '');
+        }
+      } catch(e) {}
+    }
+
     var origOpen = window.open.bind(window);
     window.open = function(url, target, features) {
-      if (_isBadRedirectHost(url)) return null;
-      if (_lastSameTabClick && (Date.now() - _lastSameTabClick.ts) < 300) {
-        var resolved = '';
-        try { resolved = url ? new URL(url, window.location.href).href : ''; } catch(err) {}
+      if (_isBadRedirectHost(url)) {
+        _notifyPopup(url);
+        return null;
+      }
+      var resolved = '';
+      try { resolved = url ? new URL(url, window.location.href).href : ''; } catch(err) {}
+      var openHost = resolved ? _extractHost(resolved) : '';
+      var curHost = (window.location.hostname || '').toLowerCase();
+      if (_lastSameTabClick && (Date.now() - _lastSameTabClick.ts) < 400) {
         if (!resolved || resolved === 'about:blank' || resolved !== _lastSameTabClick.href) {
+          _notifyPopup(resolved);
+          return null;
+        }
+      }
+      if (_lastUserTap && (Date.now() - _lastUserTap.ts) < 900) {
+        if (!_lastUserTap.isLink && openHost && openHost !== curHost) {
+          _notifyPopup(resolved);
+          return null;
+        }
+        if (_lastUserTap.isLink && _lastUserTap.href && resolved &&
+            resolved !== _lastUserTap.href && openHost &&
+            openHost !== _lastUserTap.host && openHost !== curHost) {
+          _notifyPopup(resolved);
           return null;
         }
       }
@@ -464,8 +561,48 @@ class BrowserNavigationPolicy {
       return origOpen(url, target, features);
     };
 
-    // Neutralize invisible full-screen clickjack overlays without touching
-    // visible dialogs, consent banners, or active video playback.
+    // Guard synthetic detached <a target="_blank">.click() popunders.
+    var origAnchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function() {
+      try {
+        var tgt = (this.getAttribute('target') || '').toLowerCase();
+        var href = this.href || '';
+        var h = _extractHost(href);
+        var curH = (window.location.hostname || '').toLowerCase();
+        if (_isBadRedirectHost(href) || (tgt === '_blank' && !this.isConnected && h && h !== curH)) {
+          _notifyPopup(href);
+          return;
+        }
+      } catch(e) {}
+      return origAnchorClick.apply(this, arguments);
+    };
+
+    // Neutralize invisible full-screen clickjack overlays, cross-origin iframe
+    // blockers, and max-z-index injected overlays without touching real dialogs,
+    // consent banners, captchas, or active video playback.
+    function _isTrustedOverlayHost(h) {
+      if (!h) return false;
+      var allow = ['youtube.com','vimeo.com','cloudflare.com',
+        'challenges.cloudflare.com','hcaptcha.com','recaptcha.net','google.com'];
+      for (var i = 0; i < allow.length; i++) {
+        if (h === allow[i] || h.endsWith('.' + allow[i])) return true;
+      }
+      return false;
+    }
+
+    function _looksLegitDialog(el) {
+      try {
+        if (el.querySelector && el.querySelector('input[type="password"]')) return true;
+        var txt = (el.innerText || '').toLowerCase();
+        if (txt.indexOf('cookie') >= 0 || txt.indexOf('consent') >= 0 ||
+            txt.indexOf('privacy') >= 0 || txt.indexOf('verify you are human') >= 0 ||
+            txt.indexOf('captcha') >= 0) {
+          return true;
+        }
+      } catch(e) {}
+      return false;
+    }
+
     function removeClickjackOverlays() {
       try {
         var vids = document.getElementsByTagName('video');
@@ -476,33 +613,70 @@ class BrowserNavigationPolicy {
         if (!root) return;
         var w = window.innerWidth || document.documentElement.clientWidth;
         var h = window.innerHeight || document.documentElement.clientHeight;
+        var removedAny = false;
         var children = root.children;
         for (var i = 0; i < children.length; i++) {
           var el = children[i];
           var tag = el.tagName;
-          if (tag !== 'DIV' && tag !== 'IFRAME' && tag !== 'A') continue;
+          if (tag !== 'DIV' && tag !== 'IFRAME' && tag !== 'A' && tag !== 'SECTION') continue;
           var style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
           if (style.position === 'fixed' || style.position === 'absolute') {
             var z = parseInt(style.zIndex, 10);
-            if (z > 999) {
-              var rect = el.getBoundingClientRect();
-              if (rect.width >= w * 0.8 && rect.height >= h * 0.8) {
-                var op = parseFloat(style.opacity);
-                var bg = style.backgroundColor;
-                if (op < 0.15 || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') {
-                  el.style.setProperty('display', 'none', 'important');
-                }
+            if (isNaN(z) || z <= 999) continue;
+            var rect = el.getBoundingClientRect();
+            if (tag === 'IFRAME' && rect.width >= w * 0.6 && rect.height >= h * 0.6) {
+              var srcHost = _extractHost(el.getAttribute('src') || '');
+              if (!srcHost || (!(_isTrustedOverlayHost(srcHost)) && srcHost !== (window.location.hostname || '').toLowerCase())) {
+                el.style.setProperty('display', 'none', 'important');
+                removedAny = true;
+                continue;
+              }
+            }
+            if (rect.width >= w * 0.75 && rect.height >= h * 0.75) {
+              var op = parseFloat(style.opacity);
+              var bg = style.backgroundColor;
+              var isTransparentTrap = op < 0.15 || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)';
+              var isMaxZScreenBlocker = (style.position === 'fixed' && z >= 2147483600 && !_looksLegitDialog(el));
+              if (isTransparentTrap || isMaxZScreenBlocker) {
+                el.style.setProperty('display', 'none', 'important');
+                removedAny = true;
               }
             }
           }
         }
+        if (removedAny && root.style && root.style.overflow === 'hidden') {
+          root.style.overflow = '';
+        }
       } catch(e) {}
     }
 
+    var _sweepPending = false;
+    function _scheduleSweep() {
+      if (_sweepPending) return;
+      _sweepPending = true;
+      setTimeout(function() {
+        _sweepPending = false;
+        removeClickjackOverlays();
+      }, 60);
+    }
+
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', removeClickjackOverlays);
+      document.addEventListener('DOMContentLoaded', function() {
+        removeClickjackOverlays();
+        try {
+          if (document.body && typeof MutationObserver !== 'undefined') {
+            new MutationObserver(_scheduleSweep).observe(document.body, { childList: true });
+          }
+        } catch(e) {}
+      });
     } else {
-      setTimeout(removeClickjackOverlays, 600);
+      setTimeout(removeClickjackOverlays, 250);
+      try {
+        if (document.body && typeof MutationObserver !== 'undefined') {
+          new MutationObserver(_scheduleSweep).observe(document.body, { childList: true });
+        }
+      } catch(e) {}
     }
     if (window._makawTapjackTimer) clearInterval(window._makawTapjackTimer);
     window._makawTapjackTimer = setInterval(removeClickjackOverlays, 6000);

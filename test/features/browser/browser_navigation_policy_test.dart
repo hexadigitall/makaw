@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -232,16 +233,44 @@ void main() {
       expect(dlHint.action, CreateWindowActionKind.loadInCurrentTab);
     });
 
-    test('explicit user-gestured non-download new-tab links open a new tab; unrequested or blank windows are denied', () {
-      final explicitNewTab = BrowserNavigationPolicy.decideCreateWindow(
+    test('legitimate links stay in current tab without spawning extra tabs; hijacked/blank/unrequested windows are denied', () {
+      final targetBlankLink = BrowserNavigationPolicy.decideCreateWindow(
         targetUrl: 'http://127.0.0.1:8788/requested-tab',
         currentUrl: 'http://127.0.0.1:8788/windows',
         inFront: true,
         hasGesture: true,
         contentBlocked: false,
         adBlocked: false,
+        lastTappedHref: 'http://127.0.0.1:8788/requested-tab',
+        lastTapWasLink: true,
       );
-      expect(explicitNewTab.action, CreateWindowActionKind.openNewTab);
+      expect(targetBlankLink.action, CreateWindowActionKind.loadInCurrentTab);
+
+      final hijackMismatch = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'https://unknown-rotating-promo.example/offer',
+        currentUrl: 'https://news.example.org/article',
+        inFront: true,
+        hasGesture: true,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: 'https://news.example.org/next-page',
+        lastTapWasLink: true,
+      );
+      expect(hijackMismatch.action, CreateWindowActionKind.deny);
+      expect(hijackMismatch.reason, 'unmatched-popup-hijack');
+
+      final whitespacePopup = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'https://unknown-rotating-promo.example/offer',
+        currentUrl: 'https://news.example.org/article',
+        inFront: true,
+        hasGesture: true,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: null,
+        lastTapWasLink: false,
+      );
+      expect(whitespacePopup.action, CreateWindowActionKind.deny);
+      expect(whitespacePopup.reason, 'cross-site-click-popup');
 
       final blank = BrowserNavigationPolicy.decideCreateWindow(
         targetUrl: 'about:blank',
@@ -281,9 +310,99 @@ void main() {
       expect(script, isNot(contains('stopPropagation')));
       expect(script, contains('passive: true'));
       expect(script, contains('_lastSameTabClick'));
+      expect(script, contains('__makawLastTap'));
+      expect(script, contains('HTMLAnchorElement.prototype.click'));
+      expect(script, contains('MutationObserver'));
     });
 
-    testWidgets('real WebView onCreateWindow returns false, keeps download journeys in-tab, and opens explicit requested tabs', (tester) async {
+    test('isBlockedSubresource neutralizes rotating ad/popup scripts while preserving main frame & trusted hosts', () {
+      expect(
+        BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: 'https://surmounttemperbooklet.com/b7f9556596cfd45b0ad7e777c81b69e0/invoke.js',
+          currentUrl: 'https://o2tvseries4u.com/',
+          isForMainFrame: false,
+          contentBlocked: false,
+          adBlocked: false,
+        ),
+        isTrue,
+      );
+      expect(
+        BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: 'https://unknown-rotating-ad.example/abc123def45678901234567890123456/invoke.js',
+          currentUrl: 'https://o2tvseries4u.com/',
+          isForMainFrame: false,
+          contentBlocked: false,
+          adBlocked: false,
+        ),
+        isTrue,
+      );
+      expect(
+        BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: 'https://new-ad-domain.example/deliver/js/42a8969ebde1ca1',
+          currentUrl: 'https://o2tvseries4u.com/',
+          isForMainFrame: false,
+          contentBlocked: false,
+          adBlocked: false,
+        ),
+        isTrue,
+      );
+      expect(
+        BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: 'https://dl.zentrova.dev/p.js',
+          currentUrl: 'https://o2tvseries4u.com/The-Rainmaker/Season-02/index.html',
+          isForMainFrame: false,
+          contentBlocked: false,
+          adBlocked: false,
+        ),
+        isTrue,
+      );
+      expect(
+        BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: 'https://excavatenearbywand.com/on.js',
+          currentUrl: 'https://o2tvseries4u.com/The-Rainmaker/Season-02/Episode-08/index.html',
+          isForMainFrame: false,
+          contentBlocked: false,
+          adBlocked: false,
+        ),
+        isTrue,
+      );
+      expect(
+        BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: 'https://o2tvseries4u.com/app.js',
+          currentUrl: 'https://o2tvseries4u.com/',
+          isForMainFrame: false,
+          contentBlocked: true,
+          adBlocked: true,
+        ),
+        isFalse,
+      );
+      expect(
+        BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: 'https://cse.google.com/cse.js?cx=123',
+          currentUrl: 'https://o2tvseries4u.com/',
+          isForMainFrame: false,
+          contentBlocked: true,
+          adBlocked: true,
+        ),
+        isFalse,
+      );
+      expect(
+        BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: 'https://example.org/page',
+          currentUrl: 'https://o2tvseries4u.com/',
+          isForMainFrame: true,
+          contentBlocked: true,
+          adBlocked: true,
+        ),
+        isFalse,
+      );
+
+      final mainSrc = File('lib/main.dart').readAsStringSync();
+      expect(mainSrc, contains('useShouldInterceptRequest: true'));
+      expect(mainSrc, contains('shouldInterceptRequest:'));
+    });
+
+    testWidgets('real WebView onCreateWindow returns false and keeps legitimate links in-tab without spawning extra tabs', (tester) async {
       final view = await _openBrowserAt(tester, 'https://naijaprey.tv/post/');
       final ctrl = view.controllerFromPlatform<InAppWebViewController>(view.controller);
       final onCreateWindow = view.params.onCreateWindow!;
@@ -331,19 +450,9 @@ void main() {
       expect(mirrorHop, isFalse);
       expect(view.controller.loadedUrls, ['https://naijaprey.net/download-file/']);
 
-      // Verify still only 1 regular tab in the tab tray.
-      tabCount();
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<TabTrayPage>(find.byType(TabTrayPage)).tabs.length,
-        1,
-      );
-      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
-      await tester.pumpAndSettle();
-
-      // 4. Explicit user-gestured non-download target="_blank" opens a 2nd tab (and still returns false).
+      // 4. Legitimate target="_blank" link also stays in current tab (no extra tab!).
       view.controller.currentUrl = WebUri('http://127.0.0.1:8788/windows');
-      final explicitTab = await onCreateWindow(
+      final inTabLink = await onCreateWindow(
         ctrl,
         CreateWindowAction(
           windowId: 13,
@@ -353,13 +462,18 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(explicitTab, isFalse);
+      expect(inTabLink, isFalse);
+      expect(
+        view.controller.loadedUrls,
+        contains('http://127.0.0.1:8788/requested-tab'),
+      );
 
-      tester.widget<BrowserActivePage>(find.byType(BrowserActivePage)).onTabs();
+      // Verify still only 1 regular tab in the tab tray.
+      tabCount();
       await tester.pumpAndSettle();
       expect(
         tester.widget<TabTrayPage>(find.byType(TabTrayPage)).tabs.length,
-        2,
+        1,
       );
 
       await tester.pumpWidget(const SizedBox.shrink());

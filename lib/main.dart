@@ -46,9 +46,11 @@ import 'features/browser/application/password_fill_policy.dart';
 import 'features/browser/application/shared_url_intent_parser.dart';
 import 'features/browser/data/services/content_blocker_service.dart';
 import 'features/browser/presentation/providers/download_service.dart';
+import 'core/services/app_update_controller.dart';
 import 'core/services/update_service.dart';
 import 'core/services/media_notification_service.dart';
 import 'core/services/session_restore_state.dart';
+import 'core/ui/floating_update_fab.dart';
 import 'core/ui/makaw_folder_picker.dart';
 import 'core/ui/makaw_toast.dart';
 import 'features/media/application/media_freshness_tracker.dart';
@@ -553,8 +555,10 @@ class _MakawAppState extends ConsumerState<MakawApp> with WidgetsBindingObserver
           ),
           navigatorObservers: [_hubRouteObserver, _appRouteObserver],
           builder: (context, child) {
-            return GlobalFloatingPlayerHost(
-              child: child ?? const SizedBox.shrink(),
+            return FloatingUpdateHost(
+              child: GlobalFloatingPlayerHost(
+                child: child ?? const SizedBox.shrink(),
+              ),
             );
           },
         );
@@ -1497,6 +1501,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       // Do NOT re-initialize shortcuts, feeds, or services — they persist in memory;
       // only reconcile media catalogs flagged dirty by Android MediaStore observers.
       unawaited(MediaStoreObserver.instance.reconcileOnResume());
+      unawaited(AppUpdateController.instance.onAppResumed());
     }
     if (state == AppLifecycleState.detached) {
       passwordService.lock();
@@ -1552,6 +1557,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           repoName: 'makaw',
           dio: Dio(),
         );
+        AppUpdateController.instance.configureService(_updateService!);
         _checkUpdatesOnStartup();
       } catch (_) {}
       try {
@@ -1814,11 +1820,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   Future<void> _checkUpdatesOnStartup() async {
     await Future.delayed(const Duration(seconds: 3));
     if (!mounted) return;
-    final result = await _updateService?.checkForUpdate();
-    if (!mounted || result == null) return;
-    if (result.result == UpdateCheckResult.available && result.info != null) {
-      _showUpdateDialog(result.info!);
-    }
+    await AppUpdateController.instance.checkForUpdate(manual: false);
   }
 
   Future<void> _requestPermissions() async {
@@ -2623,6 +2625,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     String? originPageTitle,
     String? originPageUrl,
     String? contentType,
+    Map<String, String>? requestHeaders,
   }) async {
     if (!_isLiveBrowserTab(source)) return;
     final mgr = _downloadManager;
@@ -2712,6 +2715,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         originPageTitle: effectiveOriginTitle,
         originPageUrl: effectiveOriginUrl,
         contentType: contentType,
+        requestHeaders: requestHeaders,
       );
       return;
     }
@@ -2730,6 +2734,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       originPageTitle: effectiveOriginTitle,
       originPageUrl: effectiveOriginUrl,
       contentType: contentType,
+      requestHeaders: requestHeaders,
     );
   }
 
@@ -3048,171 +3053,21 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _showToast('Update service not available');
       return;
     }
-    final result = await _updateService!.checkForUpdate();
-    if (!mounted) return;
+    AppUpdateController.instance.configureService(_updateService!);
+    final result = await AppUpdateController.instance.checkForUpdate(manual: true);
+    if (!mounted || result == null) return;
     switch (result.result) {
       case UpdateCheckResult.available:
-        _showUpdateDialog(result.info!);
+        final ver = result.info?.versionName ?? '';
+        _showToast(
+          ver.isNotEmpty
+              ? 'Update v$ver ready — tap Update pill to install'
+              : 'Update ready — tap Update pill to install',
+        );
       case UpdateCheckResult.upToDate:
         _showToast('Already up to date');
       case UpdateCheckResult.error:
         _showToast('Update check failed: ${result.error}');
-    }
-  }
-
-  void _showUpdateDialog(UpdateInfo info) {
-    showDialog(
-      context: context,
-      barrierDismissible: !info.mandatory,
-      builder: (ctx) {
-        final c = MakawColors.of(ctx);
-        return AlertDialog(
-          backgroundColor: c.popupBg,
-          title: Row(
-            children: [
-              Icon(Icons.system_update, color: c.accentIndigo),
-              const SizedBox(width: 8),
-              Expanded(child: Text('Update Available', style: TextStyle(fontSize: 16, color: c.textPrimary))),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Version ${info.versionName} (build ${info.versionCode})',
-                  style: TextStyle(fontWeight: FontWeight.bold, color: c.textPrimary)),
-              if (info.releaseNotes.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(info.releaseNotes, style: TextStyle(fontSize: 13, color: c.textMuted)),
-              ],
-              const SizedBox(height: 12),
-              if (info.mandatory)
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.red.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.warning, color: Colors.red, size: 16),
-                      const SizedBox(width: 6),
-                      Expanded(child: Text('This update is required to continue using the app.',
-                          style: TextStyle(color: c.isDark ? Colors.red[200] : Colors.red[800], fontSize: 12))),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-          actions: [
-            if (!info.mandatory)
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text('Later', style: TextStyle(color: c.textMuted)),
-              ),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.download, size: 16),
-              label: const Text('Update'),
-              onPressed: () {
-                Navigator.pop(ctx);
-                _downloadAndInstallUpdate(info);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: kPrimaryBlue,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Future<void> _downloadAndInstallUpdate(UpdateInfo info) async {
-    final scaffold = ScaffoldMessenger.of(context);
-    double progress = 0;
-    final progressController = StreamController<double>.broadcast();
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final c = MakawColors.of(ctx);
-          progressController.stream.listen((p) {
-            if (ctx.mounted) {
-              setDialogState(() => progress = p);
-            }
-          });
-          return AlertDialog(
-            backgroundColor: c.popupBg,
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 24, height: 24,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: kPrimaryBlue,
-                        value: progress > 0 ? progress : null,
-                      ),
-                    ),
-                    SizedBox(width: 16),
-                    Expanded(
-                      child: Text(
-                        progress > 0
-                            ? 'Downloading ${(progress * 100).toInt()}%...'
-                            : 'Downloading update...',
-                        style: TextStyle(fontSize: 14),
-                      ),
-                    ),
-                  ],
-                ),
-                if (progress > 0) ...[
-                  SizedBox(height: 12),
-                  LinearProgressIndicator(
-                    value: progress,
-                    backgroundColor: Colors.grey[800],
-                    color: kPrimaryBlue,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
-    );
-
-    final path = await _updateService?.downloadApk(
-      info,
-      onProgress: (received, total) {
-        if (total > 0) {
-          final p = (received / total).clamp(0.0, 1.0);
-          progressController.add(p);
-        }
-      },
-    );
-
-    await progressController.close();
-    if (mounted) Navigator.of(context).pop();
-
-    if (!mounted) return;
-    if (path == null) {
-      scaffold.showSnackBar(SnackBar(content: Text('Download failed')));
-      return;
-    }
-
-    scaffold.showSnackBar(SnackBar(content: Text('Installing...')));
-    final installed = await _updateService?.installApk(path) ?? false;
-    if (!installed) {
-      scaffold.showSnackBar(SnackBar(
-        content: Text('Tap the notification or open the APK from downloads to install.'),
-        duration: Duration(seconds: 5),
-      ));
     }
   }
 
@@ -3960,7 +3815,9 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     _musicService.removeListener(_onMusicChanged);
     HistoryService.historyVersion.removeListener(_onHistoryVersionChanged);
     _downloadManager?.dispose();
-    _updateService?.cleanOldApks();
+    _updateService?.cleanOldApks(
+      keepPath: AppUpdateController.instance.downloadedApkPath,
+    );
     _urlController.dispose();
     _searchController.dispose();
     _tabNavigation.clear();
@@ -7801,6 +7658,7 @@ TappableIcon(
       offscreenPreRaster: false,
       incognito: tab.incognito,
       useOnDownloadStart: true,
+      useShouldInterceptRequest: true,
     );
 
     final refresh = _supportsPullToRefresh ? PullToRefreshController(
@@ -7817,6 +7675,27 @@ TappableIcon(
         UserScript(source: _checkedScript('anti-tapjack', _antiTapjackScript()), injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
       ]),
       pullToRefreshController: refresh,
+      shouldInterceptRequest: (ctrl, request) async {
+        if (!_contentBlocker.enabled) return null;
+        final reqUrl = request.url.toString();
+        final blocked = BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: reqUrl,
+          currentUrl: tab.url,
+          isForMainFrame: request.isForMainFrame ?? false,
+          contentBlocked: _contentBlocker.shouldBlock(reqUrl),
+          adBlocked: _adBlocker.isBlocked(reqUrl),
+        );
+        if (!blocked) return null;
+        debugPrint('MAKAW-SUBRES blocked $reqUrl');
+        return WebResourceResponse(
+          contentType: 'application/javascript',
+          contentEncoding: 'utf-8',
+          statusCode: 200,
+          reasonPhrase: 'OK',
+          headers: const {'Cache-Control': 'no-store'},
+          data: Uint8List(0),
+        );
+      },
       onConsoleMessage: (ctrl, message) {
         final level = message.messageLevel;
         final text = message.message;
@@ -7842,6 +7721,20 @@ TappableIcon(
             currentUrl = curUri.toString();
           }
         } catch (_) {}
+        String? lastTappedHref;
+        bool? lastTapWasLink;
+        try {
+          final tapMeta = await ctrl.evaluateJavascript(
+            source: '(function(){ var t = window.__makawLastTap; if (!t || (Date.now() - t.ts) > 1500) return null; return t; })()',
+          );
+          if (tapMeta is Map) {
+            final href = tapMeta['href']?.toString().trim() ?? '';
+            if (href.isNotEmpty) lastTappedHref = href;
+            if (tapMeta['isLink'] is bool) {
+              lastTapWasLink = tapMeta['isLink'] as bool;
+            }
+          }
+        } catch (_) {}
         final decision = BrowserNavigationPolicy.decideCreateWindow(
           targetUrl: targetUrl,
           currentUrl: currentUrl,
@@ -7850,10 +7743,24 @@ TappableIcon(
           contentBlocked: _contentBlocker.shouldBlockUrl(targetUrl),
           adBlocked: _adBlocker.isBlocked(targetUrl),
           shouldPerformDownload: request.shouldPerformDownload ?? false,
+          lastTappedHref: lastTappedHref,
+          lastTapWasLink: lastTapWasLink,
         );
         switch (decision.action) {
           case CreateWindowActionKind.deny:
             debugPrint('MAKAW-POPUP deny (${decision.reason}) $targetUrl');
+            if (inFront() &&
+                (decision.reason == 'unmatched-popup-hijack' ||
+                    decision.reason == 'cross-site-click-popup' ||
+                    decision.reason == 'blocked-popup')) {
+              final now = DateTime.now();
+              if (_lastPopupToast == null ||
+                  now.difference(_lastPopupToast!) >= const Duration(seconds: 3)) {
+                _lastPopupToast = now;
+                final host = Uri.tryParse(targetUrl)?.host ?? '';
+                _showToast(host.isNotEmpty ? 'Popup blocked: $host' : 'Popup blocked');
+              }
+            }
             return false;
           case CreateWindowActionKind.launchExternal:
             try {
@@ -8183,6 +8090,30 @@ TappableIcon(
             }
           }
         } catch (_) {}
+        final reqHeaders = <String, String>{};
+        if (tab.url.startsWith('http://') || tab.url.startsWith('https://')) {
+          reqHeaders['Referer'] = tab.url;
+        }
+        final dlUa = downloadStartRequest.userAgent?.trim() ?? '';
+        if (dlUa.isNotEmpty) {
+          reqHeaders['User-Agent'] = dlUa;
+        }
+        if (!tab.incognito) {
+          try {
+            final cookies = await CookieManager.instance()
+                .getCookies(url: downloadStartRequest.url)
+                .timeout(const Duration(milliseconds: 250));
+            if (cookies.isNotEmpty) {
+              final cookieHeader = cookies
+                  .map((c) => '${c.name}=${c.value}')
+                  .where((pair) => !pair.startsWith('='))
+                  .join('; ');
+              if (cookieHeader.isNotEmpty) {
+                reqHeaders['Cookie'] = cookieHeader;
+              }
+            }
+          } catch (_) {}
+        }
         await _handleDownloadRequest(
           fileUrl,
           source: tab,
@@ -8192,6 +8123,7 @@ TappableIcon(
           pageTitle: jsTitleHint ?? tab.title,
           pageUrl: tab.url,
           contentType: downloadStartRequest.mimeType,
+          requestHeaders: reqHeaders.isEmpty ? null : reqHeaders,
         );
       },
       onProgressChanged: (ctrl, progress) {

@@ -14,10 +14,13 @@ import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Log
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
@@ -25,6 +28,7 @@ class MainActivity : FlutterActivity() {
     private val SYSTEM_CHANNEL = "com.hexadigitall.makaw/system"
     private val MEDIA_CHANNEL = "com.hexadigitall.makaw/media"
     private val AUDIO_FX_CHANNEL = "com.hexadigitall.makaw/audio_fx"
+    private val APP_UPDATE_CHANNEL = "com.hexadigitall.makaw/app_update"
     private val metadataExecutor = Executors.newFixedThreadPool(3)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var metadataChannelRef: MethodChannel? = null
@@ -284,6 +288,68 @@ class MainActivity : FlutterActivity() {
                         loudnessEnhancer?.setTargetGain(gainMb)
                     } catch (_: Exception) {}
                     result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val appUpdateChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_UPDATE_CHANNEL)
+        appUpdateChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getPrimaryAbi" -> {
+                    val supported = Build.SUPPORTED_ABIS ?: emptyArray()
+                    val mapped = supported.firstOrNull { abi ->
+                        abi == "arm64-v8a" || abi == "armeabi-v7a" || abi == "x86_64"
+                    } ?: "arm64-v8a"
+                    result.success(mapped)
+                }
+                "canInstallPackages" -> {
+                    val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        packageManager.canRequestPackageInstalls()
+                    } else {
+                        true
+                    }
+                    result.success(allowed)
+                }
+                "installApk" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    val file = File(path)
+                    if (!file.exists() || file.length() <= 0L || !path.endsWith(".apk", ignoreCase = true)) {
+                        result.success(mapOf("status" to "error", "message" to "APK file not found"))
+                        return@setMethodCallHandler
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                        try {
+                            val permIntent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:$packageName"),
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(permIntent)
+                            result.success(mapOf("status" to "needs_permission"))
+                        } catch (e: Exception) {
+                            result.success(mapOf("status" to "error", "message" to (e.message ?: "Permission screen failed")))
+                        }
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val contentUri = FileProvider.getUriForFile(
+                            this,
+                            "${applicationContext.packageName}.fileprovider",
+                            file,
+                        )
+                        @Suppress("DEPRECATION")
+                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(contentUri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(installIntent)
+                        result.success(mapOf("status" to "started"))
+                    } catch (e: Exception) {
+                        result.success(mapOf("status" to "error", "message" to (e.message ?: "Install launch failed")))
+                    }
                 }
                 else -> result.notImplemented()
             }
