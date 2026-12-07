@@ -3,6 +3,47 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class ContentBlockerService {
   static const String prefsKey = 'content_blocker_settings_v1';
+  static const String disabledHostsPrefsKey = 'content_blocker_disabled_hosts_v1';
+
+  final Set<String> _disabledHosts = <String>{};
+
+  Set<String> get disabledHosts => Set.unmodifiable(_disabledHosts);
+
+  /// Normalizes a full URL or bare host into a lowercase host without `www.`.
+  static String normalizeHost(String urlOrHost) {
+    final trimmed = urlOrHost.trim();
+    if (trimmed.isEmpty) return '';
+    final parsed = Uri.tryParse(
+      trimmed.contains('://') ? trimmed : 'https://$trimmed',
+    );
+    var host = (parsed?.host ?? '').trim().toLowerCase();
+    if (host.startsWith('www.')) {
+      host = host.substring(4);
+    }
+    return host;
+  }
+
+  /// True when the global Shield is enabled and [url]'s host is not paused.
+  bool isShieldEnabledForUrl(String url) {
+    if (!enabled) return false;
+    final host = normalizeHost(url);
+    if (host.isEmpty) return true;
+    return !_disabledHosts.contains(host);
+  }
+
+  /// Toggles Makaw Shield for [url]'s host, persists the exception list, and
+  /// returns whether Shield is now active for that host.
+  Future<bool> toggleSiteShield(String url) async {
+    final host = normalizeHost(url);
+    if (host.isEmpty) return enabled;
+    if (_disabledHosts.contains(host)) {
+      _disabledHosts.remove(host);
+    } else {
+      _disabledHosts.add(host);
+    }
+    await saveDisabledHosts();
+    return isShieldEnabledForUrl(url);
+  }
 
   bool enabled = true;
   bool blockAds = true;
@@ -69,10 +110,16 @@ class ContentBlockerService {
     protectTyposquatting = b('protectTyposquatting', protectTyposquatting);
   }
 
-  /// Loads persisted blocker flags from SharedPreferences.
+  /// Loads persisted blocker flags and per-host exceptions from SharedPreferences.
   Future<void> loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final disabledList = prefs.getStringList(disabledHostsPrefsKey);
+      if (disabledList != null) {
+        _disabledHosts
+          ..clear()
+          ..addAll(disabledList.map(normalizeHost).where((h) => h.isNotEmpty));
+      }
       final raw = prefs.getString(prefsKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
@@ -82,11 +129,20 @@ class ContentBlockerService {
     } catch (_) {}
   }
 
-  /// Persists current blocker flags to SharedPreferences.
+  /// Persists current blocker flags and per-host exceptions to SharedPreferences.
   Future<void> saveSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(prefsKey, jsonEncode(toMap()));
+      await prefs.setStringList(disabledHostsPrefsKey, _disabledHosts.toList()..sort());
+    } catch (_) {}
+  }
+
+  /// Persists the per-host Shield exception list cleanly.
+  Future<void> saveDisabledHosts() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(disabledHostsPrefsKey, _disabledHosts.toList()..sort());
     } catch (_) {}
   }
 

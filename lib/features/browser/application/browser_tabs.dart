@@ -22,6 +22,7 @@ class BrowserTabs {
     String? url,
     bool incognito = false,
     bool focusInput = true,
+    bool activate = true,
   }) {
     final tab = BrowserTab(
       id: ++_sequence,
@@ -34,8 +35,10 @@ class BrowserTabs {
       tab.pushHistory(tab.url);
     }
     _tabs.add(tab);
-    _activeId = tab.id;
-    _focusNewId = tab.isEmpty && !incognito && focusInput ? tab.id : null;
+    if (activate || _tabs.length == 1) {
+      _activeId = tab.id;
+      _focusNewId = tab.isEmpty && !incognito && focusInput ? tab.id : null;
+    }
     return tab;
   }
 

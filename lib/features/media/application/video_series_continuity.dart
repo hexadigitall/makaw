@@ -351,6 +351,49 @@ class VideoSeriesContinuityEngine {
     return collections;
   }
 
+  /// Picks the most recently active local series with an unwatched "Up Next"
+  /// episode (`watchedCount > 0`), strictly excluding Private/adult items.
+  static VideoSeriesSummary? pickMostRecentUpNextSeries(
+    List<VideoFileInfo> videos, {
+    required bool Function(String path) isCompleted,
+    required bool Function(String path) hasResume,
+    required int Function(String path) resumePositionMs,
+    required int? Function(String path) resumeUpdatedAtMs,
+    bool Function(String path)? isPrivatePath,
+  }) {
+    final safeVideos = videos.where((v) {
+      if (_isExcludedVideo(v)) return false;
+      if (isPrivatePath != null && isPrivatePath(v.filePath)) return false;
+      return true;
+    }).toList();
+    if (safeVideos.isEmpty) return null;
+
+    final seriesList = groupAllSeries(
+      safeVideos,
+      isCompleted: isCompleted,
+      hasResume: hasResume,
+      resumePositionMs: resumePositionMs,
+    );
+
+    VideoSeriesSummary? best;
+    var bestTs = -1;
+    for (final s in seriesList) {
+      if (s.upNext == null || s.watchedCount <= 0) continue;
+      var seriesTs = 0;
+      for (final season in s.seasons) {
+        for (final ep in season.episodes) {
+          final ts = resumeUpdatedAtMs(ep.video.filePath) ?? 0;
+          if (ts > seriesTs) seriesTs = ts;
+        }
+      }
+      if (seriesTs > bestTs) {
+        bestTs = seriesTs;
+        best = s;
+      }
+    }
+    return best;
+  }
+
   static String formatBytes(int bytes) {
     if (bytes <= 0) return '0 B';
     if (bytes < 1024 * 1024) {

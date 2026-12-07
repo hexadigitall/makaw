@@ -290,6 +290,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _isPlaying = isPlayingNow;
       _setKeepScreenOn(isPlayingNow);
       _syncSubtitleTimer();
+      unawaited(_syncPiPState());
       setState(() {});
     }
 
@@ -397,7 +398,40 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
           if (inPiP) _showControls = false;
         });
       }
+    } else if (call.method == 'onPiPAction') {
+      final args = call.arguments;
+      final action = args is Map ? (args['action']?.toString() ?? '') : '';
+      if (!mounted) return;
+      if (action == 'toggle') {
+        _togglePlay();
+      } else if (action == 'rewind') {
+        _seekBySeconds(-_skipSeconds);
+      } else if (action == 'forward') {
+        _seekBySeconds(_skipSeconds);
+      }
     }
+  }
+
+  void _seekBySeconds(int deltaSec) {
+    if (_controller == null) return;
+    final pos = _controller!.value.position;
+    final maxMs = _controller!.value.duration.inMilliseconds;
+    final targetMs = (pos.inMilliseconds + deltaSec * 1000).clamp(0, maxMs);
+    _controller!.seekTo(Duration(milliseconds: targetMs));
+  }
+
+  Future<void> _syncPiPState() async {
+    if (!Platform.isAndroid || !_inPiPMode) return;
+    final size = _controller?.value.size;
+    final w = (size != null && size.width > 0) ? size.width.round() : 16;
+    final h = (size != null && size.height > 0) ? size.height.round() : 9;
+    try {
+      await _videoChannel.invokeMethod<bool>('updatePiPState', {
+        'aspectW': w,
+        'aspectH': h,
+        'isPlaying': _isPlaying,
+      });
+    } catch (_) {}
   }
 
   Future<void> _enterPictureInPicture() async {
@@ -412,6 +446,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       final ok = await _videoChannel.invokeMethod<bool>('enterPiP', {
         'aspectW': w,
         'aspectH': h,
+        'isPlaying': _isPlaying,
       });
       if (!mounted) return;
       if (ok == true) {

@@ -40,12 +40,14 @@ import 'package:share_plus/share_plus.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
+import 'features/browser/application/browser_dialog_shield.dart';
 import 'features/browser/application/browser_navigation_policy.dart';
 import 'features/browser/application/browser_viewport_policy.dart';
 import 'features/browser/application/password_fill_policy.dart';
 import 'features/browser/application/shared_url_intent_parser.dart';
 import 'features/browser/data/services/content_blocker_service.dart';
 import 'features/browser/presentation/providers/download_service.dart';
+import 'features/media/application/video_series_continuity.dart';
 import 'core/services/app_update_controller.dart';
 import 'core/services/update_service.dart';
 import 'core/services/media_notification_service.dart';
@@ -1371,6 +1373,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   // Content blocker & download manager
   final ContentBlockerService _contentBlocker = ContentBlockerService();
   final AdBlockerService _adBlocker = AdBlockerService();
+  final BrowserDialogShield _dialogShield = BrowserDialogShield();
+  final Map<int, int> _tabBlockedCount = {};
+  DateTime? _lastDialogBlockToast;
   final FfmpegStitchService _ffmpegStitch = FfmpegStitchService();
   DownloadService? _downloadManager;
   NewsFeedService? _newsService;
@@ -2349,6 +2354,29 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     } catch (_) {}
   }
 
+  void _incrementBlockedCount(int tabId) {
+    _tabBlockedCount[tabId] = (_tabBlockedCount[tabId] ?? 0) + 1;
+    if (mounted && tabId == _activeBrowserTabId) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted && tabId == _activeBrowserTabId) setState(() {});
+      });
+    }
+  }
+
+  void _openLinkInBackgroundTab(String raw, {bool? incognito}) {
+    final url = raw.trim();
+    if (url.isEmpty) return;
+    _tabs.create(
+      url: url,
+      incognito: incognito ?? _isIncognitoActive,
+      focusInput: false,
+      activate: false,
+    );
+    _scheduleSaveSession();
+    if (mounted) setState(() {});
+    _showToast('Opened in background tab');
+  }
+
   void _createBrowserTab({bool incognito = false, String? url, bool focusInput = true}) {
     final tab = _tabs.create(url: url, incognito: incognito, focusInput: focusInput);
     if (NewTabTrace.enabled && tab.isEmpty && !incognito && focusInput) {
@@ -2435,6 +2463,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _tabErrorMessages.remove(tab.id);
       _tabErrorUrls.remove(tab.id);
       _tabDownloadContexts.remove(tab.id);
+      _tabBlockedCount.remove(tab.id);
+      _dialogShield.removeTab(tab.id);
     }
     setState(() {
       if (activeClosed || _browserTabs.isEmpty) {
@@ -5175,11 +5205,48 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
               children: [
                 if (inc) ...[
                   Icon(Icons.visibility_off, size: 16, color: kIncognitoAccent),
-                  SizedBox(width: 8),
+                  SizedBox(width: 6),
+                ],
+                if (!_isBrowserNewTab && _activeTab.url.startsWith('http')) ...[
+                  Builder(
+                    builder: (_) {
+                      final shieldOn = _contentBlocker.isShieldEnabledForUrl(_activeTab.url);
+                      final blocked = _tabBlockedCount[_activeBrowserTabId] ?? 0;
+                      return InkWell(
+                        onTap: _showSiteShieldSheet,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                shieldOn ? Icons.shield_rounded : Icons.gpp_maybe_outlined,
+                                size: 15,
+                                color: shieldOn ? kAccentTeal : Colors.grey,
+                              ),
+                              if (shieldOn && blocked > 0) ...[
+                                const SizedBox(width: 3),
+                                Text(
+                                  blocked > 99 ? '99+' : '$blocked',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: kAccentTeal,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 4),
                 ],
                 if (!inc && _urlController.text.isNotEmpty && _urlController.text.startsWith('https')) ...[
-                  Icon(Icons.lock_outline, size: 14, color: Colors.green),
-                  const SizedBox(width: 6),
+                  Icon(Icons.lock_outline, size: 13, color: Colors.green),
+                  const SizedBox(width: 5),
                 ],
                 Expanded(
                   child: Text(
@@ -5425,8 +5492,20 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   children: [
                     _ellipsisAction(Icons.arrow_forward, 'Forward', () { _activeWebview?.goForward(); Navigator.of(ctx).pop(); }),
                     _ellipsisAction(bookmarked ? Icons.star : Icons.star_border, 'Bookmark', () { _toggleBookmarkForCurrentPage(); Navigator.of(ctx).pop(); }),
-                    _ellipsisAction(Icons.download, 'Download', () { _showToast('Download page'); Navigator.of(ctx).pop(); }),
-                    _ellipsisAction(Icons.info_outline, 'Info', () { _showToast('Page info'); Navigator.of(ctx).pop(); }),
+                    _ellipsisAction(Icons.download, 'Download', () {
+                      Navigator.of(ctx).pop();
+                      if (_pendingMedia.isNotEmpty) {
+                        _showMediaSnifferPage(_activeTab);
+                      } else if (_activeTab.url.startsWith('http')) {
+                        _handleDownloadRequest(_activeTab.url, source: _activeTab);
+                      } else {
+                        _showToast('Nothing to download on this page');
+                      }
+                    }),
+                    _ellipsisAction(Icons.shield_outlined, 'Site Shield', () {
+                      Navigator.of(ctx).pop();
+                      _showSiteShieldSheet();
+                    }),
                     _ellipsisAction(Icons.refresh, 'Refresh', () { _reloadCurrentPage(); Navigator.of(ctx).pop(); }),
                   ],
                 ),
@@ -5508,6 +5587,248 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     },
   );
 }
+
+  void _notifyDialogSuppressed() {
+    final now = DateTime.now();
+    if (_lastDialogBlockToast != null &&
+        now.difference(_lastDialogBlockToast!) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastDialogBlockToast = now;
+    if (mounted) _showToast('Blocked repeated dialogs');
+  }
+
+  void _showSiteShieldSheet() {
+    if (!mounted) return;
+    final tab = _activeTab;
+    final url = tab.url.trim();
+    if (url.isEmpty || !url.startsWith('http')) {
+      _showToast('Open a website to inspect Shield & Page Info');
+      return;
+    }
+    final host = ContentBlockerService.normalizeHost(url);
+    final displayHost = host.isEmpty ? url : host;
+    final isHttps = url.startsWith('https://');
+    final blocked = _tabBlockedCount[tab.id] ?? 0;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final shieldOn = _contentBlocker.isShieldEnabledForUrl(url);
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        isHttps ? Icons.lock_outline : Icons.info_outline,
+                        size: 18,
+                        color: isHttps ? Colors.green : Colors.orange,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          displayHost,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      Text(
+                        isHttps ? 'Secure' : 'Not secure',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isHttps ? Colors.green : Colors.orange,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '$blocked ${blocked == 1 ? "ad/tracker" : "ads, trackers & popups"} blocked on this page',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(ctx).colorScheme.onSurface.withValues(alpha: 0.7),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: Icon(
+                      shieldOn ? Icons.shield_rounded : Icons.gpp_maybe_outlined,
+                      color: shieldOn ? kAccentTeal : Colors.grey,
+                    ),
+                    title: Text('Makaw Shield for $displayHost'),
+                    subtitle: Text(
+                      shieldOn
+                          ? 'Ads, screen blockers & popup hijacks blocked'
+                          : 'Paused on this site (reload applies)',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    value: shieldOn,
+                    activeColor: kAccentTeal,
+                    onChanged: (_) async {
+                      final nowOn = await _contentBlocker.toggleSiteShield(url);
+                      setSheetState(() {});
+                      if (mounted) setState(() {});
+                      _reloadCurrentPage();
+                      if (mounted) {
+                        _showToast(
+                          nowOn
+                              ? 'Shield enabled for $displayHost'
+                              : 'Shield paused for $displayHost',
+                        );
+                      }
+                    },
+                  ),
+                  const Divider(height: 16),
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.copy_rounded, size: 20),
+                    title: const Text('Copy page link'),
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: url));
+                      Navigator.of(ctx).pop();
+                      _showToast('Page link copied');
+                    },
+                  ),
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.share_outlined, size: 20),
+                    title: const Text('Share page'),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      Share.share(url);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showLinkLongPressSheet({
+    required String linkUrl,
+    String? imageUrl,
+    required BrowserTab source,
+  }) {
+    if (!mounted || linkUrl.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                linkUrl,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(ctx).colorScheme.onSurface.withValues(alpha: 0.7),
+                ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.open_in_new_rounded, size: 20),
+                title: const Text('Open in new tab'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _navigateOrOpenNewTab(linkUrl, incognito: source.incognito);
+                },
+              ),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.tab_unselected_rounded, size: 20),
+                title: const Text('Open in background tab'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _openLinkInBackgroundTab(linkUrl, incognito: source.incognito);
+                },
+              ),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.copy_rounded, size: 20),
+                title: const Text('Copy link address'),
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: linkUrl));
+                  Navigator.of(ctx).pop();
+                  _showToast('Link copied');
+                },
+              ),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.download_rounded, size: 20),
+                title: const Text('Download link'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _handleDownloadRequest(linkUrl, source: source);
+                },
+              ),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.share_outlined, size: 20),
+                title: const Text('Share link'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  Share.share(linkUrl);
+                },
+              ),
+              if (imageUrl != null && imageUrl.isNotEmpty)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.image_outlined, size: 20),
+                  title: Text(source.incognito ? 'Save image privately' : 'Save image'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    promptSaveWebImage(
+                      context,
+                      imageUrl,
+                      onSavePrivate: source.incognito
+                          ? (u) => _handleDownloadRequest(u, source: source)
+                          : null,
+                    );
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _ellipsisAction(IconData icon, String label, VoidCallback onTap) {
     return GestureDetector(
@@ -6356,6 +6677,41 @@ TappableIcon(
         onDismiss: () => _dismissHomeActivityItemById('video_$inProgressVideo'),
       );
       items.add(item);
+    }
+    final hasVideoContinue = items.any((i) => i.id.startsWith('video_'));
+    if (!hasVideoContinue && !showVideoWidget && _videoService.publicVideos.isNotEmpty) {
+      final upNextSeries = VideoSeriesContinuityEngine.pickMostRecentUpNextSeries(
+        _videoService.publicVideos,
+        isCompleted: _videoService.isCompleted,
+        hasResume: _videoService.hasResume,
+        resumePositionMs: _videoService.resumePosition,
+        resumeUpdatedAtMs: _videoService.resumeUpdatedAt,
+        isPrivatePath: _videoService.isPrivatePath,
+      );
+      final upNext = upNextSeries?.upNext;
+      if (upNext != null && File(upNext.video.filePath).existsSync()) {
+        var latestTs = 0;
+        for (final season in upNextSeries!.seasons) {
+          for (final ep in season.episodes) {
+            final ts = _videoService.resumeUpdatedAt(ep.video.filePath);
+            if (ts > latestTs) latestTs = ts;
+          }
+        }
+        final id = 'video_upnext_${upNext.video.filePath}';
+        if (_homeClearState.isContinueAllowed(id, latestTs)) {
+          items.add(
+            HomeActivityItem(
+              id: id,
+              title: '${upNextSeries.displayName} · ${upNext.episodeCode}',
+              subtitle: 'Up next · Local series',
+              icon: Icons.play_circle_fill_rounded,
+              accent: const Color(0xFF818CF8),
+              onTap: () => _openFile(upNext.video.filePath, fromHome: true),
+              onDismiss: () => _dismissHomeActivityItemById(id),
+            ),
+          );
+        }
+      }
     }
     if (_browserHistory.isNotEmpty) {
       for (final entry in _browserHistory) {
@@ -7676,7 +8032,7 @@ TappableIcon(
       ]),
       pullToRefreshController: refresh,
       shouldInterceptRequest: (ctrl, request) async {
-        if (!_contentBlocker.enabled) return null;
+        if (!_contentBlocker.isShieldEnabledForUrl(tab.url)) return null;
         final reqUrl = request.url.toString();
         final blocked = BrowserNavigationPolicy.isBlockedSubresource(
           requestUrl: reqUrl,
@@ -7686,6 +8042,7 @@ TappableIcon(
           adBlocked: _adBlocker.isBlocked(reqUrl),
         );
         if (!blocked) return null;
+        _incrementBlockedCount(tab.id);
         debugPrint('MAKAW-SUBRES blocked $reqUrl');
         return WebResourceResponse(
           contentType: 'application/javascript',
@@ -7735,19 +8092,21 @@ TappableIcon(
             }
           }
         } catch (_) {}
+        final shieldForPage = _contentBlocker.isShieldEnabledForUrl(currentUrl ?? tab.url);
         final decision = BrowserNavigationPolicy.decideCreateWindow(
           targetUrl: targetUrl,
           currentUrl: currentUrl,
           inFront: inFront(),
           hasGesture: request.hasGesture ?? false,
-          contentBlocked: _contentBlocker.shouldBlockUrl(targetUrl),
-          adBlocked: _adBlocker.isBlocked(targetUrl),
+          contentBlocked: shieldForPage && _contentBlocker.shouldBlockUrl(targetUrl),
+          adBlocked: shieldForPage && _adBlocker.isBlocked(targetUrl),
           shouldPerformDownload: request.shouldPerformDownload ?? false,
           lastTappedHref: lastTappedHref,
           lastTapWasLink: lastTapWasLink,
         );
         switch (decision.action) {
           case CreateWindowActionKind.deny:
+            _incrementBlockedCount(tab.id);
             debugPrint('MAKAW-POPUP deny (${decision.reason}) $targetUrl');
             if (inFront() &&
                 (decision.reason == 'unmatched-popup-hijack' ||
@@ -7909,11 +8268,10 @@ TappableIcon(
           } catch (_) {}
         });
       },
-      onLongPressHitTestResult: (ctrl, hitTestResult) {
-        if (!inFront()) return;
+      onLongPressHitTestResult: (ctrl, hitTestResult) async {
+        if (!inFront() || !_isLiveBrowserTab(tab)) return;
         if (hitTestResult.type == InAppWebViewHitTestResultType.IMAGE_TYPE &&
-            (hitTestResult.extra?.isNotEmpty ?? false) &&
-            _isLiveBrowserTab(tab)) {
+            (hitTestResult.extra?.isNotEmpty ?? false)) {
           handleWebLongPress(
             context,
             hitTestResult,
@@ -7921,6 +8279,28 @@ TappableIcon(
                 ? (url) => _handleDownloadRequest(url, source: tab)
                 : null,
           );
+          return;
+        }
+        if (hitTestResult.type == InAppWebViewHitTestResultType.SRC_ANCHOR_TYPE ||
+            hitTestResult.type == InAppWebViewHitTestResultType.SRC_IMAGE_ANCHOR_TYPE) {
+          final rawExtra = hitTestResult.extra?.trim() ?? '';
+          String linkUrl = rawExtra;
+          String? imageUrl;
+          if (hitTestResult.type == InAppWebViewHitTestResultType.SRC_IMAGE_ANCHOR_TYPE) {
+            if (rawExtra.isNotEmpty) imageUrl = rawExtra;
+            try {
+              final href = await ctrl.evaluateJavascript(
+                source: '(window.__makawLastTap && window.__makawLastTap.href) ? window.__makawLastTap.href : ""',
+              );
+              final resolvedHref = href?.toString().trim() ?? '';
+              if (resolvedHref.startsWith('http://') || resolvedHref.startsWith('https://')) {
+                linkUrl = resolvedHref;
+              }
+            } catch (_) {}
+          }
+          if (linkUrl.isNotEmpty && mounted) {
+            _showLinkLongPressSheet(linkUrl: linkUrl, imageUrl: imageUrl, source: tab);
+          }
         }
       },
       shouldOverrideUrlLoading: (ctrl, navAction) async {
@@ -7934,11 +8314,12 @@ TappableIcon(
             currentUrl = curUri.toString();
           }
         } catch (_) {}
+        final shieldForPage = _contentBlocker.isShieldEnabledForUrl(currentUrl ?? tab.url);
         final decision = BrowserNavigationPolicy.decideMainNavigation(
           targetUrl: url,
           currentUrl: currentUrl,
-          contentBlocked: _contentBlocker.shouldBlockUrl(url),
-          adBlocked: _adBlocker.isBlocked(url),
+          contentBlocked: shieldForPage && _contentBlocker.shouldBlockUrl(url),
+          adBlocked: shieldForPage && _adBlocker.isBlocked(url),
         );
         switch (decision.action) {
           case MainNavigationAction.allow:
@@ -7970,11 +8351,13 @@ TappableIcon(
         view.pageStarted();
         final urlStr = url.toString();
         final tabId = tab.id;
+        final shieldForPage = _contentBlocker.isShieldEnabledForUrl(urlStr);
         if (BrowserNavigationPolicy.shouldAbortLoadStart(
           url: urlStr,
-          contentBlocked: _contentBlocker.shouldBlockUrl(urlStr),
-          adBlocked: _adBlocker.isBlocked(urlStr),
+          contentBlocked: shieldForPage && _contentBlocker.shouldBlockUrl(urlStr),
+          adBlocked: shieldForPage && _adBlocker.isBlocked(urlStr),
         )) {
+          _incrementBlockedCount(tab.id);
           debugPrint('MAKAW-LOADSTART intercepted spam redirect: $urlStr');
           await ctrl.stopLoading();
           if (await ctrl.canGoBack()) {
@@ -7984,6 +8367,8 @@ TappableIcon(
         }
         _tabMedia[tabId]?.clear();
         _tabProgress[tabId] = 0;
+        _tabBlockedCount[tabId] = 0;
+        _dialogShield.resetTab(tabId);
         _tabErrorUrls.remove(tabId);
         _tabErrorMessages.remove(tabId);
         if (inFront()) {
@@ -8041,7 +8426,8 @@ TappableIcon(
         }
         final cbScript = _contentBlocker.fullUserScript;
         final urlLower = urlStr.toLowerCase();
-        final skipBlocker = _isTrustedSite(urlStr) ||
+        final skipBlocker = !_contentBlocker.isShieldEnabledForUrl(urlStr) ||
+            _isTrustedSite(urlStr) ||
             urlLower.contains('accounts.google') ||
             urlLower.contains('consent.google') ||
             urlLower.contains('play.google') ||
@@ -8153,6 +8539,227 @@ TappableIcon(
       // opening an OS permission prompt on a site's behalf.
       onPermissionRequest: (_, _) async =>
           PermissionResponse(action: PermissionResponseAction.DENY),
+      onJsAlert: (ctrl, req) async {
+        final originUrl = req.url?.toString() ?? tab.url;
+        final decision = _dialogShield.evaluate(tabId: tab.id, url: originUrl);
+        if (!inFront() || decision == DialogShieldDecision.suppress || !mounted) {
+          _notifyDialogSuppressed();
+          return JsAlertResponse(
+            handledByClient: true,
+            action: JsAlertResponseAction.CONFIRM,
+          );
+        }
+        final host = Uri.tryParse(originUrl)?.host ?? 'This site';
+        var suppressMore = false;
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: true,
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, setDlgState) => AlertDialog(
+              title: Text(host.isEmpty ? 'Page message' : '$host says'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(req.message ?? ''),
+                    if (decision == DialogShieldDecision.allowWithSuppressOption) ...[
+                      const SizedBox(height: 12),
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: suppressMore,
+                        title: const Text("Don't allow more dialogs from this site", style: TextStyle(fontSize: 13)),
+                        onChanged: (v) => setDlgState(() => suppressMore = v ?? false),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                FilledButton(
+                  onPressed: () {
+                    if (suppressMore) {
+                      _dialogShield.suppressOrigin(tabId: tab.id, url: originUrl);
+                    }
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          ),
+        );
+        return JsAlertResponse(
+          handledByClient: true,
+          action: JsAlertResponseAction.CONFIRM,
+        );
+      },
+      onJsConfirm: (ctrl, req) async {
+        final originUrl = req.url?.toString() ?? tab.url;
+        final decision = _dialogShield.evaluate(tabId: tab.id, url: originUrl);
+        if (!inFront() || decision == DialogShieldDecision.suppress || !mounted) {
+          _notifyDialogSuppressed();
+          return JsConfirmResponse(
+            handledByClient: true,
+            action: JsConfirmResponseAction.CANCEL,
+          );
+        }
+        final host = Uri.tryParse(originUrl)?.host ?? 'This site';
+        var suppressMore = false;
+        final ok = await showDialog<bool>(
+          context: context,
+          barrierDismissible: true,
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, setDlgState) => AlertDialog(
+              title: Text(host.isEmpty ? 'Confirm' : '$host says'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(req.message ?? ''),
+                    if (decision == DialogShieldDecision.allowWithSuppressOption) ...[
+                      const SizedBox(height: 12),
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: suppressMore,
+                        title: const Text("Don't allow more dialogs from this site", style: TextStyle(fontSize: 13)),
+                        onChanged: (v) => setDlgState(() => suppressMore = v ?? false),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    if (suppressMore) {
+                      _dialogShield.suppressOrigin(tabId: tab.id, url: originUrl);
+                    }
+                    Navigator.of(ctx).pop(false);
+                  },
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    if (suppressMore) {
+                      _dialogShield.suppressOrigin(tabId: tab.id, url: originUrl);
+                    }
+                    Navigator.of(ctx).pop(true);
+                  },
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          ),
+        );
+        return JsConfirmResponse(
+          handledByClient: true,
+          action: (ok ?? false) ? JsConfirmResponseAction.CONFIRM : JsConfirmResponseAction.CANCEL,
+        );
+      },
+      onJsPrompt: (ctrl, req) async {
+        final originUrl = req.url?.toString() ?? tab.url;
+        final decision = _dialogShield.evaluate(tabId: tab.id, url: originUrl);
+        if (!inFront() || decision == DialogShieldDecision.suppress || !mounted) {
+          _notifyDialogSuppressed();
+          return JsPromptResponse(
+            handledByClient: true,
+            action: JsPromptResponseAction.CANCEL,
+          );
+        }
+        final host = Uri.tryParse(originUrl)?.host ?? 'This site';
+        final textCtrl = TextEditingController(text: req.defaultValue ?? '');
+        var suppressMore = false;
+        final value = await showDialog<String>(
+          context: context,
+          barrierDismissible: true,
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, setDlgState) => AlertDialog(
+              title: Text(host.isEmpty ? 'Prompt' : '$host says'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if ((req.message ?? '').isNotEmpty) ...[
+                      SelectableText(req.message!),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: textCtrl,
+                      autofocus: true,
+                      decoration: const InputDecoration(border: OutlineInputBorder()),
+                    ),
+                    if (decision == DialogShieldDecision.allowWithSuppressOption) ...[
+                      const SizedBox(height: 12),
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: suppressMore,
+                        title: const Text("Don't allow more dialogs from this site", style: TextStyle(fontSize: 13)),
+                        onChanged: (v) => setDlgState(() => suppressMore = v ?? false),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    if (suppressMore) {
+                      _dialogShield.suppressOrigin(tabId: tab.id, url: originUrl);
+                    }
+                    Navigator.of(ctx).pop(null);
+                  },
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    if (suppressMore) {
+                      _dialogShield.suppressOrigin(tabId: tab.id, url: originUrl);
+                    }
+                    Navigator.of(ctx).pop(textCtrl.text);
+                  },
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          ),
+        );
+        textCtrl.dispose();
+        return JsPromptResponse(
+          handledByClient: true,
+          value: value ?? '',
+          action: value != null ? JsPromptResponseAction.CONFIRM : JsPromptResponseAction.CANCEL,
+        );
+      },
+      onJsBeforeUnload: (ctrl, req) async {
+        final originUrl = req.url?.toString() ?? tab.url;
+        if (!inFront() || !mounted || BrowserDialogShield.shouldAutoAllowBeforeUnload(originUrl)) {
+          return JsBeforeUnloadResponse(
+            handledByClient: true,
+            action: JsBeforeUnloadResponseAction.CONFIRM,
+          );
+        }
+        final leave = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Leave page?'),
+            content: const Text('Changes you made on this page may not be saved.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Stay')),
+              FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Leave')),
+            ],
+          ),
+        );
+        return JsBeforeUnloadResponse(
+          handledByClient: true,
+          action: (leave ?? true) ? JsBeforeUnloadResponseAction.CONFIRM : JsBeforeUnloadResponseAction.CANCEL,
+        );
+      },
       onEnterFullscreen: (ctrl) {
         if (inFront()) setState(() => _isFullscreen = true);
       },

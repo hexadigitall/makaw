@@ -1,7 +1,11 @@
 package com.hexadigitall.makaw
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
+import androidx.core.content.ContextCompat
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -41,6 +45,7 @@ class MainActivity : FlutterActivity() {
     private var bassBoost: BassBoost? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedAudioSessionId: Int = -1
+    private var pipActionReceiver: BroadcastReceiver? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -127,7 +132,23 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        videoControlChannelRef = bindVideoControls(flutterEngine)
+        videoControlChannelRef = bindVideoControls(flutterEngine, enablePiPActions = true)
+        unregisterPiPActionReceiver()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val cmd = intent?.getStringExtra(EXTRA_PIP_COMMAND) ?: return
+                try {
+                    videoControlChannelRef?.invokeMethod("onPiPAction", mapOf("action" to cmd))
+                } catch (_: Exception) {}
+            }
+        }
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            IntentFilter(ACTION_PIP_CONTROL),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        pipActionReceiver = receiver
         bindMediaExtractChannel(flutterEngine, metadataExecutor, mainHandler)
 
         val mediaChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
@@ -379,6 +400,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         try {
+            unregisterPiPActionReceiver()
             mediaNotifyRunnable?.let { mainHandler.removeCallbacks(it) }
             mediaNotifyRunnable = null
             unregisterMediaStoreObservers()
@@ -392,6 +414,15 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {}
         MediaSessionService.flutterCallback = null
         super.onDestroy()
+    }
+
+    private fun unregisterPiPActionReceiver() {
+        pipActionReceiver?.let { receiver ->
+            try {
+                unregisterReceiver(receiver)
+            } catch (_: Exception) {}
+        }
+        pipActionReceiver = null
     }
 
     private fun registerMediaStoreObservers() {

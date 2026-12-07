@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/app/providers/service_providers.dart';
 import 'package:makaw/features/media/application/media_freshness_tracker.dart';
 import 'package:makaw/features/media/application/video_library_organizer.dart';
+import 'package:makaw/features/media/application/video_series_continuity.dart';
 import 'package:makaw/features/media/data/services/media_thumbnail_service.dart';
 import 'package:makaw/features/media/data/services/video_player_service.dart';
 import 'package:makaw/features/media/presentation/pages/video_player_page.dart';
@@ -373,6 +374,39 @@ void main() {
       await tester.pumpWidget(buildApp());
       await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
       expect(find.byTooltip('View mode: List'), findsOneWidget);
+    });
+
+    test('VideoSeriesContinuityEngine.pickMostRecentUpNextSeries surfaces S02E08 and excludes Private/XNX', () {
+      final s02e07 = _makeVideo('/storage/emulated/0/Movies/The Rainmaker S02E07.mp4', id: 201);
+      final s02e08 = _makeVideo('/storage/emulated/0/Movies/The Rainmaker S02E08.mp4', id: 202);
+      final privateEp = _makeVideo('/storage/emulated/0/Movies/XNX Secret S01E01.mp4', id: 203, folder: 'Private');
+      final otherSeriesE01 = _makeVideo('/storage/emulated/0/Movies/Silo S01E01.mp4', id: 204);
+
+      // Returns null when user has watched 0 episodes of any series.
+      expect(
+        VideoSeriesContinuityEngine.pickMostRecentUpNextSeries(
+          [s02e07, s02e08, privateEp, otherSeriesE01],
+          isCompleted: (_) => false,
+          hasResume: (_) => false,
+          resumePositionMs: (_) => 0,
+          resumeUpdatedAtMs: (_) => 0,
+        ),
+        isNull,
+      );
+
+      // Once S02E07 is completed (most recently active), surfaces The Rainmaker · S02E08.
+      final picked = VideoSeriesContinuityEngine.pickMostRecentUpNextSeries(
+        [s02e07, s02e08, privateEp, otherSeriesE01],
+        isCompleted: (p) => p == s02e07.filePath || p == privateEp.filePath,
+        hasResume: (_) => false,
+        resumePositionMs: (_) => 0,
+        resumeUpdatedAtMs: (p) => p == s02e07.filePath ? 5000 : 100,
+        isPrivatePath: (p) => p.contains('XNX'),
+      );
+      expect(picked, isNotNull);
+      expect(picked!.displayName, 'The Rainmaker');
+      expect(picked.upNext?.episodeCode, 'S02E08');
+      expect(picked.upNext?.video.filePath, s02e08.filePath);
     });
   });
 }
