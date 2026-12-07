@@ -296,25 +296,9 @@ void main() {
     });
   });
 
-  group('VD2 — Guided Browser Intake from Video Watchlist & Open Cinema', () {
-    test('buildGuidedBrowserSearchUrl formats safe queries and rejects Private/Incognito titles', () {
-      final url = VideoPlayerWidget.buildGuidedBrowserSearchUrl(
-        'Severance',
-        episodeCode: 'S02E05',
-      );
-      expect(url, startsWith('https://www.google.com/search'));
-      expect(url, contains('Severance'));
-      expect(url, contains('S02E05'));
-
-      expect(VideoPlayerWidget.buildGuidedBrowserSearchUrl(''), isEmpty);
-      expect(VideoPlayerWidget.buildGuidedBrowserSearchUrl('/storage/Private/Clip'), isEmpty);
-      expect(VideoPlayerWidget.buildGuidedBrowserSearchUrl('Incognito Session'), isEmpty);
-      expect(VideoPlayerWidget.buildGuidedBrowserSearchUrl('.env secrets'), isEmpty);
-    });
-
-    testWidgets('Video Discover & Episodes sheet renders 3 in-video tabs cleanly without Browser redirect', (tester) async {
+  group('Video Tool Browse Mode Guard (Discover & Watchlist Removed)', () {
+    testWidgets('VideoPlayerWidget renders Smart, Folders, All chips without Discover or Watchlist', (tester) async {
       final videoSvc = VideoPlayerService();
-      String? launchedUrl;
 
       await tester.pumpWidget(
         ProviderScope(
@@ -325,31 +309,20 @@ void main() {
             theme: MakawTheme.materialDarkTheme,
             home: Scaffold(
               body: VideoPlayerWidget(
-                onOpenInBrowser: (url) => launchedUrl = url,
+                onOpenInBrowser: (_) {},
               ),
             ),
           ),
         ),
       );
       await tester.pump();
-      await tester.tap(find.byTooltip('Watchlist & Continuity'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.text('Video Discover & Episodes'), findsOneWidget);
-      expect(find.text('Episodes (0)'), findsOneWidget);
-      expect(
-        find.descendant(of: find.byType(TabBar), matching: find.text('Discover')),
-        findsOneWidget,
-      );
-      expect(find.text('Downloads'), findsOneWidget);
-
-      await tester.tap(find.text('Downloads'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Auto-Download Guardrails'), findsOneWidget);
-      expect(launchedUrl, isNull);
-      await tester.pump(const Duration(seconds: 7));
+      expect(find.text('Smart'), findsOneWidget);
+      expect(find.text('Folders'), findsOneWidget);
+      expect(find.text('All'), findsOneWidget);
+      expect(find.text('Discover'), findsNothing);
+      expect(find.byTooltip('Watchlist & Continuity'), findsNothing);
     });
   });
 }

@@ -8,10 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:makaw/features/media/application/online_subtitle_service.dart';
 import 'package:makaw/features/media/application/subtitle_cue_index.dart';
-import 'package:makaw/features/media/application/tvmaze_catalog_service.dart';
 import 'package:makaw/features/media/application/video_series_continuity.dart';
 import 'package:makaw/features/media/domain/entities/video_file_info.dart';
-import 'package:makaw/features/media/presentation/widgets/in_video_acquisition_sheet.dart';
 import 'package:makaw/features/music/application/audio_tag_editor_service.dart';
 import 'package:makaw/features/music/data/services/music_player_service.dart';
 import 'package:path/path.dart' as p;
@@ -138,7 +136,7 @@ void main() {
     });
   });
 
-  group('VD0/VD1/VD2 — Real Next Episode, TVMaze Reconciliation, Discover & In-Video Grabber', () {
+  group('VD0 — Local Series Continuity Next-Episode Inference', () {
     test('single local S01E10 surfaces missing S01E01..E09 and nextEpisodeToGet S01E11 (not owned S01E10)', () {
       final videos = [
         VideoFileInfo(
@@ -155,179 +153,6 @@ void main() {
       expect(summary.missingEpisodeCodes, contains('S01E01'));
       expect(summary.missingEpisodeCodes, contains('S01E09'));
       expect(summary.missingEpisodeCodes, isNot(contains('S01E10')));
-    });
-
-    test('TvMazeCatalogService.reconcileEpisodes distinguishes missing earlier, next aired, and upcoming', () {
-      final local = VideoSeriesContinuityEngine.summarizeSeries([
-        VideoFileInfo(
-          id: 10,
-          filePath: '/storage/Movies/Severance.S02E02.mkv',
-          fileName: 'Severance.S02E02.mkv',
-          folder: 'Severance',
-          fileSize: 400000000,
-        ),
-      ])!;
-
-      final remote = TvMazeShowSummary(
-        id: 44933,
-        name: 'Severance',
-        episodes: const [
-          TvMazeEpisodeInfo(name: 'Hello, Ms. Cobel', season: 2, number: 1, airdate: '2026-01-17'),
-          TvMazeEpisodeInfo(name: 'Goodbye, Mrs. Selvig', season: 2, number: 2, airdate: '2026-01-24'),
-          TvMazeEpisodeInfo(name: 'Who Is Alive?', season: 2, number: 3, airdate: '2026-01-31'),
-          TvMazeEpisodeInfo(name: 'Woe\'s Hollow', season: 2, number: 4, airdate: '2026-12-28'),
-        ],
-      );
-
-      final report = TvMazeCatalogService.reconcileEpisodes(
-        localSeries: local,
-        remoteShow: remote,
-        now: DateTime(2026, 12, 6),
-      );
-      expect(report.missingEarlierAired.map((e) => e.episodeCode), ['S02E01']);
-      expect(report.nextAiredToDownload.map((e) => e.episodeCode), ['S02E03']);
-      expect(report.nextUpcoming?.episodeCode, 'S02E04');
-    });
-
-    test('searchShows & fetchRecommendedShows rank by genre match, parse posters & block private queries', () async {
-      final client = MockClient((req) async {
-        if (req.url.path == '/search/shows') {
-          return http.Response(
-            jsonEncode([
-              {
-                'show': {
-                  'id': 1,
-                  'name': 'Dark',
-                  'premiered': '2017-12-01',
-                  'genres': ['Drama', 'Mystery', 'Sci-Fi'],
-                  'rating': {'average': 8.9},
-                  'image': {'medium': 'https://static.tvmaze.com/dark.jpg'},
-                },
-              },
-            ]),
-            200,
-          );
-        }
-        return http.Response(
-          jsonEncode([
-            {
-              'id': 2,
-              'name': 'RomCom Demo',
-              'genres': ['Comedy'],
-              'rating': {'average': 8.2},
-            },
-            {
-              'id': 3,
-              'name': 'SciFi Thriller',
-              'genres': ['Sci-Fi', 'Thriller'],
-              'rating': {'average': 8.0},
-              'image': {'medium': 'https://static.tvmaze.com/scifi.jpg'},
-            },
-          ]),
-          200,
-        );
-      });
-
-      final svc = TvMazeCatalogService(client: client);
-      expect(await svc.searchShows('Incognito secret'), isEmpty);
-
-      final searched = await svc.searchShows('Dark');
-      expect(searched, hasLength(1));
-      expect(searched.first.posterUrl, 'https://static.tvmaze.com/dark.jpg');
-      expect(searched.first.rating, 8.9);
-
-      final recs = await svc.fetchRecommendedShows(preferredGenres: const ['Sci-Fi']);
-      expect(recs, hasLength(2));
-      expect(recs.first.name, 'SciFi Thriller');
-    });
-
-    test('InVideoAcquisitionSheet classifies direct media URLs and formats organized filenames', () {
-      expect(
-        InVideoAcquisitionSheet.isDirectMediaUrl('https://cdn.example.org/videos/ep10.mp4?token=1'),
-        isTrue,
-      );
-      expect(
-        InVideoAcquisitionSheet.isDirectMediaUrl('https://example.com/watch/series-ep10'),
-        isFalse,
-      );
-      expect(
-        InVideoAcquisitionSheet.isDirectMediaUrl('javascript:alert(1)'),
-        isFalse,
-      );
-      expect(
-        InVideoAcquisitionSheet.buildSuggestedEpisodeName(
-          title: 'S.W.A.T. Exiles',
-          episodeCode: 'S01E11',
-          episodeName: 'Clean Start',
-        ),
-        'S.W.A.T. Exiles - S01E11 - Clean Start',
-      );
-    });
-
-    test('InVideoAcquisitionSheet computes series/movie budgets, fitsSizeBudget & codec/resolution hints', () {
-      expect(InVideoAcquisitionSheet.defaultBudgetMb(episodeCode: 'S01E11'), 200);
-      expect(InVideoAcquisitionSheet.defaultBudgetMb(episodeCode: null), 400);
-      expect(InVideoAcquisitionSheet.defaultBudgetMb(episodeCode: '   '), 400);
-
-      const mb = 1024 * 1024;
-      expect(InVideoAcquisitionSheet.fitsSizeBudget(null, maxBudgetMb: 200), isFalse);
-      expect(InVideoAcquisitionSheet.fitsSizeBudget(0, maxBudgetMb: 200), isFalse);
-      expect(InVideoAcquisitionSheet.fitsSizeBudget(200 * mb, maxBudgetMb: 200), isTrue);
-      expect(InVideoAcquisitionSheet.fitsSizeBudget(200 * mb + 1, maxBudgetMb: 200), isFalse);
-      expect(InVideoAcquisitionSheet.fitsSizeBudget(400 * mb, maxBudgetMb: 400), isTrue);
-      expect(InVideoAcquisitionSheet.fitsSizeBudget(400 * mb + 1, maxBudgetMb: 400), isFalse);
-
-      expect(InVideoAcquisitionSheet.formatSizeMb(512 * 1024), '512 KB');
-      expect(InVideoAcquisitionSheet.formatSizeMb(148 * mb), '148 MB');
-      expect(InVideoAcquisitionSheet.formatSizeMb(1536 * mb), '1.50 GB');
-
-      final hevc720 = InVideoAcquisitionSheet.classifyStreamHints(
-        'https://cdn.example.org/Show.S01E02.720p.x265.mkv',
-      );
-      expect(hevc720.resolution, '720p');
-      expect(hevc720.codec, 'HEVC/x265');
-      expect(hevc720.isCompactCodec, isTrue);
-
-      final av11080 = InVideoAcquisitionSheet.classifyStreamHints(
-        'https://cdn.example.org/Movie.2026.1080p.AV1.mp4',
-      );
-      expect(av11080.resolution, '1080p');
-      expect(av11080.codec, 'AV1');
-
-      final h264 = InVideoAcquisitionSheet.classifyStreamHints(
-        'https://cdn.example.org/Clip.480p.H.264.mp4',
-      );
-      expect(h264.resolution, '480p');
-      expect(h264.codec, 'H.264/x264');
-    });
-
-    test('UserVideoSource defaults empty, validates schemes & round-trips user-pinned sources', () async {
-      expect(await UserVideoSource.loadAll(), isEmpty);
-      expect(
-        UserVideoSource.create(label: 'Bad', rawUrl: 'javascript:alert(1)'),
-        isNull,
-      );
-      expect(
-        UserVideoSource.create(label: 'Empty', rawUrl: '   '),
-        isNull,
-      );
-
-      final created = UserVideoSource.create(
-        label: 'My Source',
-        rawUrl: 'media.example.org/search?q={query}',
-      );
-      expect(created, isNotNull);
-      expect(created!.urlTemplate, 'https://media.example.org/search?q={query}');
-      expect(
-        created.resolveUrl('Dark S01E02'),
-        'https://media.example.org/search?q=Dark+S01E02',
-      );
-
-      await UserVideoSource.saveAll([created]);
-      final reloaded = await UserVideoSource.loadAll();
-      expect(reloaded, hasLength(1));
-      expect(reloaded.first.label, 'My Source');
-      expect(reloaded.first.urlTemplate, created.urlTemplate);
     });
   });
 

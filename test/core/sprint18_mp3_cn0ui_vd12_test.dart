@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/core/theme/makaw_theme.dart';
 import 'package:makaw/features/media/application/media_continuity_handoff.dart';
 import 'package:makaw/features/media/application/media_extraction_service.dart';
-import 'package:makaw/features/media/application/video_source_adapter.dart';
 import 'package:makaw/features/media/data/services/image_viewer_service.dart';
 import 'package:makaw/features/media/data/services/video_player_service.dart';
 import 'package:makaw/features/media/presentation/pages/media_library_page.dart';
@@ -112,61 +111,6 @@ void main() {
       );
       expect(second.ok, isTrue);
       expect(p.basename(second.outputPath!), 'concert [00m05s-00m25s] (1).m4a');
-    });
-  });
-
-  group('VD1 & VD2 — Open Cinema Adapter, RSS Parser & Feed Registry', () {
-    test('OpenCinemaCatalogAdapter provides curated Public Domain / CC entries', () async {
-      final catalog = await OpenCinemaCatalogAdapter().fetchCatalog();
-      expect(catalog.length, greaterThanOrEqualTo(5));
-      for (final item in catalog) {
-        expect(item.url, startsWith('https://'));
-        expect(item.licenseLabel, isNotEmpty);
-      }
-    });
-
-    test('RssVideoFeedParser parses RSS 2.0 & Atom video feeds and blocks unsafe URL schemes', () {
-      const sampleXml = '''<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
-  <channel>
-    <title>Open Science Feed</title>
-    <item>
-      <title>Orbital Dawn</title>
-      <description>&lt;p&gt;4K Earth overview.&lt;/p&gt;</description>
-      <enclosure url="https://cdn.example.org/orbital_dawn.mp4" type="video/mp4" length="123456" />
-    </item>
-    <item>
-      <title>Unsafe Script Feed</title>
-      <enclosure url="javascript:alert(1)" type="video/mp4" />
-    </item>
-    <item>
-      <title>Blender Media Content</title>
-      <media:content url="https://cdn.example.org/spring.mkv" type="video/x-matroska" />
-    </item>
-  </channel>
-</rss>''';
-
-      final items = RssVideoFeedParser.parseXml(
-        sampleXml,
-        sourceName: 'Open Science Feed',
-      );
-      expect(items.map((e) => e.title), ['Orbital Dawn', 'Blender Media Content']);
-      expect(items.first.synopsis, '4K Earth overview.');
-    });
-
-    test('VideoFeedRegistryService validates, deduplicates, persists, and removes feed URLs', () async {
-      final reg = VideoFeedRegistryService();
-      await reg.load();
-      expect(await reg.addFeedUrl('ftp://bad.example.com/feed.xml'), isFalse);
-      expect(await reg.addFeedUrl('https://feeds.example.org/cinema.xml'), isTrue);
-      expect(await reg.addFeedUrl('https://feeds.example.org/cinema.xml'), isTrue);
-      expect(reg.feedUrls, hasLength(1));
-
-      final reloaded = VideoFeedRegistryService();
-      await reloaded.load();
-      expect(reloaded.feedUrls, ['https://feeds.example.org/cinema.xml']);
-      await reloaded.removeFeedUrl('https://feeds.example.org/cinema.xml');
-      expect(reloaded.feedUrls, isEmpty);
     });
   });
 
@@ -280,9 +224,8 @@ void main() {
       expect(bridge, contains('"extractAudioToM4a"'));
       expect(mainAct, contains('bindMediaExtractChannel'));
       expect(videoPage, contains('_extractAudioFromCurrent'));
-      expect(videoPage, contains('TvMazeCatalogService'));
-      expect(videoPage, contains('VideoDiscoverView'));
-      expect(videoPage, contains('RssVideoFeedParser'));
+      expect(videoPage, isNot(contains('VideoDiscoverView')));
+      expect(videoPage, isNot(contains("discover('Discover'")));
     });
   });
 }

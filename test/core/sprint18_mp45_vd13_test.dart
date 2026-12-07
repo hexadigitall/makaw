@@ -1,16 +1,11 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:makaw/app/providers/service_providers.dart';
 import 'package:makaw/core/theme/makaw_theme.dart';
 import 'package:makaw/features/browser/application/shared_url_intent_parser.dart';
-import 'package:makaw/features/media/application/tvmaze_catalog_service.dart';
 import 'package:makaw/features/media/data/services/video_player_service.dart';
 import 'package:makaw/features/music/data/services/music_player_service.dart';
 import 'package:makaw/features/music/presentation/pages/music_player_page.dart';
@@ -79,83 +74,6 @@ void main() {
           .readAsStringSync();
       expect(kt, contains('Intent.ACTION_SEND'));
       expect(kt, contains('SHARE_URL'));
-    });
-  });
-
-  group('VD1 — TVMaze Catalog Service (Live Lookup & Offline Cache Fallback)', () {
-    test('parses live show summary + next episode, strips HTML, caches & falls back offline', () async {
-      int calls = 0;
-      final onlineClient = MockClient((req) async {
-        calls++;
-        expect(req.url.host, 'api.tvmaze.com');
-        expect(req.url.path, '/singlesearch/shows');
-        expect(req.url.queryParameters['q'], 'Severance');
-        expect(req.url.queryParameters['embed'], 'nextepisode');
-        return http.Response(
-          jsonEncode({
-            'id': 44933,
-            'name': 'Severance',
-            'status': 'Running',
-            'premiered': '2022-02-18',
-            'genres': ['Drama', 'Thriller', 'Sci-Fi'],
-            'summary': '<p>Mark leads a team of <b>severed</b> office workers &amp; mysteries.</p>',
-            'officialSite': 'https://tv.apple.com/show/severance',
-            'webChannel': {'name': 'Apple TV+'},
-            '_embedded': {
-              'nextepisode': {
-                'name': 'Cold Harbor',
-                'season': 2,
-                'number': 10,
-                'airdate': '2026-12-18',
-                'runtime': 58,
-                'summary': '<p>Season finale <i>teaser</i>.</p>',
-              },
-            },
-          }),
-          200,
-        );
-      });
-
-      final service = TvMazeCatalogService(client: onlineClient);
-      final live = await service.lookupShowWithEpisodes('Severance');
-      expect(calls, 1);
-      expect(live, isNotNull);
-      expect(live!.id, 44933);
-      expect(live.name, 'Severance');
-      expect(live.status, 'Running');
-      expect(live.premieredYear, 2022);
-      expect(live.networkName, 'Apple TV+');
-      expect(live.summary, 'Mark leads a team of severed office workers & mysteries.');
-      expect(live.fromCache, isFalse);
-      expect(live.nextEpisode, isNotNull);
-      expect(live.nextEpisode!.episodeCode, 'S02E10');
-      expect(live.nextEpisode!.name, 'Cold Harbor');
-      expect(live.nextEpisode!.airdate, '2026-12-18');
-      expect(live.nextEpisode!.summary, 'Season finale teaser.');
-
-      // Offline / failing client must cleanly serve cached entry from tvmaze_cache_v1.
-      final offlineClient = MockClient((_) async {
-        throw TimeoutException('offline');
-      });
-      final offlineService = TvMazeCatalogService(client: offlineClient);
-      final cached = await offlineService.lookupShowWithEpisodes('severance');
-      expect(cached, isNotNull);
-      expect(cached!.fromCache, isTrue);
-      expect(cached.name, 'Severance');
-      expect(cached.nextEpisode?.episodeCode, 'S02E10');
-    });
-
-    test('blocks Private / Incognito / excluded titles before making network calls', () async {
-      int calls = 0;
-      final client = MockClient((_) async {
-        calls++;
-        return http.Response('{}', 200);
-      });
-      final service = TvMazeCatalogService(client: client);
-      expect(await service.lookupShowWithEpisodes('/storage/Private/MyShow'), isNull);
-      expect(await service.lookupShowWithEpisodes('Incognito Session'), isNull);
-      expect(await service.lookupShowWithEpisodes('.env secrets'), isNull);
-      expect(calls, 0);
     });
   });
 
