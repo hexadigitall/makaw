@@ -145,6 +145,13 @@ class TerminalAppearancePrefs {
 class TerminalSessionsStore extends ChangeNotifier {
   static const _key = 'terminal_sessions';
   static const _prefsKey = 'terminal_appearance_v1';
+  static const _idMask = 0x7fffffff;
+
+  TerminalSessionsStore({DateTime Function()? clock})
+      : _clock = clock ?? DateTime.now;
+
+  final DateTime Function() _clock;
+  int? _lastIssuedId;
 
   List<TerminalSessionMeta> _sessions = [];
   TerminalAppearancePrefs _appearance = const TerminalAppearancePrefs();
@@ -162,6 +169,9 @@ class TerminalSessionsStore extends ChangeNotifier {
     if (_loaded) return;
     try {
       final prefs = await SharedPreferences.getInstance();
+      // Concurrent first reads can resume here after another caller loaded
+      // and changed the collection. Do not rehydrate that newer state.
+      if (_loaded) return;
       final raw = prefs.getString(_key);
       if (raw != null) {
         try {
@@ -214,7 +224,19 @@ class TerminalSessionsStore extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Create a new session and pin it to the top of the recent list.
+  int _nextId(DateTime now) {
+    final occupied = _sessions.map((session) => session.id).toSet();
+    final previous = _lastIssuedId;
+    if (previous != null) occupied.add(previous);
+    var id = now.microsecondsSinceEpoch & _idMask;
+    if (previous != null && id <= previous) id = (previous + 1) & _idMask;
+    while (occupied.contains(id)) {
+      id = (id + 1) & _idMask;
+    }
+    return _lastIssuedId = id;
+  }
+
+  /// Create a new session without replacing any existing tab.
   Future<TerminalSessionMeta> create(
     String name, {
     String targetType = 'local',
@@ -224,9 +246,9 @@ class TerminalSessionsStore extends ChangeNotifier {
     bool isPinned = false,
   }) async {
     await _ensureLoaded();
-    final now = DateTime.now();
+    final now = _clock();
     final session = TerminalSessionMeta(
-      id: now.microsecondsSinceEpoch & 0x7fffffff,
+      id: _nextId(now),
       name: name.isEmpty ? 'Terminal ${_sessions.length + 1}' : name,
       targetType: targetType,
       shellId: shellId,
@@ -236,9 +258,9 @@ class TerminalSessionsStore extends ChangeNotifier {
       createdAt: now,
       updatedAt: now,
     );
-    _sessions = [session, ..._sessions.where((s) => s.id != session.id)]
+    _sessions = [session, ..._sessions]
       ..sort(_compareSessions);
-    _persist();
+    await _persist();
     notifyListeners();
     return session;
   }
@@ -289,7 +311,7 @@ class TerminalSessionsStore extends ChangeNotifier {
   Future<void> remove(int id) async {
     await _ensureLoaded();
     _sessions = _sessions.where((s) => s.id != id).toList();
-    _persist();
+    await _persist();
     notifyListeners();
   }
 
