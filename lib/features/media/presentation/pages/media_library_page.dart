@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../../../core/platform/platform_paths.dart';
+import '../../../../core/platform/android_media_access.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/widgets/responsive.dart';
 import '../../../../core/widgets/adaptive_container.dart';
@@ -109,6 +110,43 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     widget.videoService.removeListener(_onServiceChanged);
     _searchController.dispose();
     super.dispose();
+  }
+
+  bool _refreshRequested = false;
+
+  Future<void> _requestLibraryRefresh() async {
+    if (_refreshRequested) return;
+    _refreshRequested = true;
+    final requested = switch (_selectedCategory) {
+      MediaCategory.music => {MediaAccessKind.music},
+      MediaCategory.video => {MediaAccessKind.video},
+      MediaCategory.photos => {MediaAccessKind.photos},
+      _ => MediaAccessKind.values.toSet(),
+    };
+    try {
+      final available = Platform.isAndroid
+          ? await AndroidMediaAccess.request(requested)
+          : requested;
+      if (!mounted) return;
+      if (available.length != requested.length) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Some local media is unavailable. Manage media access in Android app settings.'),
+        ));
+      }
+      await Future.wait<void>([
+        if (available.contains(MediaAccessKind.music)) widget.musicService.scanAllSongs(force: true),
+        if (available.contains(MediaAccessKind.video)) widget.videoService.scanAllVideos(force: true),
+        if (available.contains(MediaAccessKind.photos)) widget.imageService.scanAllImages(force: true),
+      ]);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('The library could not refresh. Try again.'),
+        ));
+      }
+    } finally {
+      _refreshRequested = false;
+    }
   }
 
   String? get _activeMiniPlayerKey {
@@ -219,9 +257,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
               if (value == 'lan_sync') {
                 _openLanShareSheet();
               } else if (value == 'refresh') {
-                widget.musicService.scanAllSongs(force: true);
-                widget.videoService.scanAllVideos(force: true);
-                widget.imageService.scanAllImages();
+                unawaited(_requestLibraryRefresh());
               }
             },
             itemBuilder: (_) => const [

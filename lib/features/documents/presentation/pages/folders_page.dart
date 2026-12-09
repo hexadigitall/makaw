@@ -125,9 +125,11 @@ class _FoldersPageState extends State<FoldersPage> {
     super.dispose();
   }
 
-  Future<void> _ensurePermission() async {
+  Future<void> _ensurePermission({bool request = false}) async {
     final ok = widget.hasStoragePermissionOverride ??
-        await DeviceFileBrowser.ensureManageStoragePermission();
+        await (request
+            ? DeviceFileBrowser.ensureManageStoragePermission()
+            : DeviceFileBrowser.hasManageStoragePermission());
     if (mounted) setState(() => _permissionGranted = ok);
     if (ok && !_isHome) _load(_currentPath);
   }
@@ -680,7 +682,7 @@ class _FoldersPageState extends State<FoldersPage> {
                 style: TextStyle(color: _c.textMuted, fontSize: 13), textAlign: TextAlign.center),
             const SizedBox(height: 16),
             FilledButton.icon(
-              onPressed: _ensurePermission,
+              onPressed: () => _ensurePermission(request: true),
               style: FilledButton.styleFrom(backgroundColor: _kAccent),
               icon: const Icon(Icons.shield),
               label: const Text('Grant access'),
@@ -814,7 +816,7 @@ class _FoldersPageState extends State<FoldersPage> {
         detail = 'Enable "All files access" in Android settings to browse device storage.';
         actions.add(
           FilledButton.icon(
-            onPressed: _ensurePermission,
+            onPressed: () => _ensurePermission(request: true),
             style: FilledButton.styleFrom(backgroundColor: _kAccent),
             icon: const Icon(Icons.shield_outlined, size: 18),
             label: const Text('Grant access'),

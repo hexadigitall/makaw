@@ -424,8 +424,8 @@ Future<void> _initMediaNotification() async {
   }
 }
 
-Future<void> _requestNotificationPermission() async {
-  if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
+Future<void> _requestIosNotificationPermission() async {
+  if (kIsWeb || !Platform.isIOS) return;
   try {
     if (await Permission.notification.status.isDenied) {
       await Permission.notification.request();
@@ -1574,7 +1574,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         _musicService.loadFavorites();
         unawaited(_musicService.init().then((_) => _musicService.scanAllSongs(force: false)));
         ref.read(musicPlayerServiceProvider.notifier).state = _musicService;
-        _requestNotificationPermission();
+        _requestIosNotificationPermission();
         _imageService.loadFavorites();
         _imageService.loadTrash();
         ref.read(imageViewerServiceProvider.notifier).state = _imageService;
@@ -1654,7 +1654,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         _adBlocker.updateBlacklist();
         _initDb();
         _initSnippets();
-        _requestPermissions();
+        // Android requests permissions from the tool that needs them, never from Home.
+        _requestIosPermissions();
         _loadAiKey();
         _setupIntentChannel();
         _loadProxySettings();
@@ -1830,22 +1831,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     await AppUpdateController.instance.checkForUpdate(manual: false);
   }
 
-  Future<void> _requestPermissions() async {
-    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
+  Future<void> _requestIosPermissions() async {
+    if (kIsWeb || !Platform.isIOS) return;
     await Future.delayed(const Duration(milliseconds: 1000));
-    if (!mounted) return;
 
-    // Request manage external storage first (All files access / root storage access)
-    if (Platform.isAndroid) {
-      try {
-        final status = await Permission.manageExternalStorage.status;
-        if (!status.isGranted) {
-          await Permission.manageExternalStorage.request();
-        }
-      } catch (_) {}
-    }
-
-    // Batch request remaining permissions (shows a single system dialog on Android 13+)
+    // Retain the existing iOS path; this change qualifies Android only.
     if (!mounted) return;
     try {
       final batch = <Permission>[

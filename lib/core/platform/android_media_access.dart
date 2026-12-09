@@ -1,0 +1,41 @@
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+enum MediaAccessKind { music, video, photos }
+
+/// Resolve only the permissions appropriate to the explicit library action.
+abstract final class AndroidMediaAccess {
+  static const _system = MethodChannel('com.hexadigitall.makaw/system');
+
+  static List<Permission> permissionsFor(int sdk, Set<MediaAccessKind> kinds) {
+    if (kinds.isEmpty) return const [];
+    if (sdk < 33) return const [Permission.storage];
+    return [
+      if (kinds.contains(MediaAccessKind.music)) Permission.audio,
+      if (kinds.contains(MediaAccessKind.video)) Permission.videos,
+      if (kinds.contains(MediaAccessKind.photos)) Permission.photos,
+    ];
+  }
+
+  /// Returns the kinds available after a deliberate user request. The OS may
+  /// return a limited visual-media grant, which allows a scan of those items only.
+  static Future<Set<MediaAccessKind>> request(
+    Set<MediaAccessKind> kinds,
+  ) async {
+    final sdk = await _system.invokeMethod<int>('getAndroidSdkInt');
+    if (sdk == null) return {};
+    final permissions = permissionsFor(sdk, kinds);
+    final existing = <Permission, PermissionStatus>{};
+    final missing = <Permission>[];
+    for (final permission in permissions) {
+      final status = await permission.status;
+      existing[permission] = status;
+      if (status.isDenied) missing.add(permission);
+    }
+    if (missing.isNotEmpty) existing.addAll(await missing.request());
+    return kinds.where((kind) {
+      final status = existing[permissionsFor(sdk, {kind}).single];
+      return status?.isGranted == true || status?.isLimited == true;
+    }).toSet();
+  }
+}

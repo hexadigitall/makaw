@@ -70,6 +70,7 @@ class MainActivity : FlutterActivity() {
         val systemChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_CHANNEL)
         systemChannel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "getAndroidSdkInt" -> result.success(Build.VERSION.SDK_INT)
                 "moveTaskToBack" -> {
                     moveTaskToBack(true)
                     result.success(true)

@@ -40,8 +40,8 @@ class MakawFolderPicker {
     if (!context.mounted) return null;
 
     var hasAllFilesAccess = true;
-    if (!kIsWeb && Platform.isAndroid && !forceInAppPicker) {
-      hasAllFilesAccess = await _ensureAndroidAllFilesAccess();
+    if (!kIsWeb && Platform.isAndroid) {
+      hasAllFilesAccess = await _hasAndroidAllFilesAccess();
     }
     if (!context.mounted) return null;
 
@@ -59,14 +59,11 @@ class MakawFolderPicker {
     );
   }
 
-  static Future<bool> _ensureAndroidAllFilesAccess() async {
+  static Future<bool> _hasAndroidAllFilesAccess() async {
     try {
-      var status = await Permission.manageExternalStorage.status;
-      if (status.isGranted) return true;
-      status = await Permission.manageExternalStorage.request();
-      return status.isGranted;
+      return await Permission.manageExternalStorage.isGranted;
     } catch (_) {
-      return true;
+      return false;
     }
   }
 
@@ -239,14 +236,9 @@ class _MakawFolderPickerPageState extends State<_MakawFolderPickerPage> {
 
   Future<void> _requestAllFilesAccess() async {
     try {
-      final res = await Permission.manageExternalStorage.request();
-      final granted = res.isGranted;
-      if (!granted) {
-        await openAppSettings();
-      }
+      final result = await Permission.manageExternalStorage.request();
       if (!mounted) return;
-      final refreshed = await Permission.manageExternalStorage.status;
-      setState(() => _hasAllFilesAccess = refreshed.isGranted);
+      setState(() => _hasAllFilesAccess = result.isGranted);
       await _loadCurrentDir();
     } catch (_) {}
   }

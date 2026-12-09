@@ -1686,9 +1686,17 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                 ListTile(
                   leading: const Icon(Icons.refresh_rounded, color: Color(0xFF38BDF8)),
                   title: Text('Re-scan Document Library', style: TextStyle(color: sc.textPrimary)),
-                  onTap: () {
+                  onTap: () async {
                     Navigator.of(ctx).pop();
-                    _service.scanAllDocuments();
+                    if (!await _service.requestFolderScanAccess()) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('Folder scanning is off. You can still open an individual document.'),
+                        ));
+                      }
+                      return;
+                    }
+                    if (mounted) await _service.scanAllDocuments();
                   },
                 ),
               ],

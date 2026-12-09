@@ -387,6 +387,16 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               ),
               onTap: _togglePermission,
             ),
+            if (Platform.isAndroid) ...[
+              Divider(height: 1, color: colors.border),
+              _tile(
+                colors,
+                icon: Icons.notifications_outlined,
+                title: 'Notifications',
+                subtitle: 'Allow Makaw notifications when you want them',
+                onTap: _requestAndroidNotifications,
+              ),
+            ],
             Divider(height: 1, color: colors.border),
             _tile(
               colors,
@@ -882,6 +892,17 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
       ),
     );
     ctl.dispose();
+  }
+
+  Future<void> _requestAndroidNotifications() async {
+    final status = await Permission.notification.status;
+    final result = status.isDenied ? await Permission.notification.request() : status;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(result.isGranted
+          ? 'Notifications are allowed.'
+          : 'Notifications are off. You can change this in Android app settings.'),
+    ));
   }
 
   Future<void> _togglePermission() async {

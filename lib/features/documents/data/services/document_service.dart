@@ -51,13 +51,22 @@ class DocumentService extends ChangeNotifier {
   DocumentFamily getFamilyForDoc(DocumentFileInfo doc) =>
       DocumentFormatRegistry.familyFor(doc.fileName);
 
+  // Scans can run at launch, after a download, or during catalog refresh.
+  // Never open an OS permission screen from those paths.
   Future<bool> _checkPermission() async {
     if (!Platform.isAndroid) return true;
     try {
-      final status = await Permission.manageExternalStorage.status;
-      if (status.isGranted) return true;
-      final result = await Permission.manageExternalStorage.request();
-      return result.isGranted;
+      return await Permission.manageExternalStorage.isGranted;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Called only from the user's Scan folders action, not a scan or lifecycle callback.
+  Future<bool> requestFolderScanAccess() async {
+    if (await _checkPermission()) return true;
+    try {
+      return (await Permission.manageExternalStorage.request()).isGranted;
     } catch (_) {
       return false;
     }
