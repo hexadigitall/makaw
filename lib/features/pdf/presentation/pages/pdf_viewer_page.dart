@@ -114,7 +114,6 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
   bool _showTtsHud = false;
   String _hudText = '';
   String _hudSource = '';
-  Timer? _ttsPoller;
   NarrationMode _narrationMode = NarrationMode.mainText;
   final Map<int, PdfPageText> _pageTextCache = {};
 
@@ -142,7 +141,6 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
   void dispose() {
     _listenedController?.removeListener(_onControllerTransformChanged);
     _savePosition();
-    _ttsPoller?.cancel();
     _searchCtrl.dispose();
     _chromeAnim.dispose();
     SystemChrome.restoreSystemUIOverlays();
@@ -1457,23 +1455,13 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
     return pt?.fullText.trim() ?? '';
   }
 
-  void _setupTtsPolling() {
-    _ttsPoller?.cancel();
-    _ttsPoller = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      if (!mounted) return;
-      setState(() {});
-    });
-  }
-
   // -- Persistent TTS HUD ------------------------------------------------
 
   void _mountTtsHud() {
     setState(() => _showTtsHud = true);
-    _setupTtsPolling();
   }
 
   Future<void> _dismissTtsHud() async {
-    _ttsPoller?.cancel();
     await TextActionService.stopSpeaking();
     if (!mounted) return;
     setState(() {
@@ -1511,8 +1499,6 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
       initialPlan,
       planBuilder: buildSelectionPlan,
     );
-    _setupTtsPolling();
-    if (mounted) setState(() {});
   }
 
   Future<void> _playPageInHud() async {
@@ -1593,8 +1579,6 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
         return null;
       },
     );
-    _setupTtsPolling();
-    if (mounted) setState(() {});
   }
 
   Future<void> _playSelectionInHud() async {
@@ -1692,6 +1676,7 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
   }
 
   Widget _buildTtsHud() {
+    // Only speech state changes should refresh the HUD, not a timer on the reader.
     return ValueListenableBuilder<int>(
       valueListenable: TextActionService.speechVersion,
       builder: (_, __, ___) {
@@ -1704,7 +1689,8 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
         final curLine = TextActionService.currentChunkText;
         final preview = curLine.isNotEmpty ? curLine : _hudText;
         const speeds = [0.8, 1.0, 1.25, 1.5, 1.8];
-        final speedLabel = '${speed.toStringAsFixed(speed == speed.roundToDouble() ? 1 : 2).replaceFirst(RegExp(r'0$'), '')}x';
+        final speedLabel =
+            "${speed.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x";
 
         return Positioned(
           left: 12,
@@ -1838,7 +1824,9 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                       children: [
                         _hudBtn(Icons.skip_previous_rounded, 'Prev', idx > 0 ? TextActionService.skipPrevious : null),
                         _hudBtn(
-                          paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                          speaking && !paused
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
                           paused ? 'Resume' : (speaking ? 'Pause' : 'Play'),
                           () async {
                             if (TextActionService.isPaused) {
