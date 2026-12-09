@@ -41,15 +41,29 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
   int _matchCursor = 0;
   final List<TerminalHighlight> _activeHighlights = [];
 
-  TerminalRuntimeManager get _mgr => ref.read(terminalRuntimeManagerProvider);
+  late final TerminalRuntimeManager _mgr;
+  bool _loadFailed = false;
 
   @override
   void initState() {
     super.initState();
+    _mgr = ref.read(terminalRuntimeManagerProvider);
     _mgr.onPromptPassword = _promptSecret;
     _mgr.onOpenSftp = _openSftpForHost;
     _mgr.addListener(_onManagerChanged);
-    unawaited(_mgr.ensureInitialized(requestedSessionId: widget.initialSessionId));
+    unawaited(_loadSessions());
+  }
+
+  Future<void> _loadSessions() async {
+    if (_loadFailed) setState(() => _loadFailed = false);
+    try {
+      await _mgr.ensureInitialized();
+    } on Exception {
+      if (mounted) setState(() => _loadFailed = true);
+      return;
+    }
+    final requested = widget.initialSessionId;
+    if (mounted && requested != null) await _mgr.activateSession(requested);
   }
 
   @override
@@ -638,7 +652,8 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => Navigator.of(context).pop(),
+          tooltip: 'Back',
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
         titleSpacing: 0,
         title: GestureDetector(
@@ -713,8 +728,8 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
           ),
           IconButton(
             icon: const Icon(Icons.add_box_outlined, color: Color(0xFF38BDF8), size: 21),
-            tooltip: 'New shell / remote',
-            onPressed: _openNewShellPicker,
+            tooltip: 'New Session',
+            onPressed: _mgr.initialized ? _openNewShellPicker : null,
           ),
           if (!isWide)
             PopupMenuButton<String>(
@@ -747,58 +762,82 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
             ),
         ],
       ),
-      body: !_mgr.initialized
-          ? const Center(
-              child: CircularProgressIndicator(color: Color(0xFF38BDF8)))
-          : Column(
-              children: [
-                _buildSessionTabBar(active),
-                if (_searchVisible) _buildSearchBar(),
-                Expanded(
-                  child: active == null
-                      ? const Center(
-                          child: Text('Tap + to launch a shell',
-                              style: TextStyle(color: Colors.white54)))
-                      : (isWide &&
-                              _mgr.splitEnabled &&
-                              _mgr.splitSecondarySession != null)
-                          ? Row(
-                              children: [
-                                Expanded(
-                                    child: _buildTerminalPane(
-                                        active, preset, appearance,
-                                        isPrimary: true)),
-                                Container(width: 1, color: Colors.white12),
-                                Expanded(
-                                    child: _buildTerminalPane(
-                                        _mgr.splitSecondarySession!,
-                                        preset,
-                                        appearance,
-                                        isPrimary: false)),
-                              ],
-                            )
-                          : _buildTerminalPane(active, preset, appearance,
-                              isPrimary: true),
-                ),
-                if (active != null) _buildContextActionStrip(active),
-                if (active != null && appearance.showSoftKeys)
-                  TerminalSoftKeyboard(
-                    terminal: active.terminal,
-                    controller: active.controller,
-                    showRow2: appearance.showSoftKeyRow2,
-                    onToggleRow2: (v) => _mgr.updateAppearance(
-                        appearance.copyWith(showSoftKeyRow2: v)),
-                    onCopySelection: () => _copySelectionOrScreen(active),
-                    onPasteClipboard: () => _pasteClipboard(active),
-                    onClear: active.clearDisplay,
-                    onOpenHosts: _openHostsSheet,
-                    onToggleFind: () {
-                      setState(() => _searchVisible = !_searchVisible);
-                      if (!_searchVisible) _clearSearchHighlights();
-                    },
-                  ),
-              ],
-            ),
+      body: _buildBody(active, preset, appearance, isWide),
+    );
+  }
+
+  Widget _buildBody(TerminalSessionRuntime? active,
+      MakawTerminalThemePreset preset, TerminalAppearancePrefs appearance,
+      bool isWide) {
+    if (_loadFailed) {
+      return _sessionState(
+          'Could not load terminal sessions.', 'Try Again', _loadSessions);
+    }
+    if (!_mgr.initialized) {
+      return const Center(
+          child: CircularProgressIndicator(color: Color(0xFF38BDF8)));
+    }
+    if (active == null) {
+      return _sessionState(
+          'No terminal sessions', 'New Session', _openNewShellPicker);
+    }
+    return Column(
+      children: [
+        _buildSessionTabBar(active),
+        if (_searchVisible) _buildSearchBar(),
+        Expanded(
+          child: (isWide &&
+                  _mgr.splitEnabled &&
+                  _mgr.splitSecondarySession != null)
+              ? Row(
+                  children: [
+                    Expanded(
+                        child: _buildTerminalPane(active, preset, appearance,
+                            isPrimary: true)),
+                    Container(width: 1, color: Colors.white12),
+                    Expanded(
+                        child: _buildTerminalPane(
+                            _mgr.splitSecondarySession!, preset, appearance,
+                            isPrimary: false)),
+                  ],
+                )
+              : _buildTerminalPane(active, preset, appearance, isPrimary: true),
+        ),
+        if (active.isAlive) _buildContextActionStrip(active),
+        if (active.isAlive && appearance.showSoftKeys)
+          TerminalSoftKeyboard(
+            terminal: active.terminal,
+            controller: active.controller,
+            showRow2: appearance.showSoftKeyRow2,
+            onToggleRow2: (v) => _mgr.updateAppearance(
+                appearance.copyWith(showSoftKeyRow2: v)),
+            onCopySelection: () => _copySelectionOrScreen(active),
+            onPasteClipboard: () => _pasteClipboard(active),
+            onClear: active.clearDisplay,
+            onOpenHosts: _openHostsSheet,
+            onToggleFind: () {
+              setState(() => _searchVisible = !_searchVisible);
+              if (!_searchVisible) _clearSearchHighlights();
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _sessionState(String message, String action, VoidCallback onPressed) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(message, textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70)),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: onPressed, child: Text(action)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -924,7 +963,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
           IconButton(
             icon: const Icon(Icons.add, color: Color(0xFF38BDF8), size: 20),
             visualDensity: VisualDensity.compact,
-            tooltip: 'Quick new tab',
+            tooltip: 'New local session',
             onPressed: () => unawaited(_mgr.createLocalSession()),
           ),
         ],
@@ -1041,6 +1080,10 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
         child: Text('Terminal PTY is not available on web',
             style: TextStyle(color: Colors.white54)),
       );
+    }
+    if (rt.state == TerminalSessionState.idle) {
+      return _sessionState('Session not running', 'Start Session',
+          () => unawaited(_mgr.activateSession(rt.id)));
     }
     return Stack(
       children: [

@@ -1115,7 +1115,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   );
   static bool get _usesDesktopBrowser =>
       MakawHome.debugForceDesktopBrowser ??
-      (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS));
+      PlatformPaths.isDesktop;
   final _tabTraces = <int, NewTabTrace>{};
   // Pull-to-refresh is only supported on Android/iOS (desktop throws
   // `createPlatformPullToRefreshController UnimplementedError`).
@@ -1175,6 +1175,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       _openBrowserTab();
       return;
     }
+    // A second tap during the push transition must not stack Terminal again.
+    if (view == 'terminal' && _activeToolRoutes.contains(view)) return;
     final page = _buildFeaturePage(view);
     if (page == null) return;
     if (!mounted) return;
@@ -1269,7 +1271,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       case 'projects': return _buildFeatureScaffold('Projects', Icons.folder, _buildProjectsTab());
       case 'git': return _buildFeatureScaffold('Git', Icons.account_tree, _buildGitTab());
       case 'cloud': return _buildFeatureScaffold('Cloud Sync', Icons.cloud, _buildCloudTab());
-      case 'terminal': return _buildTerminalPage();
+      case 'terminal': return const TerminalSessionsPage();
       case 'downloads':
         final openPrivate = _pendingDownloadsInitialPrivate || _isIncognitoActive;
         _pendingDownloadsInitialPrivate = false;
@@ -1345,7 +1347,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   /// window width; this centers them in a comfortable column instead.
   /// Only applied on desktop — mobile keeps full bleed.
   Widget _browserToolPage(Widget child) {
-    if (kIsWeb || !Responsive.isDesktop(context)) return child;
+    if (!_usesDesktopBrowser) return child;
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth > 1160 ? 1160.0 : constraints.maxWidth;
@@ -3917,8 +3919,8 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         ),
       );
     }
-    final isDesktop = _usesDesktopBrowser || (!kIsWeb && Responsive.isDesktop(context));
-    final scaffold = isDesktop ? _buildDesktopScaffold() : _buildMobileScaffold();
+    // Width adapts panes within a page; it must not select the host shell.
+    final scaffold = _usesDesktopBrowser ? _buildDesktopScaffold() : _buildMobileScaffold();
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyT, control: true): () => _createBrowserTab(),
@@ -4043,9 +4045,9 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     );
   }
 
-  /// Opens an ecosystem hub page (desktop + mobile).
+  /// Opens a workspace or tool, with fallbacks for the legacy shell.
   void _openEcosystem(String ecosystemId) {
-    if (Responsive.isDesktop(context) && !kIsWeb) {
+    if (_usesDesktopBrowser) {
       if (ecosystemId == 'browser') {
         setState(() => _currentView = 'browser');
         return;
@@ -4092,7 +4094,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       return;
     }
     if (ecosystemId == 'terminal') {
-      _openTerminalSession(-1);
+      _switchToView('terminal');
       return;
     }
     Ecosystem? ecosystem;
@@ -4154,19 +4156,19 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
           ecosystem: hub,
           onOpenTool: (tool) => _openEcosystemTool(hub, tool),
           onGoHome: _goToMakawHome,
-          isDesktopShell: Responsive.isDesktop(context) && !kIsWeb,
+          isDesktopShell: _usesDesktopBrowser,
           onSearch: _openUniversalSearch,
           recentActivity: hub.id == 'documents'
               ? RecentActivitySection(onOpen: (doc) => _openFile(doc.filePath, fromHome: true))
               : hub.id == 'terminal'
                   ? RecentTerminalSessionsSection(
                       onOpenSession: _openTerminalSession,
-                      onNewSession: () => _openTerminalSession(-1),
+                      onNewSession: () => _switchToView('terminal'),
                     )
                   : null,
           auxSections: hub.id == 'code_studio' ? [_buildRecentProjectsSection()] : const [],
         );
-        if (!kIsWeb && Responsive.isDesktop(context)) {
+        if (_usesDesktopBrowser) {
           return DesktopPortalShell(
             onOpenEcosystem: _openEcosystem,
             onGoHome: _goToMakawHome,
@@ -4210,7 +4212,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       color: const Color(0xFF0F172A),
       child: child,
     );
-    if (!kIsWeb && Responsive.isDesktop(context)) {
+    if (_usesDesktopBrowser) {
       final isTool = _hasEcosystemHubRoute();
       return Stack(
         children: [
@@ -5035,18 +5037,6 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     );
   }
 
-  Widget _buildTerminalPage() {
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          Navigator.of(context).pop();
-        }
-      },
-      child: const TerminalSessionsPage(),
-    );
-  }
-
   /// Opens the Terminal tool focused on a specific session (from the hub's
   /// Recent Sessions section).
   void _openTerminalSession(int sessionId) {
@@ -5286,7 +5276,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     // on mobile. On desktop the bottom dock is hidden, so render the
     // back/forward/reload/home buttons here next to the address bar, plus the
     // Chrome-style star (bookmark), apps and overflow menu on the right.
-    final headerHeight = (Responsive.isDesktop(context) && !kIsWeb)
+    final headerHeight = _usesDesktopBrowser
         ? kBrowserDesktopHeaderHeight
         : kBrowserMobileHeaderHeight;
     return SizedBox(
@@ -5303,13 +5293,13 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         ),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: Row(children: [
-          if (Responsive.isDesktop(context) && !kIsWeb) ...[
+          if (_usesDesktopBrowser) ...[
             const SizedBox(width: 2),
             _buildDesktopNavButtons(inc: inc, iconColor: iconColor),
           ],
           const SizedBox(width: 2),
           _buildUrlPill(),
-          if (Responsive.isDesktop(context) && !kIsWeb) ...[
+          if (_usesDesktopBrowser) ...[
             const SizedBox(width: 2),
             IconButton(
               icon: Icon(_isCurrentPageBookmarked() ? Icons.star : Icons.star_border, size: 20,

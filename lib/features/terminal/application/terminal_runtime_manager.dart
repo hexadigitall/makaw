@@ -165,6 +165,7 @@ class TerminalRuntimeManager extends ChangeNotifier {
   List<RunbookCommand> _activeRunbooks = const [];
   WorkstationCompanionHost? _companionHost;
   bool _initialized = false;
+  Future<void>? _initializing;
 
   /// Optional interactive secret prompt injected by the active Terminal UI.
   Future<String?> Function(String prompt)? onPromptPassword;
@@ -242,34 +243,29 @@ class TerminalRuntimeManager extends ChangeNotifier {
   TerminalSessionRuntime? sessionById(int id) => _runtimes[id];
   bool isSessionRunning(int id) => _runtimes[id]?.isAlive ?? false;
 
-  Future<void> ensureInitialized({int? requestedSessionId}) async {
-    if (!_initialized) {
-      _appearance = await store.loadAppearance();
-      _availableShells = await ShellDiscovery.discoverLocalShells();
-      await sshVault.loadHosts();
-      final metas = await store.load();
-      for (final m in metas) {
-        if (_runtimes.containsKey(m.id)) continue;
-        _runtimes[m.id] = _runtimeFromMeta(m);
-        _order.add(m.id);
-      }
-      _initialized = true;
+  /// Loads saved tabs without creating a shell or connecting to a remote host.
+  Future<void> ensureInitialized() async {
+    if (_initialized) return;
+    try {
+      await (_initializing ??= _restoreSavedSessions());
+    } finally {
+      _initializing = null;
     }
+  }
 
-    if (requestedSessionId == -1) {
-      await createLocalSession();
-      return;
+  Future<void> _restoreSavedSessions() async {
+    _appearance = await store.loadAppearance();
+    _availableShells = await ShellDiscovery.discoverLocalShells();
+    await sshVault.loadHosts();
+    final metas = await store.load();
+    if (_disposed) return;
+    for (final meta in metas) {
+      _runtimes[meta.id] = _runtimeFromMeta(meta);
+      _order.add(meta.id);
     }
-
-    if (_order.isEmpty) {
-      await createLocalSession();
-      return;
-    }
-
-    final target = (requestedSessionId != null && _order.contains(requestedSessionId))
-        ? requestedSessionId
-        : (_activeId != null && _order.contains(_activeId) ? _activeId! : _order.first);
-    await activateSession(target);
+    _activeId = _order.firstOrNull;
+    _initialized = true;
+    notifyListeners();
   }
 
   TerminalSessionRuntime _runtimeFromMeta(TerminalSessionMeta m) {
@@ -673,15 +669,11 @@ class TerminalRuntimeManager extends ChangeNotifier {
   }
 
   Future<void> closeSession(int id) async {
-    final rt = _runtimes[id];
-    if (_order.length <= 1 && rt != null) {
-      await restartSession(id);
-      return;
-    }
+    final rt = _runtimes.remove(id);
+    if (rt == null) return;
+    rt.dispose();
     final idx = _order.indexOf(id);
-    rt?.dispose();
-    _runtimes.remove(id);
-    if (idx >= 0) _order.removeAt(idx);
+    _order.removeAt(idx);
     if (_splitSecondaryId == id) {
       _splitSecondaryId = null;
       _splitEnabled = false;
@@ -691,12 +683,8 @@ class TerminalRuntimeManager extends ChangeNotifier {
           ? null
           : _order[idx.clamp(0, _order.length - 1)];
     }
+    notifyListeners();
     await store.remove(id);
-    if (_activeId != null) {
-      await activateSession(_activeId!);
-    } else {
-      notifyListeners();
-    }
   }
 
   Future<void> renameSession(int id, String nextName) async {
