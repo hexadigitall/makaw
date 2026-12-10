@@ -540,7 +540,7 @@ class BrowserNavigationPolicy {
         var rel = el && el.getAttribute ? (el.getAttribute('rel') || '') : '';
         if (cls.indexOf('lightbox') >= 0 || rel.indexOf('lightbox') >= 0) return;
         var pth = href.split('?')[0].toLowerCase();
-        if (/\\.(png|jpe?g|gif|webp|svg|bmp|avif)$/.test(pth)) return;
+        if (/\\.(png|jpe?g|gif|webp|svg|bmp|avif)\$/.test(pth)) return;
       } catch(err) {}
       setTimeout(function() {
         try {
