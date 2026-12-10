@@ -343,7 +343,14 @@ class DownloadNamingResolver {
       isBatch: isBatch,
     );
 
-    var stem = MediaFilenameHeuristics.stripExtension(chosen.stem);
+    // Strip only the verified extension here: tiers already removed their
+    // own extension, and a blanket strip would eat the last dotted segment
+    // of period-separated names (e.g. "...1080p.WEBRip" or "...nkiri.com"),
+    // whittling "How.to.Rob.a.Bank..." down toward "How" over re-resolves.
+    var stem = _stripVerifiedExtension(chosen.stem, verifiedExt);
+    // Sites use periods as word separators (How.to.Rob.a.Bank.2026...):
+    // render the full name readably with spaces instead of periods.
+    stem = _dotsToSpaces(stem);
     stem = MediaFilenameHeuristics.sanitizeDownloadFilename(stem);
     if (stem.isEmpty) {
       stem = _typedDefaultStems[verifiedExt] ?? 'download';
@@ -363,7 +370,7 @@ class DownloadNamingResolver {
     }
 
     final displaySource = chosen.displayHint?.isNotEmpty == true
-        ? chosen.displayHint!
+        ? _dotsToSpaces(chosen.displayHint!)
         : MediaFilenameHeuristics.stripExtension(safeFilename);
 
     return DownloadNamingResult(
@@ -560,6 +567,25 @@ class DownloadNamingResolver {
     }
 
     return '.bin';
+  }
+
+  static String _stripVerifiedExtension(String stem, String verifiedExt) {
+    if (verifiedExt.isNotEmpty &&
+        stem.toLowerCase().endsWith(verifiedExt.toLowerCase())) {
+      return stem.substring(0, stem.length - verifiedExt.length);
+    }
+    return stem;
+  }
+
+  /// Converts period word-separators in a stem to spaces:
+  /// `How.to.Rob.a.Bank.2026` -> `How to Rob a Bank 2026`.
+  static String _dotsToSpaces(String stem) {
+    if (!stem.contains('.')) return stem;
+    return stem
+        .split('.')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .join(' ');
   }
 
   static String? _extractExt(String? raw) {

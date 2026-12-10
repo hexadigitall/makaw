@@ -472,18 +472,30 @@ class MediaFilenameHeuristics {
     return '.bin';
   }
 
+  /// Periods are word separators in site-generated media names
+  /// (`How.to.Rob.a.Bank.2026...`): render them as spaces, stem only.
+  static String dotsToSpaces(String stem) {
+    if (!stem.contains('.')) return stem;
+    return stem
+        .split('.')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .join(' ');
+  }
+
   static String _ensureExt(String name, String ext) {
     final dot = name.lastIndexOf('.');
     if (dot > 0 && dot < name.length - 1) {
       final currentExt = name.substring(dot).toLowerCase();
       if (RegExp(r'^\.[a-z0-9]{2,5}$').hasMatch(currentExt)) {
+        final stem = dotsToSpaces(name.substring(0, dot));
         if (currentExt == '.bin' && ext != '.bin') {
-          return '${name.substring(0, dot)}$ext';
+          return '$stem$ext';
         }
-        return name;
+        return '$stem$currentExt';
       }
     }
-    return '$name$ext';
+    return '${dotsToSpaces(name)}$ext';
   }
 
   static String _toReadableTitle(String input) {

@@ -128,8 +128,8 @@ void main() {
       }
 
       expect(item.state, DownloadState.completed);
-      expect(item.filename, 'The.Holdovers.2023.1080p.WEB-DL.mkv');
-      expect(item.savePath, p.join(privDir.path, 'The.Holdovers.2023.1080p.WEB-DL.mkv'));
+      expect(item.filename, 'The Holdovers 2023 1080p WEB-DL.mkv');
+      expect(item.savePath, p.join(privDir.path, 'The Holdovers 2023 1080p WEB-DL.mkv'));
       expect(File(item.savePath!).existsSync(), isTrue);
       expect(FileExclusionFilter.isPrivateManagedPath(item.savePath!), isTrue);
       expect(pubDir.listSync(), isEmpty);
