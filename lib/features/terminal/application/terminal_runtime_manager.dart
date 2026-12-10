@@ -334,7 +334,8 @@ class TerminalRuntimeManager extends ChangeNotifier {
     );
     _runtimes[meta.id] = rt;
     _order.add(meta.id);
-    await activateSession(meta.id);
+    selectSession(meta.id);
+    await startSession(meta.id);
     return rt;
   }
 
@@ -358,21 +359,25 @@ class TerminalRuntimeManager extends ChangeNotifier {
     );
     _runtimes[meta.id] = rt;
     _order.add(meta.id);
-    await activateSession(meta.id);
+    selectSession(meta.id);
+    await startSession(meta.id);
     return rt;
   }
 
-  /// Activates [id] WITHOUT killing any other background tab!
-  Future<void> activateSession(int id) async {
-    final rt = _runtimes[id];
-    if (rt == null) return;
+  /// Shows the chosen tab without starting a shell or touching other runtimes.
+  void selectSession(int id) {
+    if (!_runtimes.containsKey(id)) return;
     _activeId = id;
     unawaited(store.recentOpen(id));
-    if (!rt.isAlive && rt.state == TerminalSessionState.idle) {
-      await startOrRestartRuntime(rt);
-    } else {
-      notifyListeners();
-    }
+    notifyListeners();
+  }
+
+  /// Starts an idle tab only on explicit Start or deliberate creation.
+  /// Does not change which tab is selected (including a split secondary).
+  Future<void> startSession(int id) async {
+    final rt = _runtimes[id];
+    if (rt == null || rt.isAlive || rt.state != TerminalSessionState.idle) return;
+    await startOrRestartRuntime(rt);
   }
 
   Future<void> restartSession(int id, {ShellProfile? newProfile}) async {
@@ -718,10 +723,6 @@ class TerminalRuntimeManager extends ChangeNotifier {
             !_runtimes.containsKey(_splitSecondaryId))) {
       _splitSecondaryId =
           _order.firstWhere((id) => id != _activeId, orElse: () => _order.first);
-      final sec = _runtimes[_splitSecondaryId!];
-      if (sec != null && !sec.isAlive && sec.state == TerminalSessionState.idle) {
-        unawaited(startOrRestartRuntime(sec));
-      }
     }
     notifyListeners();
   }
@@ -730,10 +731,6 @@ class TerminalRuntimeManager extends ChangeNotifier {
     if (!_runtimes.containsKey(id) || id == _activeId) return;
     _splitSecondaryId = id;
     _splitEnabled = true;
-    final sec = _runtimes[id];
-    if (sec != null && !sec.isAlive && sec.state == TerminalSessionState.idle) {
-      unawaited(startOrRestartRuntime(sec));
-    }
     notifyListeners();
   }
 

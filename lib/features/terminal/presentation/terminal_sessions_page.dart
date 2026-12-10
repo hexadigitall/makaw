@@ -63,7 +63,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
       return;
     }
     final requested = widget.initialSessionId;
-    if (mounted && requested != null) await _mgr.activateSession(requested);
+    if (mounted && requested != null) _mgr.selectSession(requested);
   }
 
   @override
@@ -977,7 +977,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
     final isActive = id == _mgr.activeId;
     final isSplit = _mgr.splitEnabled && id == _mgr.splitSecondaryId;
     return GestureDetector(
-      onTap: () => unawaited(_mgr.activateSession(id)),
+      onTap: () => _mgr.selectSession(id),
       onLongPress: () => _renameSession(rt),
       child: Container(
         margin: const EdgeInsets.only(right: 6),
@@ -1083,7 +1083,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
     }
     if (rt.state == TerminalSessionState.idle) {
       return _sessionState('Session not running', 'Start Session',
-          () => unawaited(_mgr.activateSession(rt.id)));
+          () => unawaited(_mgr.startSession(rt.id)));
     }
     return Stack(
       children: [
