@@ -8100,6 +8100,31 @@ TappableIcon(
                 _showToast(host.isNotEmpty ? 'Popup blocked: $host' : 'Popup blocked');
               }
             }
+            // A popunder script may have cancelled the tapped anchor's own
+            // navigation before opening its popup. Blocking the popup must
+            // not strand the tap: complete the intended link once, only if
+            // the page has not already navigated by then.
+            if (decision.reason == 'unmatched-popup-hijack' &&
+                lastTappedHref != null &&
+                lastTappedHref.isNotEmpty &&
+                lastTappedHref != currentUrl) {
+              final href = lastTappedHref;
+              final from = currentUrl;
+              unawaited(Future<void>.delayed(
+                const Duration(milliseconds: 450),
+                () async {
+                  if (!view.isCurrent || !inFront()) return;
+                  try {
+                    final now = (await ctrl.getUrl())?.toString();
+                    if (now == from && now != href) {
+                      await ctrl.loadUrl(
+                        urlRequest: URLRequest(url: WebUri(href)),
+                      );
+                    }
+                  } catch (_) {}
+                },
+              ));
+            }
             return false;
           case CreateWindowActionKind.launchExternal:
             try {

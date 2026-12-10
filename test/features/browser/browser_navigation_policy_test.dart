@@ -303,6 +303,41 @@ void main() {
       expect(backgroundTab.action, CreateWindowActionKind.deny);
     });
 
+    test('popunder-hijacked taps complete their intended navigation (thenkiri-class)', () {
+      // The crudychello popunder script host is a blocked redirect/subresource.
+      expect(BrowserNavigationPolicy.isBlockedRedirect('https://dd.crudychello.com/r8dIjHJIghw0c/139153'), isTrue);
+      expect(
+        BrowserNavigationPolicy.isBlockedSubresource(
+          requestUrl: 'https://dd.crudychello.com/r8dIjHJIghw0c/139153',
+          currentUrl: 'https://thenkiri.com/the-plague-2025-download-hollywood-movie/',
+          isForMainFrame: false,
+          contentBlocked: false,
+          adBlocked: false,
+        ),
+        isTrue,
+      );
+      // Brand mirror with a prefixed stem (thenkiri.com -> nkiri.ink) is same brand.
+      expect(BrowserNavigationPolicy.isSameBrandMirror('https://thenkiri.com/', 'https://nkiri.ink/tag/action'), isTrue);
+      expect(BrowserNavigationPolicy.isSameBrandMirror('https://nkiri.ink/', 'https://thenkiri.com/category/international/'), isTrue);
+      // The tapped download-locker link itself is never blocked as a redirect.
+      expect(BrowserNavigationPolicy.isBlockedRedirect('https://downloadwella.com/7qu3gs80ya1f/The.Plague.mkv.html'), isFalse);
+      final mainNav = BrowserNavigationPolicy.decideMainNavigation(
+        targetUrl: 'https://downloadwella.com/7qu3gs80ya1f/The.Plague.mkv.html',
+        currentUrl: 'https://thenkiri.com/the-plague-2025-download-hollywood-movie/',
+        contentBlocked: false,
+        adBlocked: false,
+      );
+      expect(mainNav.action, MainNavigationAction.allow);
+      // The guard completes a suppressed same-tab tap navigation when it
+      // blocks the piggyback popup, without ever cancelling clicks itself.
+      final script = BrowserNavigationPolicy.buildNavigationGuardScript();
+      expect(script, contains('_completeSuppressedNav'));
+      expect(script, contains('window.location.href = href'));
+      expect(script, contains("'crudychello'"));
+      expect(script, isNot(contains('preventDefault')));
+      expect(script, isNot(contains('stopPropagation')));
+    });
+
     test('navigation guard script uses passive observation without capture-phase click blocking or site hacks', () {
       final script = BrowserNavigationPolicy.buildNavigationGuardScript();
       expect(script, isNot(contains('o2tvseries')));

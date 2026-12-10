@@ -66,6 +66,7 @@ class BrowserNavigationPolicy {
     'smartadserver.com', 'rubiconproject.com', 'indexww.com', 'openx.net',
     'casalemedia.com', 'bidswitch.net', 'sharethrough.com', 'teads.tv',
     'connatix.com', 'moatads.com', 'doubleverify.com', 'iasds01.com',
+    'crudychello.com',
   ];
 
   // Matched strictly against hostname labels, never article paths.
@@ -199,7 +200,11 @@ class BrowserNavigationPolicy {
     if (curStem.length < 5 || targetStem.length < 5) return false;
     return curStem == targetStem ||
         (curStem.length >= 6 && targetStem.startsWith(curStem)) ||
-        (targetStem.length >= 6 && curStem.startsWith(targetStem));
+        (targetStem.length >= 6 && curStem.startsWith(targetStem)) ||
+        // Brand re-spelled with a prefix on its mirror domain
+        // (thenkiri.com -> nkiri.ink).
+        (targetStem.length >= 5 && curStem.endsWith(targetStem)) ||
+        (curStem.length >= 5 && targetStem.endsWith(curStem));
   }
 
   /// True when [url] represents a download step, direct file URL, or known
@@ -444,7 +449,8 @@ class BrowserNavigationPolicy {
       'popunder','clickunder','popads','popcash','adsterra',
       'monetag','propellerads','exoclick','adcash','onclickmega',
       'trafficjunky','adxcore','adnxs','zeroredirect','smartadserver',
-      'doubleclick','isatissalaam','alwingulla','1xbet','bet9ja','betway','bet365'
+      'doubleclick','isatissalaam','alwingulla','1xbet','bet9ja','betway','bet365',
+      'crudychello'
     ];
     var _spamTlds = ['.cyou','.hair','.beauty','.skin','.rest','.quest','.monster','.buzz','.click'];
 
@@ -507,6 +513,27 @@ class BrowserNavigationPolicy {
     document.addEventListener('pointerdown', _recordUserTap, { capture: true, passive: true });
     document.addEventListener('click', _recordUserTap, { capture: true, passive: true });
 
+    // Popunder scripts cancel the anchor's default navigation, open their ad,
+    // and only re-navigate to the tapped link if the popup succeeded. When we
+    // block that popup, the tap would otherwise die (toast, no navigation).
+    // Complete the user's intended same-tab navigation instead — but only if
+    // nothing has navigated yet, so healthy links and SPA routes are untouched.
+    var _completionTimer = null;
+    function _completeSuppressedNav(href) {
+      if (!href) return;
+      var from = '';
+      try { from = window.location.href; } catch(e) { return; }
+      if (!from || href === from) return;
+      if (_completionTimer) clearTimeout(_completionTimer);
+      _completionTimer = setTimeout(function() {
+        try {
+          if (window.location.href === from && href !== from) {
+            window.location.href = href;
+          }
+        } catch(e) {}
+      }, 500);
+    }
+
     var origReplace = window.location.replace.bind(window.location);
     var origAssign = window.location.assign.bind(window.location);
     window.location.replace = function(url) {
@@ -530,6 +557,9 @@ class BrowserNavigationPolicy {
     window.open = function(url, target, features) {
       if (_isBadRedirectHost(url)) {
         _notifyPopup(url);
+        if (_lastSameTabClick && (Date.now() - _lastSameTabClick.ts) < 400) {
+          _completeSuppressedNav(_lastSameTabClick.href);
+        }
         return null;
       }
       var resolved = '';
@@ -539,6 +569,7 @@ class BrowserNavigationPolicy {
       if (_lastSameTabClick && (Date.now() - _lastSameTabClick.ts) < 400) {
         if (!resolved || resolved === 'about:blank' || resolved !== _lastSameTabClick.href) {
           _notifyPopup(resolved);
+          _completeSuppressedNav(_lastSameTabClick.href);
           return null;
         }
       }
