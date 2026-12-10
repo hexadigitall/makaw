@@ -511,10 +511,10 @@ class BrowserNavigationPolicy {
         }
       } catch(err) {}
     }
-    // Window capture, not document: popunder scripts that stopPropagation
-    // at window capture on pointerdown would otherwise starve a document
-    // listener entirely (verified with a fixture). Same-node listeners
-    // still run after stopPropagation, so recording survives.
+    // Window capture, not document: popunder scripts that halt event
+    // propagation at window capture on pointerdown would otherwise starve
+    // a document listener entirely (verified with a fixture). Same-node
+    // listeners still run afterwards, so recording survives.
     window.addEventListener('pointerdown', _recordUserTap, { capture: true, passive: true });
     window.addEventListener('click', _recordUserTap, { capture: true, passive: true });
 
