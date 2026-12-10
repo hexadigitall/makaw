@@ -8007,9 +8007,12 @@ TappableIcon(
     return InAppWebView(
       // No initialUrlRequest: attach sends the latest committed address once.
       initialSettings: settings,
-      initialUserScripts: UnmodifiableListView([
-        UserScript(source: _checkedScript('anti-tapjack', _antiTapjackScript()), injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
-      ]),
+      // No AT_DOCUMENT_START user script for the navigation guard: on
+      // Android those run in an isolated world, invisible to page scripts
+      // (verified on device with a fixture: window.open stayed unwrapped
+      // and __makawLastTap was never set in the page world). The guard is
+      // injected into the main world on load start instead — see
+      // _injectNavigationGuardScript.
       pullToRefreshController: refresh,
       shouldInterceptRequest: (ctrl, request) async {
         if (!_contentBlocker.isShieldEnabledForUrl(tab.url)) return null;
@@ -8453,6 +8456,7 @@ TappableIcon(
               .evaluateJavascript(source: _checkedScript('blocker', cbScript))
               .catchError((_) {});
         }
+        _injectNavigationGuardScript(ctrl);
         _injectFilePickerScript(ctrl);
         if (!skipBlocker) {
           _injectMediaSnifferScript(ctrl);
@@ -8788,6 +8792,17 @@ TappableIcon(
   String _checkedScript(String name, String source) {
     return '(function(){try{eval(${jsonEncode(source)});}catch(e){'
         "console.log('MAKAW-SCRIPT-ERR $name: '+(e&&e.message?e.message:e));}})();";
+  }
+
+  /// Injects the navigation guard into the page's *main* world so its
+  /// window.open wrapper and tap observer actually govern page scripts.
+  /// Document-start user scripts are isolated-world on Android and were
+  /// verified invisible to pages on device (fixture: `wrapped=false`).
+  void _injectNavigationGuardScript(InAppWebViewController c) {
+    c
+        .evaluateJavascript(
+            source: _checkedScript('anti-tapjack', _antiTapjackScript()))
+        .catchError((_) {});
   }
 
   void _injectFilePickerScript(InAppWebViewController c) {

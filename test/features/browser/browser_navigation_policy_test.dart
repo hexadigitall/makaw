@@ -339,6 +339,13 @@ void main() {
       expect(script, contains("'crudychello'"));
       expect(script, isNot(contains('preventDefault')));
       expect(script, isNot(contains('stopPropagation')));
+      // The guard must be injected into the page main world: Android
+      // document-start user scripts run isolated and were verified on
+      // device to leave window.open unwrapped in the page world.
+      final mainSrc = File('lib/main.dart').readAsStringSync();
+      expect(mainSrc, contains('_injectNavigationGuardScript(ctrl)'));
+      expect(mainSrc, contains('_injectNavigationGuardScript(InAppWebViewController'));
+      expect(mainSrc, isNot(contains("UserScript(source: _checkedScript('anti-tapjack'")));
     });
 
     test('navigation guard script uses passive observation without capture-phase click blocking or site hacks', () {
