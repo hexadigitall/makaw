@@ -11,22 +11,7 @@ import '../../../../core/ui/in_app_browser_sheet.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../documents/application/document_narration_extractor.dart';
 import '../../../documents/data/services/document_state_service.dart';
-
-class _SlideData {
-  final int index;
-  final String title;
-  final List<String> lines;
-  final String notes;
-  final Uint8List? previewImage;
-
-  const _SlideData({
-    required this.index,
-    required this.title,
-    required this.lines,
-    this.notes = '',
-    this.previewImage,
-  });
-}
+import '../../data/services/pptx_parser.dart';
 
 /// Interactive Presentation & Slide Deck Viewer (`PPTX`, `PPTM`, `PPSX`, `POTX`,
 /// `ODP`, `OTP`, `FODP`, `KEY`, plus text/metadata recovery for binary `PPT`).
@@ -47,7 +32,7 @@ class SlideViewerPage extends StatefulWidget {
 }
 
 class _SlideViewerPageState extends State<SlideViewerPage> {
-  final List<_SlideData> _slides = [];
+  final List<SlideModel> _slides = [];
   bool _loading = true;
   String? _error;
   bool _isLegacyBinary = false;
@@ -92,14 +77,14 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
       }
       final ext = p.extension(widget.filePath).replaceAll('.', '').toLowerCase();
       final bytes = await file.readAsBytes();
-      final slides = <_SlideData>[];
+      final slides = <SlideModel>[];
 
       if (ext == 'fodp') {
         slides.addAll(_parseOdpXml(utf8.decode(bytes, allowMalformed: true)));
       } else if (_looksLikeZip(bytes)) {
         final archive = ZipDecoder().decodeBytes(bytes);
         if (const {'pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm'}.contains(ext)) {
-          slides.addAll(_parsePptx(archive));
+          slides.addAll(PptxParser.parse(archive));
         } else if (const {'odp', 'otp'}.contains(ext)) {
           final contentFile = archive.findFile('content.xml');
           if (contentFile != null) {
@@ -114,7 +99,7 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
         if (recovered.isNotEmpty) {
           for (var i = 0; i < recovered.length; i += 8) {
             final chunk = recovered.sublist(i, (i + 8).clamp(0, recovered.length));
-            slides.add(_SlideData(
+            slides.add(SlideModel(
               index: slides.length + 1,
               title: chunk.first,
               lines: chunk.skip(1).toList(),
@@ -151,73 +136,7 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
   static bool _looksLikeZip(List<int> b) =>
       b.length >= 4 && b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x03 && b[3] == 0x04;
 
-  static List<_SlideData> _parsePptx(Archive archive) {
-    final slideFiles = archive.files
-        .where((f) => f.isFile && RegExp(r'^ppt/slides/slide\d+\.xml$', caseSensitive: false).hasMatch(f.name))
-        .toList()
-      ..sort((a, b) => naturalCompare(a.name, b.name));
-
-    final notesByNum = <String, String>{};
-    for (final nf in archive.files) {
-      final m = RegExp(r'^ppt/notesSlides/notesSlide(\d+)\.xml$', caseSensitive: false).firstMatch(nf.name);
-      if (m != null && nf.isFile) {
-        final raw = utf8.decode(nf.content as List<int>, allowMalformed: true);
-        final lines = _extractXmlTextLines(raw, 't');
-        if (lines.isNotEmpty) notesByNum[m.group(1)!] = lines.join('\n');
-      }
-    }
-
-    final result = <_SlideData>[];
-    for (var i = 0; i < slideFiles.length; i++) {
-      final sf = slideFiles[i];
-      final numMatch = RegExp(r'slide(\d+)\.xml', caseSensitive: false).firstMatch(sf.name);
-      final slideNum = numMatch?.group(1) ?? '${i + 1}';
-      final raw = utf8.decode(sf.content as List<int>, allowMalformed: true);
-      final paragraphs = _extractPptxParagraphs(raw);
-      final title = paragraphs.isNotEmpty ? paragraphs.first : 'Slide ${i + 1}';
-      final body = paragraphs.length > 1 ? paragraphs.sublist(1) : const <String>[];
-      result.add(_SlideData(
-        index: i + 1,
-        title: title,
-        lines: body,
-        notes: notesByNum[slideNum] ?? '',
-      ));
-    }
-    return result;
-  }
-
-  static List<String> _extractPptxParagraphs(String xmlStr) {
-    try {
-      final doc = XmlDocument.parse(xmlStr);
-      final out = <String>[];
-      for (final pElem in doc.findAllElements('p', namespace: '*')) {
-        final text = pElem
-            .findAllElements('t', namespace: '*')
-            .map((t) => t.innerText)
-            .join('')
-            .trim();
-        if (text.isNotEmpty) out.add(text);
-      }
-      return out;
-    } catch (_) {
-      return _extractXmlTextLines(xmlStr, 't');
-    }
-  }
-
-  static List<String> _extractXmlTextLines(String xmlStr, String tag) {
-    try {
-      final doc = XmlDocument.parse(xmlStr);
-      return doc
-          .findAllElements(tag, namespace: '*')
-          .map((e) => e.innerText.trim())
-          .where((t) => t.isNotEmpty)
-          .toList();
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  static List<_SlideData> _parseOdpXml(String xmlStr) {
+  static List<SlideModel> _parseOdpXml(String xmlStr) {
     final result = <_SlideData>[];
     try {
       final doc = XmlDocument.parse(xmlStr);
@@ -236,7 +155,7 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
             .map((p) => p.innerText.trim())
             .where((t) => t.isNotEmpty)
             .join('\n');
-        result.add(_SlideData(
+        result.add(SlideModel(
           index: idx,
           title: lines.isNotEmpty ? lines.first : 'Slide $idx',
           lines: lines.length > 1 ? lines.sublist(1) : const [],
@@ -247,7 +166,7 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
     return result;
   }
 
-  static List<_SlideData> _parseKeynote(Archive archive) {
+  static List<SlideModel> _parseKeynote(Archive archive) {
     final quickLookImgs = archive.files
         .where((f) =>
             f.isFile &&
@@ -257,11 +176,11 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
     if (quickLookImgs.isNotEmpty) {
       return [
         for (var i = 0; i < quickLookImgs.length; i++)
-          _SlideData(
+          SlideModel(
             index: i + 1,
             title: 'Keynote Preview ${i + 1}',
             lines: const [],
-            previewImage: Uint8List.fromList(quickLookImgs[i].content as List<int>),
+            imageBytes: Uint8List.fromList(quickLookImgs[i].content as List<int>),
           ),
       ];
     }
@@ -490,13 +409,15 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
     );
   }
 
-  Widget _buildSlideCard(_SlideData slide) {
-    if (slide.previewImage != null) {
+  Widget _buildSlideCard(SlideModel slide) {
+    // Keynote QuickLook previews are image-only; PPTX slides keep their
+    // text card with the embedded picture shown inside it below.
+    if (slide.imageBytes != null && slide.title.startsWith('Keynote Preview')) {
       return Center(
         child: InteractiveViewer(
           minScale: 0.8,
           maxScale: 4.0,
-          child: Image.memory(slide.previewImage!, fit: BoxFit.contain),
+          child: Image.memory(slide.imageBytes!, fit: BoxFit.contain),
         ),
       );
     }
@@ -540,6 +461,20 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
                   style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700, height: 1.25),
                 ),
                 const SizedBox(height: 12),
+                if (slide.imageBytes != null) ...[
+                  Flexible(
+                    flex: 2,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.memory(
+                        slide.imageBytes!,
+                        fit: BoxFit.contain,
+                        width: double.infinity,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 Expanded(
                   child: slide.lines.isEmpty
                       ? const SizedBox.shrink()

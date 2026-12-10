@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:xml/xml.dart';
 
@@ -137,6 +138,9 @@ class DocumentToHtml {
         "p[style-name='Heading 6'] => h6:fresh",
         "p[style-name='Title'] => h1:fresh",
         "p[style-name='Subtitle'] => h2:fresh",
+        "p[style-name='Quote'] => blockquote:fresh",
+        "p[style-name='Intense Quote'] => blockquote:fresh",
+        "p[style-name='Code'] => pre:fresh",
         "b => strong",
         "i => em"
       ],
@@ -166,8 +170,227 @@ class DocumentToHtml {
       buf.write('</script></body></html>');
       return buf.toString();
     } catch (e) {
+      // Mammoth asset/JS unavailable: fall back to the native Dart reader
+      // instead of failing the document outright.
+      try {
+        final native = docxToHtmlNative(bytes);
+        if (native.trim().isNotEmpty) return _wrap(native);
+      } catch (_) {}
       return '<p style="color:#F87171;padding:20px">Error loading document converter: $e</p>';
     }
+  }
+
+  /// Native DOCX reader used when the Mammoth/WebView path cannot run.
+  /// Handles paragraphs/headings, bold/italic runs, hyperlinks, tables,
+  /// and embedded images from `word/document.xml`.
+  @visibleForTesting
+  static String docxToHtmlNative(List<int> bytes) {
+    final arc = ZipDecoder().decodeBytes(bytes);
+    final byName = <String, ArchiveFile>{
+      for (final f in arc.files)
+        if (f.isFile) f.name.toLowerCase(): f,
+    };
+    final docFile = byName['word/document.xml'];
+    if (docFile == null) return '';
+    final rels = <String, String>{};
+    final relFile = byName['word/_rels/document.xml.rels'];
+    if (relFile != null) {
+      try {
+        final relDoc = XmlDocument.parse(
+          utf8.decode(relFile.content as List<int>, allowMalformed: true),
+        );
+        for (final rel in relDoc.findAllElements('Relationship', namespace: '*')) {
+          final id = rel.getAttribute('Id');
+          final target = rel.getAttribute('Target');
+          if (id != null && target != null) rels[id] = target;
+        }
+      } catch (_) {}
+    }
+    final images = <String, String>{};
+    for (final f in arc.files) {
+      if (!f.isFile || !f.name.toLowerCase().startsWith('word/media/')) continue;
+      final data = f.content as List<int>;
+      if (data.length > 8 * 1024 * 1024) continue;
+      images[f.name.substring('word/'.length).toLowerCase()] =
+          'data:${_imgMime(f.name.toLowerCase())};base64,${base64Encode(data)}';
+    }
+
+    final doc = XmlDocument.parse(
+      utf8.decode(docFile.content as List<int>, allowMalformed: true),
+    );
+    final body = doc.findAllElements('body', namespace: '*').firstOrNull;
+    if (body == null) return '';
+    final buf = StringBuffer();
+    for (final child in body.childElements) {
+      if (child.name.local == 'p') {
+        buf.write(_docxPara(child, rels, images));
+      } else if (child.name.local == 'tbl') {
+        buf.write(_docxTable(child, rels, images));
+      }
+    }
+    return buf.toString();
+  }
+
+  static String _docxPara(
+    XmlElement p,
+    Map<String, String> rels,
+    Map<String, String> images,
+  ) {
+    final style = p
+            .findElements('pPr', namespace: '*')
+            .firstOrNull
+            ?.findElements('pStyle', namespace: '*')
+            .firstOrNull
+            ?.getAttribute('w:val') ??
+        p
+            .findElements('pPr', namespace: '*')
+            .firstOrNull
+            ?.getAttribute('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val') ??
+        '';
+    final inner = _docxInline(p, rels, images);
+    if (inner.trim().isEmpty) return '';
+    final lower = style.toLowerCase();
+    if (lower.startsWith('heading')) {
+      final lvl = (int.tryParse(lower.replaceAll(RegExp(r'\D'), '')) ?? 1)
+          .clamp(1, 6);
+      return '<h$lvl>$inner</h$lvl>\n';
+    }
+    if (lower == 'title') return '<h1>$inner</h1>\n';
+    if (lower.contains('quote')) return '<blockquote>$inner</blockquote>\n';
+    return '<p>$inner</p>\n';
+  }
+
+  static String _docxInline(
+    XmlElement scope,
+    Map<String, String> rels,
+    Map<String, String> images,
+  ) {
+    final buf = StringBuffer();
+    void walk(XmlElement el, StringBuffer sink) {
+      for (final ch in el.childElements) {
+        switch (ch.name.local) {
+          case 'hyperlink':
+            final rid = ch.getAttribute('r:id') ??
+                ch.getAttribute(
+                    '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id');
+            final href = rid != null ? rels[rid] : null;
+            final inner = StringBuffer();
+            walk(ch, inner);
+            if (href != null && href.isNotEmpty) {
+              sink.write('<a href="${_e(href)}" style="color:#38BDF8">');
+              sink.write(inner.toString());
+              sink.write('</a>');
+            } else {
+              sink.write(inner.toString());
+            }
+            break;
+          case 'r':
+            sink.write(_docxRun(ch, rels, images));
+            break;
+          case 'smartTag':
+          case 'ins':
+          case 'sdt':
+            walk(ch, sink);
+            break;
+          default:
+            break;
+        }
+      }
+    }
+
+    walk(scope, buf);
+    return buf.toString();
+  }
+
+  static String _docxRun(
+    XmlElement r,
+    Map<String, String> rels,
+    Map<String, String> images,
+  ) {
+    final rPr = r.findElements('rPr', namespace: '*').firstOrNull;
+    bool flag(String name) {
+      final el = rPr?.findElements(name, namespace: '*').firstOrNull;
+      if (el == null) return false;
+      final v = el.getAttribute('w:val') ??
+          el.getAttribute(
+              '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val');
+      return v == null || (v != 'false' && v != '0' && v != 'off');
+    }
+
+    final bold = flag('b');
+    final italic = flag('i');
+    final buf = StringBuffer();
+    for (final ch in r.childElements) {
+      switch (ch.name.local) {
+        case 't':
+          buf.write(_e(ch.innerText));
+          break;
+        case 'tab':
+          buf.write(' ');
+          break;
+        case 'br':
+        case 'cr':
+          buf.write('<br>');
+          break;
+        case 'drawing':
+        case 'pict':
+          for (final blip in ch.findAllElements('blip', namespace: '*')) {
+            final rid = blip.getAttribute('r:embed') ??
+                blip.getAttribute(
+                    '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed');
+            final target = rid != null ? rels[rid] : null;
+            if (target == null) continue;
+            final key = target
+                .replaceFirst(RegExp(r'^\.\./'), '')
+                .toLowerCase();
+            final uri = images[key] ??
+                images[key.split('/').last] ??
+                images['media/${key.split('/').last}'];
+            if (uri != null) buf.write('<img src="$uri" style="max-width:100%">');
+          }
+          break;
+        default:
+          break;
+      }
+    }
+    var out = buf.toString();
+    if (out.isEmpty) return '';
+    if (italic) out = '<em>$out</em>';
+    if (bold) out = '<strong>$out</strong>';
+    return out;
+  }
+
+  static String _docxTable(
+    XmlElement tbl,
+    Map<String, String> rels,
+    Map<String, String> images,
+  ) {
+    final buf = StringBuffer('<table>\n');
+    for (final tr in tbl.childElements.where((c) => c.name.local == 'tr')) {
+      buf.write('<tr>');
+      for (final tc in tr.childElements.where((c) => c.name.local == 'tc')) {
+        final span = tc
+                .findElements('tcPr', namespace: '*')
+                .firstOrNull
+                ?.findElements('gridSpan', namespace: '*')
+                .firstOrNull
+                ?.getAttribute('w:val') ??
+            tc
+                .findElements('tcPr', namespace: '*')
+                .firstOrNull
+                ?.getAttribute(
+                    '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val');
+        final cs = int.tryParse(span ?? '') ?? 1;
+        buf.write(cs > 1 ? '<td colspan="$cs">' : '<td>');
+        for (final p in tc.childElements.where((c) => c.name.local == 'p')) {
+          buf.write(_docxPara(p, rels, images));
+        }
+        buf.write('</td>');
+      }
+      buf.write('</tr>\n');
+    }
+    buf.write('</table>\n');
+    return buf.toString();
   }
 
   // ── ODT (Dart parser) ─────────────────────────────────────────
@@ -369,20 +592,26 @@ class DocumentToHtml {
             (code >= 0xA0 && code <= 0x024F) ||
             code == 0x0D ||
             code == 0x0A ||
-            code == 0x09;
+            code == 0x09 ||
+            code == 0x0C;
         if (isAllowed) {
-          cur.writeCharCode(code == 0x0D ? 0x0A : code);
+          cur.writeCharCode(
+              (code == 0x0D || code == 0x0C) ? 0x0A : code);
         } else {
           if (cur.length >= 18) {
             final run = cur.toString().trim();
-            if (!_isOleNoise(run)) paragraphs.add(run);
+            if (!_isOleNoise(run) && !paragraphs.contains(run)) {
+              paragraphs.add(run);
+            }
           }
           cur.clear();
         }
       }
       if (cur.length >= 18) {
         final run = cur.toString().trim();
-        if (!_isOleNoise(run)) paragraphs.add(run);
+        if (!_isOleNoise(run) && !paragraphs.contains(run)) {
+          paragraphs.add(run);
+        }
       }
     }
 
