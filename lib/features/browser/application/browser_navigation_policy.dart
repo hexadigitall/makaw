@@ -511,8 +511,12 @@ class BrowserNavigationPolicy {
         }
       } catch(err) {}
     }
-    document.addEventListener('pointerdown', _recordUserTap, { capture: true, passive: true });
-    document.addEventListener('click', _recordUserTap, { capture: true, passive: true });
+    // Window capture, not document: popunder scripts that stopPropagation
+    // at window capture on pointerdown would otherwise starve a document
+    // listener entirely (verified with a fixture). Same-node listeners
+    // still run after stopPropagation, so recording survives.
+    window.addEventListener('pointerdown', _recordUserTap, { capture: true, passive: true });
+    window.addEventListener('click', _recordUserTap, { capture: true, passive: true });
 
     // Popunder scripts cancel the anchor's default navigation, open their ad,
     // and only re-navigate to the tapped link if the popup succeeded. When we
