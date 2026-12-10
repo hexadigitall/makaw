@@ -137,7 +137,7 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
       b.length >= 4 && b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x03 && b[3] == 0x04;
 
   static List<SlideModel> _parseOdpXml(String xmlStr) {
-    final result = <_SlideData>[];
+    final result = <SlideModel>[];
     try {
       final doc = XmlDocument.parse(xmlStr);
       final pages = doc.findAllElements('page', namespace: '*');
