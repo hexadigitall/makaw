@@ -336,6 +336,10 @@ void main() {
       // Delayed popunders (past the 400ms tap window) must still complete.
       expect(script, contains('sameTabHref'));
       expect(script, contains('< 2500'));
+      // Popunders that bypass window.open entirely (captured reference /
+      // iframe) are caught by the deferred suppressed-navigation check.
+      expect(script, contains('_scheduleSuppressedNavCheck'));
+      expect(script, contains('defaultPrevented'));
       expect(script, contains("'crudychello'"));
       expect(script, isNot(contains('preventDefault')));
       expect(script, isNot(contains('stopPropagation')));

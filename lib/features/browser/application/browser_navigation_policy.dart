@@ -505,6 +505,7 @@ class BrowserNavigationPolicy {
         window.__makawLastTap = _lastUserTap;
         if (isNavigable && (!tgt || tgt === '_self')) {
           _lastSameTabClick = { ts: Date.now(), href: absHref };
+          _scheduleSuppressedNavCheck(e, absHref, el);
         } else {
           _lastSameTabClick = null;
         }
@@ -519,6 +520,41 @@ class BrowserNavigationPolicy {
     // Complete the user's intended same-tab navigation instead — but only if
     // nothing has navigated yet, so healthy links and SPA routes are untouched.
     var _completionTimer = null;
+    var _lastInterferenceTs = 0;
+
+    // Last-resort completion: some popunder scripts cancel the anchor's
+    // default action without ever calling the (wrapped) window.open — e.g.
+    // a captured reference or an iframe popunder — so no block event fires.
+    // If this tap's default action ended up cancelled and the page never
+    // moved, the tap was hijacked: complete it. SPA handlers that push a
+    // new URL are safe (location changed); JS-driven lightbox/gallery
+    // anchors are excluded. Only same-tab navigable anchors qualify.
+    function _scheduleSuppressedNavCheck(ev, href, el) {
+      if (!ev || !href) return;
+      var from = '';
+      try { from = window.location.href; } catch(err) { return; }
+      if (!from || href === from) return;
+      try {
+        var rawCls = el && el.className;
+        var cls = (rawCls && rawCls.baseVal !== undefined) ? rawCls.baseVal : (rawCls || '');
+        var rel = el && el.getAttribute ? (el.getAttribute('rel') || '') : '';
+        if (cls.indexOf('lightbox') >= 0 || rel.indexOf('lightbox') >= 0) return;
+        var pth = href.split('?')[0].toLowerCase();
+        if (/\\.(png|jpe?g|gif|webp|svg|bmp|avif)$/.test(pth)) return;
+      } catch(err) {}
+      setTimeout(function() {
+        try {
+          var prevented = false;
+          try { prevented = !!ev.defaultPrevented; } catch(err) {}
+          var interfered = (Date.now() - _lastInterferenceTs) < 1500;
+          if ((prevented || interfered) &&
+              window.location.href === from && href !== from) {
+            window.location.href = href;
+          }
+        } catch(err) {}
+      }, 900);
+    }
+
     function _completeSuppressedNav(href) {
       if (!href) return;
       var from = '';
@@ -546,6 +582,7 @@ class BrowserNavigationPolicy {
     };
 
     function _notifyPopup(url) {
+      _lastInterferenceTs = Date.now();
       try {
         if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
           window.flutter_inappwebview.callHandler('popupBlocked', url || '');
