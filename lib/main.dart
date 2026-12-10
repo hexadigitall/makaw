@@ -8104,7 +8104,8 @@ TappableIcon(
             // navigation before opening its popup. Blocking the popup must
             // not strand the tap: complete the intended link once, only if
             // the page has not already navigated by then.
-            if (decision.reason == 'unmatched-popup-hijack' &&
+            if ((decision.reason == 'unmatched-popup-hijack' ||
+                    decision.reason == 'blank-window') &&
                 lastTappedHref != null &&
                 lastTappedHref.isNotEmpty &&
                 lastTappedHref != currentUrl) {

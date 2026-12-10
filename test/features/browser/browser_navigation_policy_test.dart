@@ -333,6 +333,9 @@ void main() {
       final script = BrowserNavigationPolicy.buildNavigationGuardScript();
       expect(script, contains('_completeSuppressedNav'));
       expect(script, contains('window.location.href = href'));
+      // Delayed popunders (past the 400ms tap window) must still complete.
+      expect(script, contains('sameTabHref'));
+      expect(script, contains('< 2500'));
       expect(script, contains("'crudychello'"));
       expect(script, isNot(contains('preventDefault')));
       expect(script, isNot(contains('stopPropagation')));

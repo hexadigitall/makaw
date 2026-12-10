@@ -555,11 +555,16 @@ class BrowserNavigationPolicy {
 
     var origOpen = window.open.bind(window);
     window.open = function(url, target, features) {
+      // Popunder scripts often delay their popup past the 400ms tap window
+      // (pointerup handlers, timers). Remember the same-tab tap longer for
+      // completion purposes: if we block any piggyback popup while that tap
+      // still has not navigated, complete the tap's own navigation. The
+      // completion itself re-checks that the page URL never changed.
+      var sameTabHref = (_lastSameTabClick && (Date.now() - _lastSameTabClick.ts) < 2500)
+        ? _lastSameTabClick.href : '';
       if (_isBadRedirectHost(url)) {
         _notifyPopup(url);
-        if (_lastSameTabClick && (Date.now() - _lastSameTabClick.ts) < 400) {
-          _completeSuppressedNav(_lastSameTabClick.href);
-        }
+        _completeSuppressedNav(sameTabHref);
         return null;
       }
       var resolved = '';
@@ -569,7 +574,7 @@ class BrowserNavigationPolicy {
       if (_lastSameTabClick && (Date.now() - _lastSameTabClick.ts) < 400) {
         if (!resolved || resolved === 'about:blank' || resolved !== _lastSameTabClick.href) {
           _notifyPopup(resolved);
-          _completeSuppressedNav(_lastSameTabClick.href);
+          _completeSuppressedNav(sameTabHref);
           return null;
         }
       }
@@ -582,6 +587,7 @@ class BrowserNavigationPolicy {
             resolved !== _lastUserTap.href && openHost &&
             openHost !== _lastUserTap.host && openHost !== curHost) {
           _notifyPopup(resolved);
+          _completeSuppressedNav(sameTabHref);
           return null;
         }
       }
