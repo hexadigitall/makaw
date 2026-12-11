@@ -47,7 +47,7 @@ class PptxParser {
 
     final ordered = _orderedSlideFiles(archive, byName);
     final drafts =
-        <({String title, List<String> lines, String notes, Uint8List? image, String? imagePart})>[];
+        <({String title, List<String> lines, String notes, List<({String part, Uint8List bytes})> images})>[];
     for (var i = 0; i < ordered.length; i++) {
       final file = ordered[i];
       final slideNum = _slideNumRe.firstMatch(file.name)?.group(1) ?? '${i + 1}';
@@ -68,8 +68,7 @@ class PptxParser {
         }
       }
 
-      Uint8List? image;
-      String? imagePart;
+      final images = <({String part, Uint8List bytes})>[];
       for (final embedId in parsed.imageEmbeds) {
         final target = rels[embedId];
         if (target == null) continue;
@@ -78,17 +77,15 @@ class PptxParser {
         if (part == null) continue;
         final bytes = part.content as List<int>;
         if (bytes.length > maxImageBytes) continue;
-        image = Uint8List.fromList(bytes);
-        imagePart = partName;
-        break;
+        if (images.any((im) => im.part == partName)) continue;
+        images.add((part: partName, bytes: Uint8List.fromList(bytes)));
       }
 
       drafts.add((
         title: parsed.title,
         lines: parsed.lines,
         notes: notes,
-        image: image,
-        imagePart: imagePart,
+        images: images,
       ));
     }
     return _finishSlides(drafts);
@@ -100,7 +97,7 @@ class PptxParser {
   /// shapes carry no title placeholders (verified against a 19-slide deck
   /// whose every title otherwise became the running header).
   static List<SlideModel> _finishSlides(
-    List<({String title, List<String> lines, String notes, Uint8List? image, String? imagePart})> drafts,
+    List<({String title, List<String> lines, String notes, List<({String part, Uint8List bytes})> images})> drafts,
   ) {
     final n = drafts.length;
     final chrome = <String>{};
@@ -114,8 +111,9 @@ class PptxParser {
         if (d.title.isNotEmpty) {
           lineSlides[d.title] = (lineSlides[d.title] ?? 0) + 1;
         }
-        final part = d.imagePart;
-        if (part != null) imageCounts[part] = (imageCounts[part] ?? 0) + 1;
+        for (final part in d.images.map((im) => im.part).toSet()) {
+          imageCounts[part] = (imageCounts[part] ?? 0) + 1;
+        }
       }
       lineSlides.forEach((line, count) {
         if (count > n * 0.4) chrome.add(line);
@@ -141,15 +139,22 @@ class PptxParser {
           title = lines.removeAt(idx);
         }
       }
-      final suppressImage = d.imagePart != null &&
-          n >= 3 &&
-          (imageCounts[d.imagePart] ?? 0) > n * 0.4;
+      // First embedded image that is not deck-wide furniture (stock logo);
+      // screenshot slides fall through to their real screenshot image.
+      Uint8List? image;
+      for (final cand in d.images) {
+        final repeated = n >= 3 && (imageCounts[cand.part] ?? 0) > n * 0.4;
+        if (!repeated) {
+          image = cand.bytes;
+          break;
+        }
+      }
       result.add(SlideModel(
         index: i + 1,
         title: title.isNotEmpty ? title : 'Slide ${i + 1}',
         lines: lines,
         notes: d.notes,
-        imageBytes: suppressImage ? null : d.image,
+        imageBytes: image,
       ));
     }
     return result;

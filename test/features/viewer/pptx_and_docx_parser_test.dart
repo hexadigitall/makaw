@@ -105,14 +105,19 @@ ${_shape('body', 'First point')}
 <Relationship Id="rId3" Target="slides/slide3.xml"/>
 </Relationships>'''),
         'ppt/slides/slide1.xml': _u(slide('Alpha Heading', 'Alpha body')),
-        'ppt/slides/slide2.xml': _u(slide('Beta Heading', 'Beta body')),
+        'ppt/slides/slide2.xml': _u(slide('Beta Heading', 'Beta body').replaceAll(
+          '</p:spTree>',
+          '<p:pic><p:blipFill><a:blip r:embed="rId6"/></p:blipFill></p:pic></p:spTree>',
+        )),
         'ppt/slides/slide3.xml': _u(slide('Gamma Heading', 'Gamma body')),
         'ppt/media/image1.png': [1, 2, 3],
+        'ppt/media/shot2.png': [7, 7],
       };
       for (var i = 1; i <= 3; i++) {
         files['ppt/slides/_rels/slide$i.xml.rels'] = _u('''
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId5" Target="../media/image1.png"/>
+${i == 2 ? '<Relationship Id="rId6" Target="../media/shot2.png"/>' : ''}
 </Relationships>''');
       }
       final slides = PptxParser.parse(_zip(files));
@@ -120,8 +125,10 @@ ${_shape('body', 'First point')}
       for (final s in slides) {
         expect(s.lines, isNot(contains('ACME CORP - CONFIDENTIAL')));
         expect(s.lines, contains('1 First point'));
-        expect(s.imageBytes, isNull, reason: 'repeated stock logo suppressed');
       }
+      expect(slides[0].imageBytes, isNull, reason: 'repeated stock logo suppressed');
+      expect(slides[1].imageBytes, [7, 7], reason: 'falls through logo to slide screenshot');
+      expect(slides[2].imageBytes, isNull);
     });
   });
 
