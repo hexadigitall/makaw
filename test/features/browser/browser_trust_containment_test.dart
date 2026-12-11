@@ -144,6 +144,8 @@ Future<_TabView> _openTab(
   await tester.pumpAndSettle();
   await tester.pump(const Duration(seconds: 3));
   await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text('Web Browser'));
+  await tester.pumpAndSettle();
   await tester.tap(find.text('Web Browser'));
   await tester.pumpAndSettle();
   tester
@@ -187,7 +189,11 @@ InAppWebViewController _controller(_TabView engine) =>
     engine.controllerFromPlatform<InAppWebViewController>(engine.controller);
 
 void main() {
-  setUpAll(() => InAppWebViewPlatform.instance = _TabPlatform());
+  setUpAll(() {
+    InAppWebViewPlatform.instance = _TabPlatform();
+    MakawHome.debugForceDesktopBrowser = false;
+  });
+  tearDownAll(() => MakawHome.debugForceDesktopBrowser = null);
 
   testWidgets('the real browser tab does not override engine TLS validation', (
     tester,

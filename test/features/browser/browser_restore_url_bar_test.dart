@@ -86,7 +86,11 @@ class _RestoreView extends PlatformInAppWebViewWidget {
 }
 
 void main() {
-  setUpAll(() => InAppWebViewPlatform.instance = _RestorePlatform());
+  setUpAll(() {
+    InAppWebViewPlatform.instance = _RestorePlatform();
+    MakawHome.debugForceDesktopBrowser = false;
+  });
+  tearDownAll(() => MakawHome.debugForceDesktopBrowser = null);
 
   testWidgets(
     'cold Browser session restore displays the restored site address in the URL bar immediately and across same-URL reload',

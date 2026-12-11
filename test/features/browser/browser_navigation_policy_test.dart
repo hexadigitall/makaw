@@ -132,6 +132,8 @@ Future<_NavView> _openBrowserAt(WidgetTester tester, String initialUrl) async {
   await tester.pumpAndSettle();
   await tester.pump(const Duration(seconds: 3));
   await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text('Web Browser'));
+  await tester.pumpAndSettle();
   await tester.tap(find.text('Web Browser'));
   await tester.pumpAndSettle();
   tester
@@ -146,7 +148,13 @@ Future<_NavView> _openBrowserAt(WidgetTester tester, String initialUrl) async {
 }
 
 void main() {
-  setUpAll(() => InAppWebViewPlatform.instance = _NavPlatform());
+  setUpAll(() {
+    InAppWebViewPlatform.instance = _NavPlatform();
+    // Host-runnable widget tests must exercise the mobile shell: on a
+    // desktop host PlatformPaths.isDesktop would select the desktop tree.
+    MakawHome.debugForceDesktopBrowser = false;
+  });
+  tearDownAll(() => MakawHome.debugForceDesktopBrowser = null);
 
   group('SH1-R1 URL classification & shield compatibility', () {
     test('benign guide and article paths are never misclassified as malware or blocked redirects', () {

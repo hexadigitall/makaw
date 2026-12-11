@@ -222,6 +222,8 @@ Future<_VaultTabView> _openBrowserTab(
   await tester.pumpAndSettle();
   await tester.pump(const Duration(seconds: 3));
   await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text('Web Browser'));
+  await tester.pumpAndSettle();
   await tester.tap(find.text('Web Browser'));
   await tester.pumpAndSettle();
   tester
@@ -239,7 +241,11 @@ InAppWebViewController _controller(_VaultTabView engine) =>
     engine.controllerFromPlatform<InAppWebViewController>(engine.controller);
 
 void main() {
-  setUpAll(() => InAppWebViewPlatform.instance = _VaultTabPlatform());
+  setUpAll(() {
+    InAppWebViewPlatform.instance = _VaultTabPlatform();
+    MakawHome.debugForceDesktopBrowser = false;
+  });
+  tearDownAll(() => MakawHome.debugForceDesktopBrowser = null);
 
   testWidgets(
     'regular and Incognito tabs do not install password channels or inject autofill scripts',
