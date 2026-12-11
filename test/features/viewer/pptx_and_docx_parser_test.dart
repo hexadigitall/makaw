@@ -82,6 +82,47 @@ ${_shape('body', 'Second slide body')}
       expect(slides[1].notes, isNot(contains(RegExp(r'(^|\n)7(\n|$)'))));
       expect(slides[1].imageBytes, [1, 2, 3]);
     });
+
+    test('running header/footer chrome and repeated logo do not become titles', () {
+      String slide(String heading, String body) => '''
+<p:sld $_ns><p:cSld><p:spTree>
+${_shape('body', 'ACME CORP - CONFIDENTIAL')}
+${_shape('body', heading)}
+${_shape('body', body)}
+${_shape('body', '1')}
+${_shape('body', 'First point')}
+<p:pic><p:blipFill><a:blip r:embed="rId5"/></p:blipFill></p:pic>
+</p:spTree></p:cSld></p:sld>''';
+      final files = <String, List<int>>{
+        'ppt/presentation.xml': _u('''
+<p:presentation $_ns><p:sldIdLst>
+<p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/><p:sldId id="258" r:id="rId3"/>
+</p:sldIdLst></p:presentation>'''),
+        'ppt/_rels/presentation.xml.rels': _u('''
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Target="slides/slide1.xml"/>
+<Relationship Id="rId2" Target="slides/slide2.xml"/>
+<Relationship Id="rId3" Target="slides/slide3.xml"/>
+</Relationships>'''),
+        'ppt/slides/slide1.xml': _u(slide('Alpha Heading', 'Alpha body')),
+        'ppt/slides/slide2.xml': _u(slide('Beta Heading', 'Beta body')),
+        'ppt/slides/slide3.xml': _u(slide('Gamma Heading', 'Gamma body')),
+        'ppt/media/image1.png': [1, 2, 3],
+      };
+      for (var i = 1; i <= 3; i++) {
+        files['ppt/slides/_rels/slide$i.xml.rels'] = _u('''
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId5" Target="../media/image1.png"/>
+</Relationships>''');
+      }
+      final slides = PptxParser.parse(_zip(files));
+      expect(slides.map((s) => s.title), ['Alpha Heading', 'Beta Heading', 'Gamma Heading']);
+      for (final s in slides) {
+        expect(s.lines, isNot(contains('ACME CORP - CONFIDENTIAL')));
+        expect(s.lines, contains('1 First point'));
+        expect(s.imageBytes, isNull, reason: 'repeated stock logo suppressed');
+      }
+    });
   });
 
   group('DocumentToHtml native DOCX fallback', () {

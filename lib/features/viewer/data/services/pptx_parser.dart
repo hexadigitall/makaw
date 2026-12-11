@@ -46,7 +46,8 @@ class PptxParser {
     };
 
     final ordered = _orderedSlideFiles(archive, byName);
-    final result = <SlideModel>[];
+    final drafts =
+        <({String title, List<String> lines, String notes, Uint8List? image, String? imagePart})>[];
     for (var i = 0; i < ordered.length; i++) {
       final file = ordered[i];
       final slideNum = _slideNumRe.firstMatch(file.name)?.group(1) ?? '${i + 1}';
@@ -68,26 +69,106 @@ class PptxParser {
       }
 
       Uint8List? image;
+      String? imagePart;
       for (final embedId in parsed.imageEmbeds) {
         final target = rels[embedId];
         if (target == null) continue;
-        final part = byName[_normalizePart('ppt/slides/', target)];
+        final partName = _normalizePart('ppt/slides/', target);
+        final part = byName[partName];
         if (part == null) continue;
         final bytes = part.content as List<int>;
         if (bytes.length > maxImageBytes) continue;
         image = Uint8List.fromList(bytes);
+        imagePart = partName;
         break;
       }
 
-      result.add(SlideModel(
-        index: i + 1,
-        title: parsed.title.isNotEmpty ? parsed.title : 'Slide ${i + 1}',
+      drafts.add((
+        title: parsed.title,
         lines: parsed.lines,
         notes: notes,
-        imageBytes: image,
+        image: image,
+        imagePart: imagePart,
+      ));
+    }
+    return _finishSlides(drafts);
+  }
+
+  /// Deck-level cleanup: running headers/footers repeat verbatim on most
+  /// slides, and a stock logo image repeats with them. Neither is slide
+  /// content — dropping them keeps titles meaningful on real decks where
+  /// shapes carry no title placeholders (verified against a 19-slide deck
+  /// whose every title otherwise became the running header).
+  static List<SlideModel> _finishSlides(
+    List<({String title, List<String> lines, String notes, Uint8List? image, String? imagePart})> drafts,
+  ) {
+    final n = drafts.length;
+    final chrome = <String>{};
+    final imageCounts = <String, int>{};
+    if (n >= 3) {
+      final lineSlides = <String, int>{};
+      for (final d in drafts) {
+        for (final line in d.lines.toSet()) {
+          lineSlides[line] = (lineSlides[line] ?? 0) + 1;
+        }
+        if (d.title.isNotEmpty) {
+          lineSlides[d.title] = (lineSlides[d.title] ?? 0) + 1;
+        }
+        final part = d.imagePart;
+        if (part != null) imageCounts[part] = (imageCounts[part] ?? 0) + 1;
+      }
+      lineSlides.forEach((line, count) {
+        if (count > n * 0.4) chrome.add(line);
+      });
+    }
+
+    final result = <SlideModel>[];
+    for (var i = 0; i < drafts.length; i++) {
+      final d = drafts[i];
+      var lines = _mergeNumberTokens(d.lines)
+          .where((l) => !chrome.contains(l))
+          .toList();
+      // Trailing lone slide-number line (e.g. "3" on slide 3) is furniture.
+      if (lines.isNotEmpty &&
+          RegExp(r'^\d{1,3}$').hasMatch(lines.last) &&
+          lines.last == '${i + 1}') {
+        lines = lines.sublist(0, lines.length - 1);
+      }
+      var title = d.title;
+      if (title.isEmpty) {
+        final idx = lines.indexWhere((l) => !chrome.contains(l));
+        if (idx >= 0) {
+          title = lines.removeAt(idx);
+        }
+      }
+      final suppressImage = d.imagePart != null &&
+          n >= 3 &&
+          (imageCounts[d.imagePart] ?? 0) > n * 0.4;
+      result.add(SlideModel(
+        index: i + 1,
+        title: title.isNotEmpty ? title : 'Slide ${i + 1}',
+        lines: lines,
+        notes: d.notes,
+        imageBytes: suppressImage ? null : d.image,
       ));
     }
     return result;
+  }
+
+  /// Numbered-shape decks put "1", "2", ... in their own shapes/lines:
+  /// fold a leading lone number into the following line ("1 The challenge").
+  static List<String> _mergeNumberTokens(List<String> lines) {
+    final out = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (RegExp(r'^\d{1,2}$').hasMatch(line) && i + 1 < lines.length) {
+        out.add('$line ${lines[i + 1]}');
+        i++;
+      } else {
+        out.add(line);
+      }
+    }
+    return out;
   }
 
   static List<ArchiveFile> _orderedSlideFiles(
@@ -178,12 +259,9 @@ class PptxParser {
       final sld = doc.findAllElements('sld', namespace: '*').firstOrNull;
       final tree = sld?.findAllElements('spTree', namespace: '*').firstOrNull;
       if (tree == null) {
-        // Degenerate slide: fall back to any paragraph text.
-        final all = _paragraphsOf(doc);
-        if (all.isNotEmpty) {
-          title = all.first;
-          lines.addAll(all.sublist(1));
-        }
+        // Degenerate slide: fall back to any paragraph text (title picked
+        // at deck level so running headers do not win by position).
+        lines.addAll(_paragraphsOf(doc));
         return (title: title, lines: lines, imageEmbeds: imageEmbeds);
       }
 
@@ -243,15 +321,10 @@ class PptxParser {
           imageEmbeds.add(embed);
         }
       }
-      if (title.isEmpty && lines.isNotEmpty) {
-        title = lines.removeAt(0);
-      }
+      // No positional title fallback here: deck-level cleanup chooses the
+      // first non-chrome line once repeated headers/footers are known.
     } catch (_) {
-      final fallback = _fallbackLines(xmlStr);
-      if (fallback.isNotEmpty) {
-        title = fallback.first;
-        lines.addAll(fallback.sublist(1));
-      }
+      lines.addAll(_fallbackLines(xmlStr));
     }
     return (title: title, lines: lines, imageEmbeds: imageEmbeds);
   }
