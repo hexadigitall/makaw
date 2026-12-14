@@ -6128,21 +6128,25 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         final pct = (_service.resumeProgress(v.filePath) * 100).round();
         return Container(
           margin: const EdgeInsets.only(bottom: 8),
-          decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
-          child: ListTile(
-            leading: Icon(Icons.play_circle_outline, color: _kAccent),
-            title: Text(v.fileName, style: TextStyle(color: _c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
-            subtitle: Text('$pct% watched', style: TextStyle(color: _c.textSubtle, fontSize: 12)),
-            trailing: SizedBox(
-              width: 64,
-              child: LinearProgressIndicator(
-                value: _service.resumeProgress(v.filePath),
-                backgroundColor: Colors.white12,
-                color: _kAccent,
-                minHeight: 4,
+          child: Material(
+            color: _kCard,
+            borderRadius: BorderRadius.circular(12),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: Icon(Icons.play_circle_outline, color: _kAccent),
+              title: Text(v.fileName, style: TextStyle(color: _c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: Text('$pct% watched', style: TextStyle(color: _c.textSubtle, fontSize: 12)),
+              trailing: SizedBox(
+                width: 64,
+                child: LinearProgressIndicator(
+                  value: _service.resumeProgress(v.filePath),
+                  backgroundColor: Colors.white12,
+                  color: _kAccent,
+                  minHeight: 4,
+                ),
               ),
+              onTap: () => _playVideoFromList(items, i),
             ),
-            onTap: () => _playVideoFromList(items, i),
           ),
         );
       },
@@ -6162,8 +6166,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   }
 
   Widget _moreTile(IconData icon, String label, VoidCallback onTap) {
-    return Container(
-      decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
+    return Material(
+      color: _kCard,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
       child: ListTile(leading: Icon(icon, color: _kAccent), title: Text(label, style: TextStyle(color: _c.textPrimary)), trailing: Icon(Icons.chevron_right, color: _c.textSubtle), onTap: onTap),
     );
   }
