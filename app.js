@@ -6,7 +6,7 @@
   var SITE_URL = 'https://makaw.hexadigitall.com/';
   var RELEASES_PAGE = 'https://github.com/' + OWNER + '/' + REPO + '/releases';
   var RELEASES_API = 'https://api.github.com/repos/' + OWNER + '/' + REPO + '/releases?per_page=15';
-  var CACHE_KEY = 'makaw_releases_v2';
+  var CACHE_KEY = 'makaw_releases_v3';
   var CACHE_TTL_MS = 5 * 60 * 1000;
 
   var ASSET_MATCHERS = {
@@ -36,31 +36,31 @@
   // Safe static defaults backed by verified live release URLs.
   var resolved = {
     apk: {
-      url: RELEASES_PAGE + '/download/android-v1.0.15/makaw-v1.0.15-arm64-v8a.apk',
-      name: 'makaw-v1.0.15-arm64-v8a.apk',
-      tag: 'v1.0.15',
-      size: 95429283,
+      url: RELEASES_PAGE + '/download/android-v1.0.27/makaw-v1.0.27-arm64-v8a.apk',
+      name: 'makaw-v1.0.27-arm64-v8a.apk',
+      tag: 'v1.0.27',
+      size: 96479081,
       body: ''
     },
     apk32: {
-      url: RELEASES_PAGE + '/download/android-v1.0.15/makaw-v1.0.15-armeabi-v7a.apk',
-      name: 'makaw-v1.0.15-armeabi-v7a.apk',
-      tag: 'v1.0.15',
-      size: 128877953,
+      url: RELEASES_PAGE + '/download/android-v1.0.27/makaw-v1.0.27-armeabi-v7a.apk',
+      name: 'makaw-v1.0.27-armeabi-v7a.apk',
+      tag: 'v1.0.27',
+      size: 130026061,
       body: ''
     },
     apk64x: {
-      url: RELEASES_PAGE + '/download/android-v1.0.15/makaw-v1.0.15-x86_64.apk',
-      name: 'makaw-v1.0.15-x86_64.apk',
-      tag: 'v1.0.15',
-      size: 104849821,
+      url: RELEASES_PAGE + '/download/android-v1.0.27/makaw-v1.0.27-x86_64.apk',
+      name: 'makaw-v1.0.27-x86_64.apk',
+      tag: 'v1.0.27',
+      size: 105899620,
       body: ''
     },
     sha256: {
       url: RELEASES_PAGE + '/latest/download/SHA256.txt',
       name: 'SHA256.txt',
-      tag: 'v1.0.15',
-      size: 278,
+      tag: 'v1.0.27',
+      size: 365,
       body: ''
     },
     win: {
