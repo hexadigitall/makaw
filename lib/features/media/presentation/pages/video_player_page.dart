@@ -3957,8 +3957,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     if (_page == 'browse') return _buildBrowsePage();
     if (_page == 'playlists_page') return _buildPlaylistsPage();
     if (_page == 'more') return _buildMorePage();
-    if (_page == 'settings') return Center(child: Text('Settings', style: TextStyle(color: _c.textPrimary)));
-    if (_page == 'history') return Center(child: Text('History', style: TextStyle(color: _c.textPrimary)));
+    if (_page == 'settings') return _buildSettingsPage();
+    if (_page == 'history') return _buildHistoryPage();
     return _buildHomePage();
   }
 
@@ -4239,6 +4239,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             for (final opt in [
               (label: 'Auto (Smart rule)', cat: null),
               (label: 'Movies', cat: VideoCategory.movie),
+              (label: 'Series', cat: VideoCategory.series),
               (label: 'Other', cat: VideoCategory.other),
               (label: 'Private', cat: VideoCategory.privateVideo),
             ])
@@ -5451,6 +5452,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             for (final opt in [
               (label: 'Auto (Smart rule)', cat: null),
               (label: 'Movies', cat: VideoCategory.movie),
+              (label: 'Series', cat: VideoCategory.series),
               (label: 'Other', cat: VideoCategory.other),
               (label: 'Private', cat: VideoCategory.privateVideo),
             ])
@@ -6012,6 +6014,138 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           ],
         ),
       ),
+    );
+  }
+
+  // ─── Settings Page ────────────────────────────────────────────────────────
+  // Mirrors the player sheet's persisted preferences (same SharedPreferences
+  // keys the DirectVideoPlayer reads at load); playback-session features
+  // (sleep timer, AB repeat) stay in the player sheet.
+  Widget _buildSettingsPage() {
+    return FutureBuilder<SharedPreferences>(
+      future: SharedPreferences.getInstance(),
+      builder: (ctx, snap) {
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final prefs = snap.data!;
+        return StatefulBuilder(
+          builder: (ctx, setLocal) {
+            Future<void> setBool(String key, bool v) async {
+              await prefs.setBool(key, v);
+              setLocal(() {});
+            }
+
+            Future<void> cycleInt(String key, List<int> opts, int fallback) async {
+              final cur = prefs.getInt(key) ?? fallback;
+              final next = opts[(opts.indexOf(cur) + 1) % opts.length];
+              await prefs.setInt(key, next);
+              setLocal(() {});
+            }
+
+            return ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                SwitchListTile(
+                  secondary: Icon(Icons.play_circle_outline, color: _kAccent),
+                  title: Text('Background play', style: TextStyle(color: _c.textPrimary)),
+                  subtitle: Text('Keep audio playing when switching apps (applies on next video load)',
+                      style: TextStyle(color: _c.textSubtle, fontSize: 12)),
+                  value: prefs.getBool('video_bg_play') ?? false,
+                  onChanged: (v) => setBool('video_bg_play', v),
+                ),
+                SwitchListTile(
+                  secondary: Icon(Icons.nightlight_round, color: _kAccent),
+                  title: Text('Night Mode (Blue-light filter)', style: TextStyle(color: _c.textPrimary)),
+                  value: prefs.getBool('video_night_mode') ?? false,
+                  onChanged: (v) => setBool('video_night_mode', v),
+                ),
+                SwitchListTile(
+                  secondary: Icon(Icons.flip, color: _kAccent),
+                  title: Text('Mirror flip horizontally', style: TextStyle(color: _c.textPrimary)),
+                  value: prefs.getBool('video_mirror') ?? false,
+                  onChanged: (v) => setBool('video_mirror', v),
+                ),
+                SwitchListTile(
+                  secondary: Icon(Icons.loop, color: _kAccent),
+                  title: Text('Loop current video', style: TextStyle(color: _c.textPrimary)),
+                  value: prefs.getBool('video_loop') ?? false,
+                  onChanged: (v) => setBool('video_loop', v),
+                ),
+                SwitchListTile(
+                  secondary: Icon(Icons.shuffle, color: _kAccent),
+                  title: Text('Shuffle playlist', style: TextStyle(color: _c.textPrimary)),
+                  value: prefs.getBool('video_shuffle') ?? false,
+                  onChanged: (v) => setBool('video_shuffle', v),
+                ),
+                ListTile(
+                  leading: Icon(Icons.fast_forward_outlined, color: _kAccent),
+                  title: Text('Double-tap skip interval: ${prefs.getInt('video_skip_seconds') ?? 10}s',
+                      style: TextStyle(color: _c.textPrimary)),
+                  onTap: () => cycleInt('video_skip_seconds', const [5, 10, 15, 30], 10),
+                ),
+                ListTile(
+                  leading: Icon(Icons.visibility_outlined, color: _kAccent),
+                  title: Text('Auto-hide controls: ${prefs.getInt('video_auto_hide_sec') ?? 4}s',
+                      style: TextStyle(color: _c.textPrimary)),
+                  onTap: () => cycleInt('video_auto_hide_sec', const [2, 4, 6, 10], 4),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // ─── History Page ─────────────────────────────────────────────────────────
+  Widget _buildHistoryPage() {
+    final items = _service.allVideos
+        .where((v) =>
+            _service.hasResume(v.filePath) &&
+            !_service.isPrivatePath(v.filePath))
+        .toList()
+      ..sort((a, b) => _service
+          .resumeUpdatedAt(b.filePath)
+          .compareTo(_service.resumeUpdatedAt(a.filePath)));
+    if (items.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'No watch history yet.\nVideos you watch will appear here.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _c.textSubtle, fontSize: 14),
+          ),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: items.length,
+      itemBuilder: (_, i) {
+        final v = items[i];
+        final pct = (_service.resumeProgress(v.filePath) * 100).round();
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(12)),
+          child: ListTile(
+            leading: Icon(Icons.play_circle_outline, color: _kAccent),
+            title: Text(v.fileName, style: TextStyle(color: _c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text('$pct% watched', style: TextStyle(color: _c.textSubtle, fontSize: 12)),
+            trailing: SizedBox(
+              width: 64,
+              child: LinearProgressIndicator(
+                value: _service.resumeProgress(v.filePath),
+                backgroundColor: Colors.white12,
+                color: _kAccent,
+                minHeight: 4,
+              ),
+            ),
+            onTap: () => _playVideoFromList(items, i),
+          ),
+        );
+      },
     );
   }
 

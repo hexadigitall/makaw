@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../../core/storage/bookmark_service.dart';
 import 'password_service.dart';
 
 class ImportResult {
@@ -65,14 +67,27 @@ class ImportService {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['html', 'htm'],
+      withData: true,
     );
     if (result == null || result.files.isEmpty) {
       return ImportResult();
     }
-    final path = result.files.single.path;
-    if (path == null) return ImportResult();
-    final content = await File(path).readAsString();
-    return _parseBookmarksHtml(content);
+    final file = result.files.single;
+    final content = await _readPickedText(file);
+    if (content == null) return ImportResult();
+    return importBookmarksHtml(content);
+  }
+
+  static Future<String?> _readPickedText(dynamic file) async {
+    final path = file.path as String?;
+    if (path != null && path.isNotEmpty) {
+      return File(path).readAsString();
+    }
+    final bytes = file.bytes as List<int>?;
+    if (bytes != null && bytes.isNotEmpty) {
+      return utf8.decode(bytes, allowMalformed: true);
+    }
+    return null;
   }
 
   /// Opens the system CSV file picker using an external-picker lease so
@@ -87,14 +102,14 @@ class ImportService {
       () => FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['csv', 'txt'],
+        withData: true,
       ),
     );
     if (result == null || result.files.isEmpty) {
       return null;
     }
-    final path = result.files.single.path;
-    if (path == null) return null;
-    final content = await File(path).readAsString();
+    final content = await _readPickedText(result.files.single);
+    if (content == null) return null;
     return parsePasswordsCsv(content);
   }
 
@@ -110,19 +125,22 @@ class ImportService {
       () => FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['csv', 'txt'],
+        withData: true,
       ),
     );
     if (result == null || result.files.isEmpty) {
       return ImportResult();
     }
-    final path = result.files.single.path;
-    if (path == null) return ImportResult();
-    final content = await File(path).readAsString();
+    final content = await _readPickedText(result.files.single);
+    if (content == null) return ImportResult();
     return importPasswordsCsv(content, updateExisting: updateExisting);
   }
 
-  ImportResult _parseBookmarksHtml(String html) {
-    int count = 0;
+  /// Parses a Netscape bookmark HTML export and stores every new link via
+  /// [BookmarkService] (previously counted but never persisted). Existing
+  /// URLs are skipped so re-imports stay idempotent.
+  Future<ImportResult> importBookmarksHtml(String html) async {
+    var count = 0;
     final errors = <String>[];
 
     final linkRegex = RegExp(
@@ -133,18 +151,39 @@ class ImportService {
 
     for (final match in linkRegex.allMatches(html)) {
       try {
-        final url = match.group(1)!;
-        final title = match.group(2)!.trim();
-        if (url.startsWith('http://') || url.startsWith('https://')) {
-          _addBookmark(title, url);
-          count++;
+        final url = match.group(1)!.trim();
+        if (!url.startsWith('http://') && !url.startsWith('https://')) {
+          continue;
         }
+        if (await BookmarkService.getByUrl(url) != null) continue;
+        final title = _cleanBookmarkTitle(match.group(2), url);
+        final now = DateTime.now();
+        await BookmarkService.addBookmark(
+          Bookmark(title: title, url: url, createdAt: now, updatedAt: now),
+        );
+        count++;
       } catch (e) {
         errors.add('Error parsing bookmark: $e');
       }
     }
 
     return ImportResult(bookmarksImported: count, errors: errors);
+  }
+
+  static String _cleanBookmarkTitle(String? raw, String url) {
+    var title = (raw ?? '').replaceAll(RegExp(r'<[^>]*>'), ' ');
+    title = title
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (title.isNotEmpty) return title;
+    final host = Uri.tryParse(url)?.host ?? '';
+    return host.isNotEmpty ? host : url;
   }
 
   /// Parses multi-line RFC 4180 CSV content (Chrome, Edge, Brave, Firefox,
@@ -379,11 +418,6 @@ class ImportService {
     return rows;
   }
 
-  void _addBookmark(String title, String url) {
-    // Add to browser history
-    // Since _browserHistory is in main.dart, we need a different approach
-    // For now, we just count them. The actual storage is handled in main.dart.
-  }
 }
 
 final importService = ImportService();

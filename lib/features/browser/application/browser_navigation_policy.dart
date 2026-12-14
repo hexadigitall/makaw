@@ -207,6 +207,17 @@ class BrowserNavigationPolicy {
         (curStem.length >= 5 && targetStem.endsWith(curStem));
   }
 
+  /// True when a download from [fileUrl] is requested by [pageUrl] on a
+  /// context the browser already trusts: same site, same brand mirror, a
+  /// trusted host, or a known download/file-locker handoff.
+  static bool isSafeDownloadContext(String pageUrl, String fileUrl) {
+    return isSameSite(pageUrl, fileUrl) ||
+        isSameBrandMirror(pageUrl, fileUrl) ||
+        isTrustedHost(pageUrl) ||
+        isTrustedHost(fileUrl) ||
+        isDownloadJourneyUrl(fileUrl, currentUrl: pageUrl);
+  }
+
   /// True when [url] represents a download step, direct file URL, or known
   /// download/file-locker handoff that belongs in the active tab rather than
   /// spawning extra tabs on every tap.
@@ -359,16 +370,22 @@ class BrowserNavigationPolicy {
   /// The WebView callback should ALWAYS return `false` unless it mounts a real
   /// child `InAppWebView(windowId: request.windowId)`, so declining or routing
   /// in Flutter never leaks a pending Android WebView transport.
+  ///
+  /// [hasGesture] is nullable because Android does not reliably report it; an
+  /// unknown value must never turn a real click into a dead link. [lastTapWasLink]
+  /// and [lastTappedHref] come from the page-side passive tap observer and prove
+  /// user intent when the platform gesture bit is missing.
   static CreateWindowDecision decideCreateWindow({
     required String targetUrl,
     String? currentUrl,
     required bool inFront,
-    required bool hasGesture,
+    required bool? hasGesture,
     required bool contentBlocked,
     required bool adBlocked,
     bool shouldPerformDownload = false,
     String? lastTappedHref,
     bool? lastTapWasLink,
+    bool popupBlockingEnabled = true,
   }) {
     if (!inFront) {
       return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'background-tab');
@@ -378,40 +395,49 @@ class BrowserNavigationPolicy {
       return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'blank-window');
     }
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      return hasGesture
-          ? const CreateWindowDecision(CreateWindowActionKind.launchExternal, reason: 'external-scheme')
-          : const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'unrequested-scheme');
-    }
-    if (!hasGesture) {
-      return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'no-user-gesture');
+      if (hasGesture == false) {
+        return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'unrequested-scheme');
+      }
+      return const CreateWindowDecision(CreateWindowActionKind.launchExternal, reason: 'external-scheme');
     }
     if (isBlockedRedirect(trimmed) || contentBlocked || adBlocked) {
       return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'blocked-popup');
+    }
+    if (!popupBlockingEnabled) {
+      return const CreateWindowDecision(
+        CreateWindowActionKind.loadInCurrentTab,
+        reason: 'popup-blocking-disabled',
+      );
     }
 
     final isJourney = shouldPerformDownload ||
         isDownloadJourneyUrl(trimmed, currentUrl: currentUrl);
     final sameSiteOrMirror = isSameSite(currentUrl, trimmed) ||
         isSameBrandMirror(currentUrl, trimmed);
+    final trusted = isTrustedHost(trimmed);
+    final cleanTapped = lastTappedHref?.trim() ?? '';
+    final matchesTapped = cleanTapped.isNotEmpty &&
+        (cleanTapped == trimmed || isSameSite(cleanTapped, trimmed));
+    final hasTapEvidence = lastTapWasLink != null || cleanTapped.isNotEmpty;
+
+    // Deny only a genuinely unrequested popup. A page-side tap (link, button,
+    // form control, or scripted Register/Apply action) is real user intent even
+    // when Android reports `hasGesture: false` or omits the flag.
+    if (hasGesture == false && !hasTapEvidence && !isJourney && !trusted) {
+      return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'no-user-gesture');
+    }
 
     // Block parasitic cross-origin popups riding on a click to a different
-    // link or empty page whitespace even if their ad domain is unblocked yet.
-    final cleanTapped = lastTappedHref?.trim() ?? '';
-    if (cleanTapped.isNotEmpty) {
-      final matchesTapped = cleanTapped == trimmed || isSameSite(cleanTapped, trimmed);
-      if (!matchesTapped && !sameSiteOrMirror && !isJourney) {
-        return const CreateWindowDecision(
-          CreateWindowActionKind.deny,
-          reason: 'unmatched-popup-hijack',
-        );
-      }
-    } else if (lastTapWasLink == false &&
+    // link even if their ad domain is unblocked yet. Non-link taps are allowed:
+    // legitimate buttons and form submissions open cross-site windows.
+    if (cleanTapped.isNotEmpty &&
+        !matchesTapped &&
         !sameSiteOrMirror &&
         !isJourney &&
-        !isTrustedHost(trimmed)) {
+        !trusted) {
       return const CreateWindowDecision(
         CreateWindowActionKind.deny,
-        reason: 'cross-site-click-popup',
+        reason: 'unmatched-popup-hijack',
       );
     }
 
@@ -432,8 +458,16 @@ class BrowserNavigationPolicy {
   ///   that same click (the exact dual-action popup hijack pattern).
   /// - Blocks `location.replace` / `location.assign` / `window.open` only when
   ///   the target **hostname** matches a known spam/popup network.
-  static String buildNavigationGuardScript() => '''
+  static String buildNavigationGuardScript({
+    bool blockPopups = true,
+    bool blockTabnabbing = true,
+    bool blockClickjacking = true,
+  }) =>
+      '''
 (function(){
+  var MAKAW_BLOCK_POPUPS = $blockPopups;
+  var MAKAW_BLOCK_TABNABBING = $blockTabnabbing;
+  var MAKAW_BLOCK_CLICKJACKING = $blockClickjacking;
   try {
     var locHost = (window.location.hostname || '').toLowerCase();
     var whitelist = ['google.com','accounts.google.com','consent.google.com',
@@ -475,6 +509,20 @@ class BrowserNavigationPolicy {
       return false;
     }
 
+    function _sameSiteHost(a, b) {
+      if (!a || !b) return false;
+      return a === b || a.endsWith('.' + b) || b.endsWith('.' + a);
+    }
+
+    function _isControlTarget(target) {
+      try {
+        return !!(target && target.closest &&
+          target.closest('button, input[type="submit"], input[type="button"], [role="button"], form'));
+      } catch(e) {
+        return false;
+      }
+    }
+
     // Passive tap observer: records the user's actual tap target so parasitic
     // cross-origin popups (window.open / detached target=_blank / onCreateWindow)
     // can be rejected without blocking or delaying real same-tab navigations.
@@ -483,9 +531,10 @@ class BrowserNavigationPolicy {
     function _recordUserTap(e) {
       try {
         var el = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        var control = _isControlTarget(e.target);
         if (!el) {
           _lastSameTabClick = null;
-          _lastUserTap = { ts: Date.now(), href: '', host: '', isLink: false };
+          _lastUserTap = { ts: Date.now(), href: '', host: '', isLink: false, control: control };
           window.__makawLastTap = _lastUserTap;
           return;
         }
@@ -500,12 +549,15 @@ class BrowserNavigationPolicy {
           ts: Date.now(),
           href: absHref,
           host: linkHost,
-          isLink: isNavigable
+          isLink: isNavigable,
+          control: control
         };
         window.__makawLastTap = _lastUserTap;
         if (isNavigable && (!tgt || tgt === '_self')) {
           _lastSameTabClick = { ts: Date.now(), href: absHref };
-          _scheduleSuppressedNavCheck(e, absHref, el);
+          if (MAKAW_BLOCK_POPUPS || MAKAW_BLOCK_TABNABBING) {
+            _scheduleSuppressedNavCheck(e, absHref, el);
+          }
         } else {
           _lastSameTabClick = null;
         }
@@ -608,25 +660,33 @@ class BrowserNavigationPolicy {
         _completeSuppressedNav(sameTabHref);
         return null;
       }
+      if (!MAKAW_BLOCK_POPUPS && !MAKAW_BLOCK_TABNABBING) {
+        return origOpen(url, target, features);
+      }
       var resolved = '';
       try { resolved = url ? new URL(url, window.location.href).href : ''; } catch(err) {}
       var openHost = resolved ? _extractHost(resolved) : '';
       var curHost = (window.location.hostname || '').toLowerCase();
-      if (_lastSameTabClick && (Date.now() - _lastSameTabClick.ts) < 400) {
+      if (MAKAW_BLOCK_POPUPS &&
+          _lastSameTabClick && (Date.now() - _lastSameTabClick.ts) < 400) {
         if (!resolved || resolved === 'about:blank' || resolved !== _lastSameTabClick.href) {
           _notifyPopup(resolved);
           _completeSuppressedNav(sameTabHref);
           return null;
         }
       }
-      if (_lastUserTap && (Date.now() - _lastUserTap.ts) < 900) {
-        if (!_lastUserTap.isLink && openHost && openHost !== curHost) {
+      if (MAKAW_BLOCK_POPUPS && _lastUserTap && (Date.now() - _lastUserTap.ts) < 900) {
+        // A visible button, submit control, or form action is an intentional
+        // Register/Apply/Continue popup, not a clickjacked link.
+        if (!_lastUserTap.isLink && !_lastUserTap.control && openHost &&
+            !_sameSiteHost(openHost, curHost)) {
           _notifyPopup(resolved);
           return null;
         }
         if (_lastUserTap.isLink && _lastUserTap.href && resolved &&
             resolved !== _lastUserTap.href && openHost &&
-            openHost !== _lastUserTap.host && openHost !== curHost) {
+            !_sameSiteHost(openHost, _lastUserTap.host) &&
+            !_sameSiteHost(openHost, curHost)) {
           _notifyPopup(resolved);
           _completeSuppressedNav(sameTabHref);
           return null;
@@ -640,20 +700,22 @@ class BrowserNavigationPolicy {
     };
 
     // Guard synthetic detached <a target="_blank">.click() popunders.
-    var origAnchorClick = HTMLAnchorElement.prototype.click;
-    HTMLAnchorElement.prototype.click = function() {
-      try {
-        var tgt = (this.getAttribute('target') || '').toLowerCase();
-        var href = this.href || '';
-        var h = _extractHost(href);
-        var curH = (window.location.hostname || '').toLowerCase();
-        if (_isBadRedirectHost(href) || (tgt === '_blank' && !this.isConnected && h && h !== curH)) {
-          _notifyPopup(href);
-          return;
-        }
-      } catch(e) {}
-      return origAnchorClick.apply(this, arguments);
-    };
+    if (MAKAW_BLOCK_TABNABBING) {
+      var origAnchorClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function() {
+        try {
+          var tgt = (this.getAttribute('target') || '').toLowerCase();
+          var href = this.href || '';
+          var h = _extractHost(href);
+          var curH = (window.location.hostname || '').toLowerCase();
+          if (_isBadRedirectHost(href) || (tgt === '_blank' && !this.isConnected && h && !_sameSiteHost(h, curH))) {
+            _notifyPopup(href);
+            return;
+          }
+        } catch(e) {}
+        return origAnchorClick.apply(this, arguments);
+      };
+    }
 
     // Neutralize invisible full-screen clickjack overlays, cross-origin iframe
     // blockers, and max-z-index injected overlays without touching real dialogs,
@@ -739,25 +801,27 @@ class BrowserNavigationPolicy {
       }, 60);
     }
 
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', function() {
-        removeClickjackOverlays();
+    if (MAKAW_BLOCK_CLICKJACKING) {
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() {
+          removeClickjackOverlays();
+          try {
+            if (document.body && typeof MutationObserver !== 'undefined') {
+              new MutationObserver(_scheduleSweep).observe(document.body, { childList: true });
+            }
+          } catch(e) {}
+        });
+      } else {
+        setTimeout(removeClickjackOverlays, 250);
         try {
           if (document.body && typeof MutationObserver !== 'undefined') {
             new MutationObserver(_scheduleSweep).observe(document.body, { childList: true });
           }
         } catch(e) {}
-      });
-    } else {
-      setTimeout(removeClickjackOverlays, 250);
-      try {
-        if (document.body && typeof MutationObserver !== 'undefined') {
-          new MutationObserver(_scheduleSweep).observe(document.body, { childList: true });
-        }
-      } catch(e) {}
+      }
+      if (window._makawTapjackTimer) clearInterval(window._makawTapjackTimer);
+      window._makawTapjackTimer = setInterval(removeClickjackOverlays, 6000);
     }
-    if (window._makawTapjackTimer) clearInterval(window._makawTapjackTimer);
-    window._makawTapjackTimer = setInterval(removeClickjackOverlays, 6000);
   } catch(e) {}
 })();
 ''';
