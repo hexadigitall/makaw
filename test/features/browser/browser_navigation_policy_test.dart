@@ -267,6 +267,10 @@ void main() {
       expect(hijackMismatch.action, CreateWindowActionKind.deny);
       expect(hijackMismatch.reason, 'unmatched-popup-hijack');
 
+      // Android often reports a gesture without the page-side tap observer
+      // (site shield off, trusted host, or scripted window.open). Route the
+      // window into the active tab instead of turning the request into a dead
+      // popup; known spam hosts are still denied above.
       final whitespacePopup = BrowserNavigationPolicy.decideCreateWindow(
         targetUrl: 'https://unknown-rotating-promo.example/offer',
         currentUrl: 'https://news.example.org/article',
@@ -275,10 +279,34 @@ void main() {
         contentBlocked: false,
         adBlocked: false,
         lastTappedHref: null,
-        lastTapWasLink: false,
+        lastTapWasLink: null,
       );
-      expect(whitespacePopup.action, CreateWindowActionKind.deny);
-      expect(whitespacePopup.reason, 'cross-site-click-popup');
+      expect(whitespacePopup.action, CreateWindowActionKind.loadInCurrentTab);
+
+      // Android may omit the gesture bit entirely for a real tapped link.
+      final missingGestureWithTap = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'https://github.com/owner/repo',
+        currentUrl: 'https://github.com/',
+        inFront: true,
+        hasGesture: null,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: 'https://github.com/owner/repo',
+        lastTapWasLink: true,
+      );
+      expect(missingGestureWithTap.action, CreateWindowActionKind.loadInCurrentTab);
+
+      final popupBlockingDisabled = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'https://unknown-rotating-promo.example/offer',
+        currentUrl: 'https://news.example.org/article',
+        inFront: true,
+        hasGesture: false,
+        contentBlocked: false,
+        adBlocked: false,
+        popupBlockingEnabled: false,
+      );
+      expect(popupBlockingDisabled.action, CreateWindowActionKind.loadInCurrentTab);
+      expect(popupBlockingDisabled.reason, 'popup-blocking-disabled');
 
       final blank = BrowserNavigationPolicy.decideCreateWindow(
         targetUrl: 'about:blank',

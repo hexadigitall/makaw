@@ -3669,7 +3669,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     c.setSettings(settings: InAppWebViewSettings(
       userAgent: enable ? _desktopUA : _stealthUA,
       javaScriptEnabled: true,
-      javaScriptCanOpenWindowsAutomatically: false,
+      javaScriptCanOpenWindowsAutomatically: true,
       supportMultipleWindows: true,
       transparentBackground: false,
       mediaPlaybackRequiresUserGesture: false,
@@ -7426,10 +7426,8 @@ TappableIcon(
                   _buildToggleTile(setDlgState, cb, 'Block Notification Spam', cb.blockNotifications, (v) => toggleBlocker(() => cb.blockNotifications = v)),
                   _buildToggleTile(setDlgState, cb, 'Tabnabbing Protection', cb.blockTabnabbing, (v) => toggleBlocker(() => cb.blockTabnabbing = v)),
                   _buildToggleTile(setDlgState, cb, 'Clickjacking Protection', cb.blockClickjacking, (v) => toggleBlocker(() => cb.blockClickjacking = v)),
-                  _buildToggleTile(setDlgState, cb, 'History Hijack Protection', cb.blockHistoryHijack, (v) => toggleBlocker(() => cb.blockHistoryHijack = v)),
                   _buildToggleTile(setDlgState, cb, 'Sticky Video Blocker', cb.blockStickyVideos, (v) => toggleBlocker(() => cb.blockStickyVideos = v)),
                   _buildToggleTile(setDlgState, cb, 'Drive-by Download Protection', cb.blockDriveByDownloads, (v) => toggleBlocker(() => cb.blockDriveByDownloads = v)),
-                  _buildToggleTile(setDlgState, cb, 'CLS Prevention', cb.preventCls, (v) => toggleBlocker(() => cb.preventCls = v)),
                   _buildToggleTile(setDlgState, cb, 'Typosquatting Protection', cb.protectTyposquatting, (v) => toggleBlocker(() => cb.protectTyposquatting = v)),
                   const SizedBox(height: 8),
                   Text('Changes take effect on next page load', style: TextStyle(color: mutedColor, fontSize: 11)),
@@ -7957,7 +7955,11 @@ TappableIcon(
       BrowserNavigationPolicy.isTrustedHost(url);
 
   String _antiTapjackScript() =>
-      BrowserNavigationPolicy.buildNavigationGuardScript();
+      BrowserNavigationPolicy.buildNavigationGuardScript(
+        blockPopups: _contentBlocker.blockPopups,
+        blockTabnabbing: _contentBlocker.blockTabnabbing,
+        blockClickjacking: _contentBlocker.blockClickjacking,
+      );
 
   Widget _buildTabWebView(TabMount<InAppWebViewController> view) {
     final tab = view.tab;
@@ -7969,7 +7971,7 @@ TappableIcon(
     final settings = InAppWebViewSettings(
       userAgent: isDesktop ? _desktopUA : _stealthUA,
       javaScriptEnabled: true,
-      javaScriptCanOpenWindowsAutomatically: false,
+      javaScriptCanOpenWindowsAutomatically: true,
       supportMultipleWindows: true,
       transparentBackground: false,
       mediaPlaybackRequiresUserGesture: false,
@@ -8080,12 +8082,13 @@ TappableIcon(
           targetUrl: targetUrl,
           currentUrl: currentUrl,
           inFront: inFront(),
-          hasGesture: request.hasGesture ?? false,
+          hasGesture: request.hasGesture,
           contentBlocked: shieldForPage && _contentBlocker.shouldBlockUrl(targetUrl),
           adBlocked: shieldForPage && _adBlocker.isBlocked(targetUrl),
           shouldPerformDownload: request.shouldPerformDownload ?? false,
           lastTappedHref: lastTappedHref,
           lastTapWasLink: lastTapWasLink,
+          popupBlockingEnabled: _contentBlocker.blockPopups,
         );
         switch (decision.action) {
           case CreateWindowActionKind.deny:
@@ -8434,8 +8437,9 @@ TappableIcon(
           }
         }
         final cbScript = _contentBlocker.fullUserScript;
+        final shieldEnabledForPage = _contentBlocker.isShieldEnabledForUrl(urlStr);
         final urlLower = urlStr.toLowerCase();
-        final skipBlocker = !_contentBlocker.isShieldEnabledForUrl(urlStr) ||
+        final skipBlocker = !shieldEnabledForPage ||
             _isTrustedSite(urlStr) ||
             urlLower.contains('accounts.google') ||
             urlLower.contains('consent.google') ||
@@ -8456,7 +8460,9 @@ TappableIcon(
               .evaluateJavascript(source: _checkedScript('blocker', cbScript))
               .catchError((_) {});
         }
-        _injectNavigationGuardScript(ctrl);
+        if (shieldEnabledForPage) {
+          _injectNavigationGuardScript(ctrl);
+        }
         _injectFilePickerScript(ctrl);
         if (!skipBlocker) {
           _injectMediaSnifferScript(ctrl);
@@ -8468,6 +8474,44 @@ TappableIcon(
         if (!inFront()) return;
         final fileUrl = downloadStartRequest.url.toString();
         String filename = downloadStartRequest.suggestedFilename ?? '';
+        final downloadName = filename.isNotEmpty ? filename : fileUrl;
+        if (_contentBlocker.blockDriveByDownloads &&
+            _contentBlocker.isShieldEnabledForUrl(tab.url) &&
+            _contentBlocker.isDangerousDownload(downloadName) &&
+            !BrowserNavigationPolicy.isSafeDownloadContext(tab.url, fileUrl)) {
+          if (!mounted) return;
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (ctx) {
+              final c = MakawColors.of(ctx);
+              return AlertDialog(
+                backgroundColor: c.popupBg,
+                title: Text('Suspicious download',
+                    style: TextStyle(color: c.textPrimary, fontWeight: FontWeight.bold)),
+                content: Text(
+                  'This page is trying to download an executable file:\n\n$downloadName\n\n'
+                  'Only continue if you trust this site.',
+                  style: TextStyle(color: c.textMuted, fontSize: 14),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: Text('Cancel', style: TextStyle(color: c.textMuted)),
+                  ),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF14B8A6),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: const Text('Download anyway'),
+                  ),
+                ],
+              );
+            },
+          );
+          if (proceed != true || !inFront()) return;
+        }
         String? linkText;
         String? jsTitleHint;
         try {

@@ -184,6 +184,12 @@ class ContentBlockerService {
     if (blockAnnoyances) {
       buf.writeln(_annoyanceFilters());
     }
+    if (blockNotifications) {
+      buf.writeln(_notificationFilters());
+    }
+    if (blockStickyVideos) {
+      buf.writeln(_stickyVideoFilters());
+    }
     buf.writeln(_commonBlockLogic());
     if (devTools) {
       buf.writeln(_devToolsHelpers());
@@ -242,7 +248,7 @@ class ContentBlockerService {
     if (blockTrackers && _isTracker(host, hostAndPath)) return true;
     if (blockMalware && _isMalware(host, pathAndQuery)) return true;
     if (blockPhishing && _isPhishing(host)) return true;
-    if (blockTypoSquatting && _isTypoSquat(host)) return true;
+    if (protectTyposquatting && _isTypoSquat(host)) return true;
     return false;
   }
 
@@ -465,6 +471,68 @@ class ContentBlockerService {
 ''';
   }
 
+  String _notificationFilters() {
+    return '''
+(function(){
+  try {
+    if (window.Notification && typeof Notification.requestPermission === 'function') {
+      Notification.requestPermission = function(cb) {
+        try { if (typeof cb === 'function') cb('denied'); } catch(e) {}
+        return Promise.resolve('denied');
+      };
+    }
+    if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+      var origQuery = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = function(desc) {
+        if (desc && desc.name === 'notifications') {
+          return Promise.resolve({ state: 'denied', onchange: null });
+        }
+        return origQuery(desc);
+      };
+    }
+  } catch(e) {}
+})();
+''';
+  }
+
+  String _stickyVideoFilters() {
+    return '''
+(function(){
+  function unstick() {
+    try {
+      var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+      var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      document.querySelectorAll('video').forEach(function(v) {
+        var el = v.parentElement;
+        var depth = 0;
+        while (el && el !== document.body && depth < 4) {
+          var style = window.getComputedStyle(el);
+          if (style.position === 'fixed') {
+            var rect = el.getBoundingClientRect();
+            var covers = (vw > 0 && rect.width >= vw * 0.3) || (vh > 0 && rect.height >= vh * 0.3);
+            if (covers) {
+              el.style.setProperty('position', 'static', 'important');
+              el.style.setProperty('inset', 'auto', 'important');
+              el.style.setProperty('z-index', 'auto', 'important');
+            }
+          }
+          el = el.parentElement;
+          depth++;
+        }
+      });
+    } catch(e) {}
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', unstick);
+  } else {
+    unstick();
+  }
+  if (window._makawStickyTimer) clearInterval(window._makawStickyTimer);
+  window._makawStickyTimer = setInterval(unstick, 3000);
+})();
+''';
+  }
+
   String _commonBlockLogic() {
     return '''
 (function(){
@@ -556,6 +624,19 @@ iframe[src*="analytics"],
 
   bool shouldBlockUrl(String url) {
     return shouldBlock(url);
+  }
+
+  static const _dangerousDownloadExtensions = <String>{
+    '.apk', '.apks', '.xapk', '.exe', '.msi', '.bat', '.cmd', '.ps1',
+    '.vbs', '.scr', '.jar', '.dmg', '.pkg', '.deb', '.rpm', '.iso',
+  };
+
+  bool isDangerousDownload(String urlOrFilename) {
+    final lower = urlOrFilename.toLowerCase().split('?').first;
+    for (final ext in _dangerousDownloadExtensions) {
+      if (lower.endsWith(ext)) return true;
+    }
+    return false;
   }
 
   String get fullUserScript {
