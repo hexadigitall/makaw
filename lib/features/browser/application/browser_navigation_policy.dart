@@ -517,7 +517,7 @@ class BrowserNavigationPolicy {
     function _isControlTarget(target) {
       try {
         return !!(target && target.closest &&
-          target.closest('button, input[type="submit"], input[type="button"], [role="button"], form'));
+          target.closest('button, input[type="submit"], input[type="button"], [role="button"], a[onclick], form'));
       } catch(e) {
         return false;
       }
@@ -540,6 +540,13 @@ class BrowserNavigationPolicy {
         }
         var rawHref = (el.getAttribute('href') || '').trim();
         var tgt = (el.getAttribute('target') || '').trim().toLowerCase();
+        // Anchor-as-button ("Register Now" style): a javascript: href or an
+        // onclick handler is a deliberate control action, not a plain link.
+        // Its window.open must reach the native policy, never be squashed here.
+        if (!control && (el.hasAttribute('onclick') ||
+            rawHref.toLowerCase().indexOf('javascript:') === 0)) {
+          control = true;
+        }
         var isNavigable = rawHref.length > 0 &&
             rawHref.charAt(0) !== '#' &&
             rawHref.toLowerCase().indexOf('javascript:') !== 0;
@@ -630,12 +637,28 @@ class BrowserNavigationPolicy {
     var origAssign = window.location.assign.bind(window.location);
     window.location.replace = function(url) {
       if (_isBadRedirectHost(url)) return;
+      // Tabnabbing: a hidden tab must never navigate itself (phishing swap).
+      if (MAKAW_BLOCK_TABNABBING && document.hidden) { _notifyPopup(url); return; }
       origReplace(url);
     };
     window.location.assign = function(url) {
       if (_isBadRedirectHost(url)) return;
+      if (MAKAW_BLOCK_TABNABBING && document.hidden) { _notifyPopup(url); return; }
       origAssign(url);
     };
+    if (MAKAW_BLOCK_TABNABBING && window.history &&
+        window.history.pushState && window.history.replaceState) {
+      var origPushState = window.history.pushState.bind(window.history);
+      var origReplaceState = window.history.replaceState.bind(window.history);
+      window.history.pushState = function(state, title, url) {
+        if (document.hidden) { _notifyPopup(url || ''); return; }
+        return origPushState(state, title, url);
+      };
+      window.history.replaceState = function(state, title, url) {
+        if (document.hidden) { _notifyPopup(url || ''); return; }
+        return origReplaceState(state, title, url);
+      };
+    }
 
     function _notifyPopup(url) {
       _lastInterferenceTs = Date.now();

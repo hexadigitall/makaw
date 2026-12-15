@@ -386,6 +386,13 @@ void main() {
       expect(mainSrc, contains('_injectNavigationGuardScript(ctrl)'));
       expect(mainSrc, contains('_injectNavigationGuardScript(InAppWebViewController'));
       expect(mainSrc, isNot(contains("UserScript(source: _checkedScript('anti-tapjack'")));
+      // Round-2: anchor-as-button register controls, tabnabbing guard,
+      // bookmark-backed suggestions, and password-focus surfacing.
+      expect(script, contains('a[onclick]'));
+      expect(script, contains('document.hidden'));
+      expect(mainSrc, contains('_fetchBookmarkSuggestions'));
+      expect(mainSrc, contains('passwordFormFocus'));
+      expect(mainSrc, contains('_injectPasswordFocusWatcher'));
     });
 
     test('navigation guard script uses passive observation without capture-phase click blocking or site hacks', () {

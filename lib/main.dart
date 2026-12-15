@@ -1131,6 +1131,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   bool _homeInitialized = false;
   bool _typeViewFromHome = false;
   DateTime? _lastPopupToast;
+  DateTime? _lastPasswordPromptAt;
   late final TextEditingController _urlController;
   late final TextEditingController _searchController;
 
@@ -1143,6 +1144,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   List<FileRecent> _homeRecentFiles = [];
   List<String> _searchSuggestions = [];
   List<SuggestionItem> _suggestions = [];
+  List<(String, String)> _bookmarkSuggestions = [];
   bool _ignoreUrlChanges = false;
   Timer? _suggestDebounce;
 
@@ -7737,12 +7739,13 @@ TappableIcon(
     final results = SuggestionEngine.rank(
       query: text,
       history: _browserHistory,
-      shortcuts: _shortcuts,
+      shortcuts: [..._shortcuts, ..._bookmarkSuggestions],
       searchSuggestions: _searchSuggestions,
       isIncognito: _isIncognitoActive,
     );
     setState(() => _suggestions = results);
     _fetchSearchSuggestions(text);
+    _fetchBookmarkSuggestions(text);
   }
 
   void _fetchSearchSuggestions(String query) {
@@ -7769,7 +7772,7 @@ TappableIcon(
             final ranked = SuggestionEngine.rank(
               query: text,
               history: _browserHistory,
-              shortcuts: _shortcuts,
+              shortcuts: [..._shortcuts, ..._bookmarkSuggestions],
               searchSuggestions: suggestions,
               isIncognito: _isIncognitoActive,
             );
@@ -7778,6 +7781,32 @@ TappableIcon(
         }
       } catch (_) {}
     });
+  }
+
+  /// Merges imported/saved bookmarks (BookmarkService) into address-bar
+  /// suggestions. Regular profile only; debounced by [_suggestDebounce]
+  /// sibling call from [_onUrlChanged] and re-ranked on arrival.
+  Future<void> _fetchBookmarkSuggestions(String query) async {
+    if (_isIncognitoActive || query.trim().length < 2) return;
+    try {
+      final found = await BookmarkService.search(query.trim(), limit: 8);
+      if (!mounted || _isIncognitoActive) return;
+      if (_urlController.text.trim() != query) return;
+      setState(() {
+        _bookmarkSuggestions = [
+          for (final b in found) (b.title.isNotEmpty ? b.title : b.url, b.url),
+        ];
+      });
+      final text = _urlController.text.trim();
+      if (text.isEmpty) return;
+      setState(() => _suggestions = SuggestionEngine.rank(
+            query: text,
+            history: _browserHistory,
+            shortcuts: [..._shortcuts, ..._bookmarkSuggestions],
+            searchSuggestions: _searchSuggestions,
+            isIncognito: _isIncognitoActive,
+          ));
+    } catch (_) {}
   }
 
   // ─── Browsing View ─────────────────────────────────────────────────────────
@@ -8264,6 +8293,33 @@ TappableIcon(
           }
           _showToast(label);
         });
+        ctrl.addJavaScriptHandler(handlerName: 'passwordFormFocus', callback: (args) async {
+          if (!inFront() || !mounted) return;
+          final url = tab.url;
+          if (!PasswordFillPolicy.isEligibleHttpsOrigin(url)) return;
+          if (passwordService.isLocked) return;
+          try {
+            final matches = await passwordService.getForVerifiedHttpsOrigin(url);
+            if (matches.isEmpty || !mounted || !inFront()) return;
+            final now = DateTime.now();
+            if (_lastPasswordPromptAt != null &&
+                now.difference(_lastPasswordPromptAt!) < const Duration(seconds: 20)) return;
+            _lastPasswordPromptAt = now;
+            final host = PasswordFillPolicy.canonicalOriginHost(url) ?? url;
+            final messenger = ScaffoldMessenger.maybeOf(context);
+            if (messenger == null) return;
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text('Saved password available for $host'),
+                duration: const Duration(seconds: 8),
+                action: SnackBarAction(
+                  label: 'Fill',
+                  onPressed: () => _showOriginPasswordSheet(),
+                ),
+              ),
+            );
+          } catch (_) {}
+        });
         ctrl.addJavaScriptHandler(handlerName: 'popUnderDetected', callback: (args) {
           if (!inFront()) return;
           _showToast('Pop-under attempt detected and blocked');
@@ -8462,6 +8518,7 @@ TappableIcon(
         }
         if (shieldEnabledForPage) {
           _injectNavigationGuardScript(ctrl);
+          _injectPasswordFocusWatcher(ctrl);
         }
         _injectFilePickerScript(ctrl);
         if (!skipBlocker) {
@@ -8846,6 +8903,33 @@ TappableIcon(
     c
         .evaluateJavascript(
             source: _checkedScript('anti-tapjack', _antiTapjackScript()))
+        .catchError((_) {});
+  }
+
+  /// Passive password-form focus watcher: notifies Dart (throttled in-page)
+  /// when a password field gains focus so a user-tap Fill offer can surface.
+  /// Never fills anything by itself (PV1: user-initiated only).
+  void _injectPasswordFocusWatcher(InAppWebViewController c) {
+    c
+        .evaluateJavascript(source: _checkedScript('password-focus', '''
+(function() {
+  if (window._makawPwFocus) return;
+  window._makawPwFocus = true;
+  var _last = 0;
+  document.addEventListener('focusin', function(e) {
+    try {
+      var t = e.target;
+      if (!t || (t.getAttribute && t.getAttribute('type') || '').toLowerCase() !== 'password') return;
+      var now = Date.now();
+      if (now - _last < 3000) return;
+      _last = now;
+      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+        window.flutter_inappwebview.callHandler('passwordFormFocus', '');
+      }
+    } catch(err) {}
+  }, true);
+})();
+'''))
         .catchError((_) {});
   }
 
