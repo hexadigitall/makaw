@@ -720,7 +720,11 @@ class MusicAddMusicPage extends StatefulWidget {
 }
 
 class _MusicAddMusicPageState extends State<MusicAddMusicPage> {
-  final Set<int> _selectedIds = {};
+
+  /// Staged playlist membership: starts as the playlist's current songs and
+  /// every row can be checked/unchecked freely. Applying on Done adds new
+  /// picks and removes deselected existing tracks in one commit.
+  late final Set<int> _workingIds;
   final TextEditingController _searchCtrl = TextEditingController();
   String _search = '';
 
@@ -729,7 +733,20 @@ class _MusicAddMusicPageState extends State<MusicAddMusicPage> {
   @override
   void initState() {
     super.initState();
+    _workingIds = s.getPlaylistSongIds(widget.playlistName).toSet();
     _searchCtrl.addListener(() => setState(() => _search = _searchCtrl.text.toLowerCase()));
+  }
+
+  bool get _hasPendingChanges {
+    final existing = _existingIds.toSet();
+    return _workingIds.length != existing.length ||
+        !_workingIds.containsAll(existing);
+  }
+
+  void _toggleWorking(int id) {
+    setState(() {
+      if (!_workingIds.remove(id)) _workingIds.add(id);
+    });
   }
 
   @override
@@ -749,25 +766,29 @@ class _MusicAddMusicPageState extends State<MusicAddMusicPage> {
 
   List<int> get _existingIds => s.getPlaylistSongIds(widget.playlistName);
   bool get _allSelected {
-    final available = _allSongs.where((s) => !_existingIds.contains(s.id)).toList();
-    return available.isNotEmpty && available.every((s) => _selectedIds.contains(s.id));
+    final songs = _allSongs;
+    return songs.isNotEmpty && songs.every((s) => _workingIds.contains(s.id));
   }
 
   void _toggleSelectAll() {
     setState(() {
       if (_allSelected) {
-        _selectedIds.clear();
+        _workingIds.clear();
       } else {
-        final available = _allSongs.where((s) => !_existingIds.contains(s.id)).toList();
-        _selectedIds.addAll(available.map((s) => s.id));
+        _workingIds.addAll(_allSongs.map((s) => s.id));
       }
     });
   }
 
   void _accept() {
-    final ids = _selectedIds.where((id) => !_existingIds.contains(id)).toList();
-    if (ids.isNotEmpty) {
-      s.addSongsToPlaylist(widget.playlistName, ids);
+    final existing = _existingIds.toSet();
+    final adds = _workingIds.difference(existing).toList();
+    final removes = existing.difference(_workingIds).toList();
+    if (adds.isNotEmpty) {
+      s.addSongsToPlaylist(widget.playlistName, adds);
+    }
+    if (removes.isNotEmpty) {
+      s.removeSongsFromPlaylist(widget.playlistName, removes);
     }
     Navigator.pop(context, true);
   }
@@ -791,7 +812,7 @@ class _MusicAddMusicPageState extends State<MusicAddMusicPage> {
                     onPressed: () => Navigator.pop(context, false),
                   ),
                   Expanded(
-                    child: Text('${_selectedIds.length} Selected',
+                    child: Text('${_workingIds.length} in playlist',
                       style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.w500),
                     ),
                   ),
@@ -827,7 +848,7 @@ class _MusicAddMusicPageState extends State<MusicAddMusicPage> {
                   ),
                   IconButton(
                     icon: Icon(Icons.check, color: c.accent, size: 22),
-                    onPressed: _selectedIds.isNotEmpty ? _accept : null,
+                    onPressed: _hasPendingChanges ? _accept : null,
                   ),
                 ],
               ),
@@ -887,36 +908,36 @@ class _MusicAddMusicPageState extends State<MusicAddMusicPage> {
                       itemCount: songs.length,
                       itemBuilder: (_, i) {
                         final song = songs[i];
-                        final alreadyAdded = _existingIds.contains(song.id);
-                        final isSel = _selectedIds.contains(song.id);
+                        final wasExisting = _existingIds.contains(song.id);
+                        final isMember = _workingIds.contains(song.id);
+                        final pendingRemoval = wasExisting && !isMember;
 
-                        return Container(
-                          color: isSel ? c.surfaceAlt : Colors.transparent,
+                        return Material(
+                          color: isMember ? c.surfaceAlt : Colors.transparent,
                           child: ListTile(
                             leading: Checkbox(
-                              value: isSel || alreadyAdded,
-                              onChanged: alreadyAdded ? null : (v) {
-                                setState(() {
-                                  if (v == true) _selectedIds.add(song.id);
-                                  else _selectedIds.remove(song.id);
-                                });
-                              },
+                              value: isMember,
+                              onChanged: (v) => _toggleWorking(song.id),
                               activeColor: c.accent,
                               checkColor: Colors.white,
                             ),
                             title: Text(song.displayTitle,
                               style: TextStyle(
-                                color: alreadyAdded ? c.textMuted : c.textPrimary,
+                                color: isMember ? c.textMuted : c.textPrimary,
                                 fontSize: 14,
+                                decoration: pendingRemoval
+                                    ? TextDecoration.lineThrough
+                                    : TextDecoration.none,
                               ),
                               overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text('${song.displayArtist}  \u2022  ${Duration(milliseconds: song.duration).inMinutes}:${(Duration(milliseconds: song.duration).inSeconds % 60).toString().padLeft(2, '0')}',
                               style: TextStyle(color: c.textMuted, fontSize: 12),
                             ),
-                            trailing: alreadyAdded
+                            trailing: isMember
                                 ? Icon(Icons.check, color: c.textMuted, size: 18)
                                 : null,
+                            onTap: () => _toggleWorking(song.id),
                           ),
                         );
                       },
