@@ -163,7 +163,7 @@ void main() {
   });
 
   group('PV1 — Origin-bound HTTPS Password Fill Policy & Service', () {
-    test('PasswordFillPolicy enforces exact HTTPS origin match and rejects HTTP & domain spoofs', () {
+    test('PasswordFillPolicy matches verified HTTPS sites and rejects domain spoofs', () {
       expect(PasswordFillPolicy.isEligibleHttpsOrigin('https://github.com/login'), isTrue);
       expect(PasswordFillPolicy.isEligibleHttpsOrigin('http://github.com/login'), isFalse);
       expect(PasswordFillPolicy.isEligibleHttpsOrigin('file:///tmp/login.html'), isFalse);
@@ -193,11 +193,54 @@ void main() {
         ),
         isFalse,
       );
+      // Same registrable site (root credential offered on a first-party
+      // subdomain such as a university portal or auth host) matches; the
+      // picker labels the saved host and the user still taps to fill.
       expect(
         PasswordFillPolicy.matchesVerifiedOrigin(
           entryUrl: 'https://github.com/login',
           entryDomain: 'github.com',
           pageUrl: 'https://gist.github.com/login',
+        ),
+        isTrue,
+      );
+      expect(
+        PasswordFillPolicy.matchesVerifiedOrigin(
+          entryUrl: 'https://uopeople.edu/login',
+          entryDomain: 'uopeople.edu',
+          pageUrl: 'https://my.uopeople.edu/login',
+        ),
+        isTrue,
+      );
+      expect(
+        PasswordFillPolicy.matchesVerifiedOrigin(
+          entryUrl: 'https://google.com/',
+          entryDomain: 'google.com',
+          pageUrl: 'https://accounts.google.com/signin',
+        ),
+        isTrue,
+      );
+      expect(
+        PasswordFillPolicy.matchesVerifiedOrigin(
+          entryUrl: 'http://example.com:8443/login',
+          entryDomain: 'example.com:8443',
+          pageUrl: 'https://example.com/login',
+        ),
+        isTrue,
+      );
+      expect(
+        PasswordFillPolicy.matchesVerifiedOrigin(
+          entryUrl: 'https://github.io/',
+          entryDomain: 'github.io',
+          pageUrl: 'https://evil.github.io/login',
+        ),
+        isFalse,
+      );
+      expect(
+        PasswordFillPolicy.matchesVerifiedOrigin(
+          entryUrl: 'https://example.co.uk/login',
+          entryDomain: 'example.co.uk',
+          pageUrl: 'https://other.co.uk/login',
         ),
         isFalse,
       );
@@ -209,6 +252,8 @@ void main() {
         ),
         isFalse,
       );
+      expect(PasswordFillPolicy.hostsRelated('https://my.uopeople.edu/a', 'https://uopeople.edu/b'), isTrue);
+      expect(PasswordFillPolicy.hostsRelated('https://github.com.evil.com/a', 'https://github.com/b'), isFalse);
     });
 
     test('PasswordFillPolicy.buildUserInitiatedFillScript escapes secrets cleanly without leaking globals', () {
@@ -221,6 +266,16 @@ void main() {
       expect(script, contains(jsonEncode(user)));
       expect(script, contains(jsonEncode(pass)));
       expect(script, contains('(function ()'));
+      expect(script, contains('__makawFindLoginFields'));
+      expect(script, contains('shadowRoot'));
+      expect(script, contains('current-password'));
+      expect(script, contains('foundUsername'));
+      expect(script, contains('filledPassword'));
+
+      final readScript = PasswordFillPolicy.buildReadCurrentLoginScript();
+      expect(readScript, contains('__makawFieldValue'));
+      expect(readScript, contains('hasPassword'));
+      expect(readScript, isNot(contains(jsonEncode(pass))));
     });
 
     test('PasswordService getForVerifiedHttpsOrigin enforces lock & Never Save origin state persists', () async {
@@ -253,6 +308,27 @@ void main() {
         () => svc.getForVerifiedHttpsOrigin('https://github.com/login'),
         throwsA(isA<PasswordVaultLockedException>()),
       );
+    });
+
+    test('PasswordService offers same-site credentials with exact-host entries first', () async {
+      final svc = PasswordService();
+      await svc.setPin('1234');
+      await svc.save('https://uopeople.edu/login', 'root-user', 'root-secret');
+      await svc.save('https://my.uopeople.edu/login', 'portal-user', 'portal-secret');
+      await svc.save('https://other.edu/login', 'other-user', 'other-secret');
+
+      final matches = await svc.getForVerifiedHttpsOrigin('https://my.uopeople.edu/dashboard');
+      expect(matches.map((e) => e.username), ['portal-user', 'root-user']);
+      expect(
+        PasswordFillPolicy.storedHostForEntry(
+          entryUrl: matches.last.url,
+          entryDomain: matches.last.domain,
+        ),
+        'uopeople.edu',
+      );
+
+      final spoofed = await svc.getForVerifiedHttpsOrigin('https://my.uopeople.edu.evil.test/login');
+      expect(spoofed, isEmpty);
     });
   });
 }

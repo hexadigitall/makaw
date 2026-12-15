@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/core/platform/file_exclusion_filter.dart';
+import 'package:makaw/core/services/privacy_gate_service.dart';
 import 'package:makaw/core/storage/file_recents_service.dart';
 import 'package:makaw/features/browser/presentation/providers/download_manager_provider.dart';
 import 'package:makaw/features/browser/presentation/providers/download_service.dart';
@@ -33,6 +34,9 @@ void main() {
 
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
+      // PV3: private tab is privacy-gated; pre-unlock for isolation tests.
+      privacyGateService.markUnlocked();
+      addTearDown(privacyGateService.lockNow);
       rootDir = Directory.systemTemp.createTempSync('makaw_hm0b_');
       publicDir = Directory(p.join(rootDir.path, 'public_downloads'))
         ..createSync();

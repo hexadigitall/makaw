@@ -11,6 +11,7 @@ import 'package:makaw/features/browser/presentation/pages/browser_new_tab_view.d
 import 'package:makaw/features/media/presentation/pages/media_library_page.dart';
 import 'package:makaw/features/portal/presentation/pages/makaw_home_portal_page.dart';
 import 'package:makaw/features/manager/presentation/pages/downloads_page.dart';
+import 'package:makaw/core/services/privacy_gate_service.dart';
 import 'package:makaw/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
@@ -89,6 +90,9 @@ Future<List<String>> _bootApp(WidgetTester tester) async {
   FlutterSecureStorage.setMockInitialValues({});
   MakawHome.debugForceDesktopBrowser = false;
   addTearDown(() => MakawHome.debugForceDesktopBrowser = null);
+  // PV3: incognito entry is privacy-gated; pre-unlock for navigation tests.
+  privacyGateService.markUnlocked();
+  addTearDown(privacyGateService.lockNow);
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(480, 960);
   addTearDown(tester.view.resetDevicePixelRatio);
