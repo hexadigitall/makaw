@@ -15,6 +15,8 @@ import '../../../../core/platform/session_paths.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../../../core/services/privacy_gate_service.dart';
+import '../../../../core/ui/privacy_gate_dialog.dart';
 import '../../application/media_extraction_service.dart';
 import '../../application/online_subtitle_service.dart';
 import '../../application/subtitle_cue_index.dart';
@@ -3551,7 +3553,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   static const _displayModeKey = 'video_library_display_mode';
   static const _browseModeKey = 'video_library_browse_mode';
   static const _sortModeKey = 'video_library_sort_mode';
-  static const _hidePrivateKey = 'video_hide_private_folder';
 
   VideoPlayerService? _boundService;
   VideoPlayerService get _service => _boundService ?? ref.read(videoPlayerServiceProvider) ?? VideoPlayerService();
@@ -3567,8 +3568,6 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   bool _displayModeChanged = false;
   bool _browseModeChanged = false;
   bool _sortModeChanged = false;
-  bool _hidePrivateFolder = false;
-  bool _hidePrivateChanged = false;
   String _sortMode = 'name_az';
   bool _selectMode = false;
   bool _isPullRefreshing = false;
@@ -3661,13 +3660,19 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       durationMsByPath: durMap,
       categoryOverrides: _service.categoryOverrides,
       seriesOverrides: _service.seriesOverrides,
-      includePrivate: !_hidePrivateFolder,
+      // PV3: the Private card is always visible (locked affordance);
+      // access — not visibility — is gated. The old hide-folder toggle
+      // made the folder undiscoverable once enabled.
+      includePrivate: true,
     );
   }
 
   VideoVirtualFolder? _resolveOpenFolder() {
     final id = _openVirtualFolderId;
     if (id == null) return null;
+    // PV3 defense-in-depth: a persisted/stale private-folder id must never
+    // render contents while the gate is locked.
+    if (id == 'smart:private' && !privacyGateService.isUnlocked) return null;
     final mode = _browseMode == _VideoBrowseMode.folders
         ? _VideoBrowseMode.folders
         : _VideoBrowseMode.smart;
@@ -3723,30 +3728,26 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           updated = true;
         }
       }
-      if (!_hidePrivateChanged) {
-        final savedHide = prefs.getBool(_hidePrivateKey);
-        if (savedHide != null && savedHide != _hidePrivateFolder) {
-          _hidePrivateFolder = savedHide;
-          updated = true;
-        }
-      }
+      // PV3: legacy hide-private pref is ignored — the locked Private
+      // card is always shown; gating controls access instead.
       if (updated && mounted) setState(() {});
     } catch (_) {}
   }
 
-  Future<void> _toggleHidePrivateFolder() async {
-    _hidePrivateChanged = true;
-    final next = !_hidePrivateFolder;
+  Future<void> _openVirtualFolder(VideoVirtualFolder f, {bool select = false}) async {
+    // PV3: the Private folder requires privacy-gate authentication.
+    if (f.id == 'smart:private' && !privacyGateService.isUnlocked) {
+      final ok = await showPrivacyGate(context);
+      if (!ok || !mounted) return;
+    }
+    if (!mounted) return;
     setState(() {
-      _hidePrivateFolder = next;
-      if (next && _openVirtualFolderId == 'smart:private') {
-        _openVirtualFolderId = null;
+      _openVirtualFolderId = f.id;
+      if (select) {
+        _selectMode = true;
+        _selectedVideoPaths.clear();
       }
     });
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_hidePrivateKey, next);
-    } catch (_) {}
   }
 
   Future<void> _setDisplayMode(_VideoDisplayMode mode) async {
@@ -4070,17 +4071,9 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               if (v == 'refresh') _service.scanAllVideos(force: true);
               else if (v == 'select') setState(() => _selectMode = true);
               else if (v == 'organize') _showOrganizeMoviesDialog();
-              else if (v == 'toggle_private') unawaited(_toggleHidePrivateFolder());
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'organize', child: ListTile(leading: Icon(Icons.drive_file_move_outlined), title: Text('Organize movies into folders…'))),
-              PopupMenuItem(
-                value: 'toggle_private',
-                child: ListTile(
-                  leading: Icon(_hidePrivateFolder ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                  title: Text(_hidePrivateFolder ? 'Show Private folder' : 'Hide Private folder'),
-                ),
-              ),
               const PopupMenuItem(value: 'select', child: ListTile(leading: Icon(Icons.checklist), title: Text('Select'))),
               const PopupMenuItem(value: 'refresh', child: ListTile(leading: Icon(Icons.refresh), title: Text('Refresh'))),
             ],
@@ -4769,11 +4762,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     } else if (opt == 'clean_watched' && continuity != null) {
                       _confirmCleanWatchedSeries(f.title, continuity);
                     } else if (opt == 'select') {
-                      setState(() {
-                        _openVirtualFolderId = f.id;
-                        _selectMode = true;
-                        _selectedVideoPaths.clear();
-                      });
+                      unawaited(_openVirtualFolder(f, select: true));
                     }
                   },
                   itemBuilder: (_) => [
@@ -4797,7 +4786,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 Icon(Icons.chevron_right_rounded, color: _c.textSubtle),
               ],
             ),
-            onTap: () => setState(() => _openVirtualFolderId = f.id),
+            onTap: () => unawaited(_openVirtualFolder(f)),
             ),
           ),
         );

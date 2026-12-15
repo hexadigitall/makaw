@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../../core/services/privacy_gate_service.dart';
+import '../../../../core/ui/privacy_gate_dialog.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
@@ -11,7 +13,7 @@ import '../../../browser/presentation/providers/download_service.dart';
 import '../../../browser/presentation/widgets/downloads_widget.dart' as feature;
 import '../../../documents/presentation/pages/folders_page.dart';
 
-class DownloadsPage extends ConsumerWidget {
+class DownloadsPage extends ConsumerStatefulWidget {
   final void Function(String filePath)? onOpenFile;
   final void Function(String filePath, {bool isPrivate})? onOpenFileWithPrivacy;
   final bool initialPrivate;
@@ -22,6 +24,68 @@ class DownloadsPage extends ConsumerWidget {
     this.onOpenFileWithPrivacy,
     this.initialPrivate = false,
   });
+
+  @override
+  ConsumerState<DownloadsPage> createState() => _DownloadsPageState();
+}
+
+class _DownloadsPageState extends ConsumerState<DownloadsPage>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final TabController _tabController;
+  bool _gating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final startPrivate =
+        widget.initialPrivate && privacyGateService.isUnlocked;
+    _tabController = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: startPrivate ? 1 : 0,
+    );
+    _tabController.addListener(_onTabChanged);
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.initialPrivate && !startPrivate) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _gatePrivateTab());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _tabController.index == 1 &&
+        !privacyGateService.isUnlocked) {
+      _tabController.animateTo(0);
+    }
+  }
+
+  void _onTabChanged() {
+    if (_tabController.index != 1 ||
+        _gating ||
+        privacyGateService.isUnlocked) {
+      return;
+    }
+    _tabController.animateTo(0);
+    _gatePrivateTab();
+  }
+
+  Future<void> _gatePrivateTab() async {
+    if (_gating || !mounted) return;
+    _gating = true;
+    final ok = await showPrivacyGate(context);
+    _gating = false;
+    if (ok && mounted) {
+      _tabController.animateTo(1);
+    }
+  }
 
   /// Returns an Android DocumentsProvider content URI for the given absolute
   /// filesystem directory path, or null when it can't be represented.
@@ -66,10 +130,10 @@ class DownloadsPage extends ConsumerWidget {
   Future<void> _openDownload(String? savePath, {required bool isPrivate}) async {
     if (savePath == null || savePath.isEmpty) return;
     try {
-      if (onOpenFileWithPrivacy != null) {
-        onOpenFileWithPrivacy!(savePath, isPrivate: isPrivate);
-      } else if (onOpenFile != null) {
-        onOpenFile!(savePath);
+      if (widget.onOpenFileWithPrivacy != null) {
+        widget.onOpenFileWithPrivacy!(savePath, isPrivate: isPrivate);
+      } else if (widget.onOpenFile != null) {
+        widget.onOpenFile!(savePath);
       } else {
         await OpenFilex.open(savePath);
       }
@@ -120,13 +184,10 @@ class DownloadsPage extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final c = MakawColors.of(context);
     final mgr = ref.watch(downloadServiceProvider);
-    return DefaultTabController(
-      length: 2,
-      initialIndex: initialPrivate ? 1 : 0,
-      child: Scaffold(
+    return Scaffold(
         backgroundColor: c.bg,
         appBar: AppBar(
           backgroundColor: c.surface,
@@ -194,6 +255,7 @@ class DownloadsPage extends ConsumerWidget {
               ),
           ],
           bottom: TabBar(
+            controller: _tabController,
             indicatorColor: const Color(0xFFFB923C),
             labelColor: c.textPrimary,
             unselectedLabelColor: c.textMuted,
@@ -213,18 +275,19 @@ class DownloadsPage extends ConsumerWidget {
           ),
         ),
         body: TabBarView(
+          controller: _tabController,
           children: [
             feature.DownloadsWidget(
               isPrivate: false,
               onOpenDownload: (url, filename, savePath) => _openDownload(savePath, isPrivate: false),
               onOpenLocation: (url, filename, savePath) async {
-                if (savePath != null && onOpenFile != null) {
+                if (savePath != null && widget.onOpenFile != null) {
                   final dir = Directory(savePath).parent.path;
                   Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => FoldersPage(
                         initialPath: dir,
-                        openFile: onOpenFile!,
+                        openFile: widget.onOpenFile!,
                       ),
                     ),
                   );
@@ -241,7 +304,6 @@ class DownloadsPage extends ConsumerWidget {
             ),
           ],
         ),
-      ),
     );
   }
 }

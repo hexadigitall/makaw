@@ -55,6 +55,8 @@ import 'core/services/session_restore_state.dart';
 import 'core/ui/floating_update_fab.dart';
 import 'core/ui/makaw_folder_picker.dart';
 import 'core/ui/makaw_toast.dart';
+import 'core/services/privacy_gate_service.dart';
+import 'core/ui/privacy_gate_dialog.dart';
 import 'features/media/application/media_freshness_tracker.dart';
 import 'features/media/data/services/media_store_observer.dart';
 import 'features/media/presentation/pages/video_player_page.dart';
@@ -1531,6 +1533,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       }
     };
     WidgetsBinding.instance.addObserver(this);
+    privacyGateService.start();
     _urlController = TextEditingController();
     _searchController = TextEditingController();
     _urlController.addListener(_onUrlChanged);
@@ -2448,6 +2451,14 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   Future<void> _switchBrowserTab(int id) async {
     final tab = _browserTabs.where((t) => t.id == id).firstOrNull;
     if (tab == null) return;
+    // PV3: resuming/switching into Incognito after the privacy session
+    // expired (or after backgrounding) requires re-authentication.
+    if (tab.incognito &&
+        (id != _activeBrowserTabId || _showHomeScreen) &&
+        !privacyGateService.isUnlocked) {
+      final ok = await showPrivacyGate(context);
+      if (!ok || !mounted) return;
+    }
     if (id == _activeBrowserTabId) {
       if (!tab.isEmpty && _showHomeScreen) {
         setState(() {
@@ -6580,8 +6591,12 @@ TappableIcon(
     _goToMakawHome();
   }
 
-  void _goIncognitoNtp() {
+  Future<void> _goIncognitoNtp() async {
     if (!mounted) return;
+    if (!privacyGateService.isUnlocked) {
+      final ok = await showPrivacyGate(context);
+      if (!ok || !mounted) return;
+    }
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).popUntil((r) => r.isFirst);
     }
