@@ -16,6 +16,7 @@ class MakawHomePortalPage extends StatelessWidget {
   final void Function(String ecosystemId) onOpenEcosystem;
   final VoidCallback onOpenQrScanner;
   final VoidCallback onToggleIncognito;
+  final VoidCallback? onOpenPrivateFolder;
   final VoidCallback onOpenAiAssistant;
   final VoidCallback onOpenSearch;
   final VoidCallback onNewTab;
@@ -36,6 +37,7 @@ class MakawHomePortalPage extends StatelessWidget {
     required this.onOpenEcosystem,
     required this.onOpenQrScanner,
     required this.onToggleIncognito,
+    this.onOpenPrivateFolder,
     required this.onOpenAiAssistant,
     required this.onOpenSearch,
     required this.onNewTab,
@@ -586,6 +588,12 @@ class MakawHomePortalPage extends StatelessWidget {
         icon: Icons.folder_outlined,
         accentColor: isDark ? const Color(0xFF34D399) : const Color(0xFF059669),
         onTap: () => onOpenEcosystem('files'),
+      ),
+      LauncherItem(
+        title: 'Private',
+        icon: Icons.lock_rounded,
+        accentColor: isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED),
+        onTap: onOpenPrivateFolder ?? () => onOpenEcosystem('media'),
       ),
       LauncherItem(
         title: 'History',

@@ -3518,11 +3518,18 @@ class VideoPlayerWidget extends ConsumerStatefulWidget {
   final void Function()? onOpenMusic;
   final void Function()? onHome;
   final void Function(String url)? onOpenInBrowser;
+
+  /// Smart-folder id to open on first frame (e.g. `smart:private` from the
+  /// Home Private tile). Private folders still resolve only while the
+  /// privacy gate is unlocked (see `_resolveOpenFolder`).
+  final String? initialOpenFolderId;
+
   const VideoPlayerWidget({
     super.key,
     this.onOpenMusic,
     this.onHome,
     this.onOpenInBrowser,
+    this.initialOpenFolderId,
   });
 
   @override
@@ -3691,6 +3698,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   @override
   void initState() {
     super.initState();
+    _openVirtualFolderId = widget.initialOpenFolderId;
     _boundService = ref.read(videoPlayerServiceProvider) ?? VideoPlayerService();
     _service.addListener(_onServiceChanged);
     unawaited(_restoreLibraryPrefs());

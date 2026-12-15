@@ -1287,7 +1287,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         ));
       case 'media': return _buildMediaLibraryPage();
       case 'player':
+        final pendingFolder = _pendingVideoFolderId;
+        _pendingVideoFolderId = null;
         return VideoPlayerWidget(
+          initialOpenFolderId: pendingFolder,
           onOpenMusic: () => _switchToView('music'),
           onHome: () => Navigator.of(context).pop(),
           onOpenInBrowser: (url) {
@@ -1406,6 +1409,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   bool _pendingExplorerAutoOpen = false;
   String? _pendingDocumentInitialTab;
   bool _pendingDownloadsInitialPrivate = false;
+  String? _pendingVideoFolderId;
   MediaCategory? _pendingMediaCategory;
 
   // VPN / Proxy
@@ -5994,6 +5998,42 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     );
   }
 
+  Map<String, dynamic>? _asStringMap(dynamic value) {
+    if (value is Map) {
+      return value.map((k, v) => MapEntry(k.toString(), v));
+    }
+    if (value is String && value.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is Map) {
+          return decoded.map((k, v) => MapEntry(k.toString(), v));
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  String _passwordEntrySubtitle(PasswordEntry entry, String? pageHost) {
+    final savedHost = PasswordFillPolicy.storedHostForEntry(
+      entryUrl: entry.url,
+      entryDomain: entry.domain,
+    );
+    if (savedHost == null || savedHost.isEmpty || savedHost == pageHost) {
+      return 'Tap to fill on $pageHost';
+    }
+    return 'Tap to fill • saved for $savedHost';
+  }
+
+  String _passwordFillResultMessage(dynamic result, String? host) {
+    final map = _asStringMap(result);
+    final filledUser = map?['filledUsername'] == true;
+    final filledPass = map?['filledPassword'] == true;
+    if (filledUser && filledPass) return 'Filled credentials for $host';
+    if (filledPass) return 'Filled password for $host';
+    if (filledUser) return 'Filled username for $host';
+    return 'Could not find a login form on this page';
+  }
+
   Future<void> _showOriginPasswordSheet({String? originUrl}) async {
     final url = (originUrl ?? _activeTab.url).trim();
     final isIncognito = _isIncognitoActive;
@@ -6126,7 +6166,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                             contentPadding: EdgeInsets.zero,
                             leading: Icon(Icons.person_outline_rounded, color: c.accent),
                             title: Text(e.username, style: TextStyle(color: c.textPrimary, fontWeight: FontWeight.w600)),
-                            subtitle: Text('Tap to fill on $host', style: TextStyle(color: c.textMuted, fontSize: 11.5)),
+                            subtitle: Text(_passwordEntrySubtitle(e, host), style: TextStyle(color: c.textMuted, fontSize: 11.5)),
                             trailing: const Icon(Icons.input_rounded, size: 18),
                             onTap: () async {
                               final ctrl = _activeWebview;
@@ -6138,13 +6178,13 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                                 return;
                               }
                               if (ctrl != null) {
-                                await ctrl.evaluateJavascript(
+                                final result = await ctrl.evaluateJavascript(
                                   source: PasswordFillPolicy.buildUserInitiatedFillScript(
                                     username: e.username,
                                     password: e.password,
                                   ),
                                 );
-                                _showToast('Filled credentials for $host');
+                                _showToast(_passwordFillResultMessage(result, host));
                               }
                             },
                           ),
@@ -6171,7 +6211,39 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                         ),
                         if (!neverSave) ...[
                           TextButton.icon(
-                            onPressed: () => setSheetState(() => showSaveForm = !showSaveForm),
+                            onPressed: () async {
+                              if (showSaveForm) {
+                                setSheetState(() => showSaveForm = false);
+                                return;
+                              }
+                              final ctrl = _activeWebview;
+                              if (ctrl != null && eligible && !isIncognito) {
+                                try {
+                                  final result = await ctrl.evaluateJavascript(
+                                    source: PasswordFillPolicy.buildReadCurrentLoginScript(),
+                                  );
+                                  final map = _asStringMap(result);
+                                  final detectedUser =
+                                      map?['username']?.toString() ?? '';
+                                  final detectedPass =
+                                      map?['password']?.toString() ?? '';
+                                  if (detectedUser.isNotEmpty) {
+                                    userCtrl.text = detectedUser;
+                                  }
+                                  if (detectedPass.isNotEmpty) {
+                                    passCtrl.text = detectedPass;
+                                  }
+                                  errorMsg = detectedUser.isNotEmpty ||
+                                          detectedPass.isNotEmpty
+                                      ? null
+                                      : 'No login details found on this page';
+                                } catch (_) {
+                                  errorMsg =
+                                      'No login details found on this page';
+                                }
+                              }
+                              setSheetState(() => showSaveForm = true);
+                            },
                             icon: Icon(showSaveForm ? Icons.expand_less : Icons.add_rounded, size: 18),
                             label: Text('Save login for $host'),
                           ),
@@ -6188,6 +6260,13 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                               style: TextStyle(color: c.textPrimary),
                               decoration: const InputDecoration(labelText: 'Password', isDense: true),
                             ),
+                            if (errorMsg != null) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                errorMsg!,
+                                style: const TextStyle(color: Color(0xFFF87171), fontSize: 12),
+                              ),
+                            ],
                             const SizedBox(height: 10),
                             FilledButton(
                               onPressed: () async {
@@ -6227,9 +6306,15 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   }
 
   /// Shows saved credentials (or an unlock prompt) when the user focuses a
-  /// password field on a verified HTTPS page. Throttled per host and never
-  /// runs in Incognito.
-  Future<void> _maybePromptPasswordAutofill(String url) async {
+  /// login field on a verified HTTPS page. Username-only focus only prompts
+  /// when the vault is already unlocked with matching entries; password-field
+  /// focus may prompt for unlock. The per-host throttle is short and is only
+  /// recorded when a sheet is actually shown, so dismissing the sheet does not
+  /// suppress the next deliberate tap for minutes. Never runs in Incognito.
+  Future<void> _maybePromptPasswordAutofill(
+    String url, {
+    bool fromPasswordField = true,
+  }) async {
     if (!mounted || _passwordPromptOpen || _isIncognitoActive) return;
     if (!PasswordFillPolicy.isEligibleHttpsOrigin(url)) return;
     final host = PasswordFillPolicy.canonicalOriginHost(url);
@@ -6237,7 +6322,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     final now = DateTime.now();
     if (_lastPasswordPromptHost == host &&
         _lastPasswordPromptAt != null &&
-        now.difference(_lastPasswordPromptAt!) < const Duration(minutes: 5)) {
+        now.difference(_lastPasswordPromptAt!) < const Duration(seconds: 10)) {
       return;
     }
     _passwordPromptOpen = true;
@@ -6245,19 +6330,16 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       if (!await passwordService.hasPin()) return;
       if (passwordService.isUnlocked) {
         final entries = await passwordService.getForVerifiedHttpsOrigin(url);
-        if (entries.isEmpty) {
-          _lastPasswordPromptHost = host;
-          _lastPasswordPromptAt = now;
-          return;
-        }
+        if (entries.isEmpty) return;
+      } else if (!fromPasswordField) {
+        // Do not interrupt username typing with an unlock sheet; the password
+        // field (or the explicit menu) remains the unlock trigger.
+        return;
       }
       if (!mounted) return;
-      final currentUrl = _activeTab.url.trim();
-      final currentHost = PasswordFillPolicy.canonicalOriginHost(currentUrl);
-      if (currentHost == null || currentHost != host) return;
       _lastPasswordPromptHost = host;
       _lastPasswordPromptAt = now;
-      await _showOriginPasswordSheet(originUrl: currentUrl);
+      await _showOriginPasswordSheet(originUrl: url);
     } catch (_) {
     } finally {
       _passwordPromptOpen = false;
@@ -6591,6 +6673,16 @@ TappableIcon(
     _goToMakawHome();
   }
 
+  /// Home → Private tile: authenticate (PV3), then open Videos directly
+  /// inside the Private smart folder — no intermediate hub screen.
+  Future<void> _openPrivateFolder() async {
+    if (!mounted) return;
+    final ok = await showPrivacyGate(context);
+    if (!ok || !mounted) return;
+    _pendingVideoFolderId = 'smart:private';
+    _switchToView('player');
+  }
+
   Future<void> _goIncognitoNtp() async {
     if (!mounted) return;
     if (!privacyGateService.isUnlocked) {
@@ -6684,6 +6776,7 @@ TappableIcon(
       onOpenSearch: _openUniversalSearch,
       onOpenQrScanner: () => _scanQRCode(),
       onToggleIncognito: () => _goIncognitoNtp(),
+      onOpenPrivateFolder: () => unawaited(_openPrivateFolder()),
       onOpenAiAssistant: () => _showAIChat(),
       onNewTab: _openBrowserTab,
       continueItems: _buildHomeContinueItems(),
@@ -8305,7 +8398,23 @@ TappableIcon(
       onPageCommitVisible: (ctrl, url) {
         if (view.isCurrent && url != null && url.toString() != 'about:blank') {
           trace?.mark(NewTabMark.pageCommitVisible);
+          final urlStr = url.toString();
+          if (!tab.incognito &&
+              PasswordFillPolicy.isEligibleHttpsOrigin(urlStr)) {
+            _injectPasswordFocusObserver(ctrl);
+          }
         }
+      },
+      onUpdateVisitedHistory: (ctrl, url, isReload) {
+        if (!view.isCurrent || url == null) return;
+        final urlStr = url.toString();
+        if (urlStr.isEmpty || urlStr == 'about:blank') return;
+        _onBrowserNavigation(tab, urlStr);
+        if (!tab.incognito &&
+            PasswordFillPolicy.isEligibleHttpsOrigin(urlStr)) {
+          _injectPasswordFocusObserver(ctrl);
+        }
+        if (mounted) setState(() {});
       },
       onWebViewCreated: (ctrl) {
         if (!view.attach(ctrl)) return;
@@ -8413,9 +8522,35 @@ TappableIcon(
         if (!tab.incognito) {
           ctrl.addJavaScriptHandler(
             handlerName: 'MakawPasswordFieldFocused',
-            callback: (args) {
+            callback: (args) async {
               if (!inFront()) return;
-              unawaited(_maybePromptPasswordAutofill(tab.url));
+              final data = args.isNotEmpty && args[0] is Map
+                  ? Map<String, dynamic>.from(args[0] as Map)
+                  : <String, dynamic>{};
+              final kind = data['kind']?.toString() ?? 'password';
+              final reportedUrl = data['url']?.toString() ?? '';
+              String candidateUrl = tab.url;
+              try {
+                final topUrl = (await ctrl.getUrl())?.toString() ?? tab.url;
+                candidateUrl = topUrl;
+                if (reportedUrl.trim().isNotEmpty &&
+                    PasswordFillPolicy.isEligibleHttpsOrigin(reportedUrl) &&
+                    PasswordFillPolicy.hostsRelated(topUrl, reportedUrl)) {
+                  candidateUrl = reportedUrl;
+                }
+              } catch (_) {
+                if (reportedUrl.trim().isNotEmpty &&
+                    PasswordFillPolicy.isEligibleHttpsOrigin(reportedUrl) &&
+                    PasswordFillPolicy.hostsRelated(tab.url, reportedUrl)) {
+                  candidateUrl = reportedUrl;
+                }
+              }
+              unawaited(
+                _maybePromptPasswordAutofill(
+                  candidateUrl,
+                  fromPasswordField: kind != 'username',
+                ),
+              );
             },
           );
         }

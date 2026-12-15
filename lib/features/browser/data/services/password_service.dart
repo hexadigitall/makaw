@@ -203,7 +203,9 @@ class PasswordService {
     });
   }
 
-  /// Returns only credentials strictly bound to [pageUrl]'s verified HTTPS origin.
+  /// Returns credentials for [pageUrl]'s verified HTTPS site. Exact-host
+  /// matches come first, followed by same-registrable-domain matches (the
+  /// picker labels the saved host so the user can see the relationship).
   Future<List<PasswordEntry>> getForVerifiedHttpsOrigin(String pageUrl) async {
     _requireUnlocked();
     if (!PasswordFillPolicy.isEligibleHttpsOrigin(pageUrl)) {
@@ -212,13 +214,28 @@ class PasswordService {
     return _enqueue(() async {
       _requireUnlocked();
       if (!_loaded) await _loadAll();
-      return _cache
+      final matched = _cache
           .where((e) => PasswordFillPolicy.matchesVerifiedOrigin(
                 entryUrl: e.url,
                 entryDomain: e.domain,
                 pageUrl: pageUrl,
               ))
           .toList();
+      matched.sort((a, b) {
+        final aExact = PasswordFillPolicy.matchesExactOrigin(
+          entryUrl: a.url,
+          entryDomain: a.domain,
+          pageUrl: pageUrl,
+        );
+        final bExact = PasswordFillPolicy.matchesExactOrigin(
+          entryUrl: b.url,
+          entryDomain: b.domain,
+          pageUrl: pageUrl,
+        );
+        if (aExact != bExact) return aExact ? -1 : 1;
+        return b.updatedAt.compareTo(a.updatedAt);
+      });
+      return matched;
     });
   }
 
