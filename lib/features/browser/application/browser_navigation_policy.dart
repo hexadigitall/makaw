@@ -20,7 +20,11 @@ class CreateWindowDecision {
   final CreateWindowActionKind action;
   final String reason;
 
-  const CreateWindowDecision(this.action, {this.reason = ''});
+  /// URL to load when [action] is [CreateWindowActionKind.loadInCurrentTab].
+  /// A blank popup can recover the user's intended link from [lastTappedHref].
+  final String? resolvedUrl;
+
+  const CreateWindowDecision(this.action, {this.reason = '', this.resolvedUrl});
 }
 
 class BrowserNavigationPolicy {
@@ -385,14 +389,41 @@ class BrowserNavigationPolicy {
     bool shouldPerformDownload = false,
     String? lastTappedHref,
     bool? lastTapWasLink,
+    bool? lastTapWasControl,
+    bool lastTappedHrefBlocked = false,
     bool popupBlockingEnabled = true,
   }) {
     if (!inFront) {
       return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'background-tab');
     }
     final trimmed = targetUrl.trim();
+    final cleanTapped = lastTappedHref?.trim() ?? '';
+    final tappedIsHttp = cleanTapped.startsWith('http://') ||
+        cleanTapped.startsWith('https://');
+    final hasTapEvidence = lastTapWasLink != null || cleanTapped.isNotEmpty;
+
+    // A blank `window.open` is common on Android for legitimate target=_blank
+    // links and Register/Apply buttons. Android hands the popup to
+    // onCreateWindow before the page navigates, so recover the user's tapped
+    // link and route it into the active tab instead of killing the action.
     if (trimmed.isEmpty || trimmed == 'about:blank') {
-      return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'blank-window');
+      if (!tappedIsHttp) {
+        return const CreateWindowDecision(
+          CreateWindowActionKind.deny,
+          reason: 'blank-window',
+        );
+      }
+      if (lastTappedHrefBlocked || isBlockedRedirect(cleanTapped)) {
+        return const CreateWindowDecision(
+          CreateWindowActionKind.deny,
+          reason: 'blocked-popup',
+        );
+      }
+      return CreateWindowDecision(
+        CreateWindowActionKind.loadInCurrentTab,
+        reason: 'blank-window-tap-target',
+        resolvedUrl: cleanTapped,
+      );
     }
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
       if (hasGesture == false) {
@@ -404,9 +435,10 @@ class BrowserNavigationPolicy {
       return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'blocked-popup');
     }
     if (!popupBlockingEnabled) {
-      return const CreateWindowDecision(
+      return CreateWindowDecision(
         CreateWindowActionKind.loadInCurrentTab,
         reason: 'popup-blocking-disabled',
+        resolvedUrl: trimmed,
       );
     }
 
@@ -415,10 +447,8 @@ class BrowserNavigationPolicy {
     final sameSiteOrMirror = isSameSite(currentUrl, trimmed) ||
         isSameBrandMirror(currentUrl, trimmed);
     final trusted = isTrustedHost(trimmed);
-    final cleanTapped = lastTappedHref?.trim() ?? '';
     final matchesTapped = cleanTapped.isNotEmpty &&
         (cleanTapped == trimmed || isSameSite(cleanTapped, trimmed));
-    final hasTapEvidence = lastTapWasLink != null || cleanTapped.isNotEmpty;
 
     // Deny only a genuinely unrequested popup. A page-side tap (link, button,
     // form control, or scripted Register/Apply action) is real user intent even
@@ -428,13 +458,15 @@ class BrowserNavigationPolicy {
     }
 
     // Block parasitic cross-origin popups riding on a click to a different
-    // link even if their ad domain is unblocked yet. Non-link taps are allowed:
-    // legitimate buttons and form submissions open cross-site windows.
+    // link even if their ad domain is unblocked yet. A tap on a button/form
+    // control is allowed: legitimate Register/Apply actions open cross-site
+    // windows even when a surrounding link supplied stale href metadata.
     if (cleanTapped.isNotEmpty &&
         !matchesTapped &&
         !sameSiteOrMirror &&
         !isJourney &&
-        !trusted) {
+        !trusted &&
+        lastTapWasControl != true) {
       return const CreateWindowDecision(
         CreateWindowActionKind.deny,
         reason: 'unmatched-popup-hijack',
@@ -446,8 +478,60 @@ class BrowserNavigationPolicy {
     return CreateWindowDecision(
       CreateWindowActionKind.loadInCurrentTab,
       reason: isJourney ? 'download-or-mirror-journey' : 'load-link-in-current-tab',
+      resolvedUrl: trimmed,
     );
   }
+
+  /// Passive tap observer injected on every page, including trusted sites
+  /// where the full navigation guard deliberately stays out of the way.
+  ///
+  /// Android frequently delivers a target=_blank link to `onCreateWindow`
+  /// as `about:blank` with no usable URL. Recording the actual tapped anchor
+  /// lets [decideCreateWindow] recover and load the intended link in the
+  /// active tab. The observer never cancels or delays navigation.
+  static String buildTapObserverScript() => '''
+(function(){
+  if (window.__makawTapObserver) return;
+  window.__makawTapObserver = true;
+  function _host(raw) {
+    try { return new URL(raw, window.location.href).hostname.toLowerCase(); }
+    catch(e) { return ''; }
+  }
+  function _isControl(target) {
+    try {
+      return !!(target && target.closest &&
+        target.closest('button, input[type="submit"], input[type="button"], [role="button"], form'));
+    } catch(e) { return false; }
+  }
+  function _record(e) {
+    try {
+      if (e && e.isTrusted === false) return;
+      var el = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      var control = _isControl(e.target);
+      if (!el) {
+        window.__makawLastTap = {
+          ts: Date.now(), href: '', host: '', isLink: false, control: control
+        };
+        return;
+      }
+      var raw = (el.getAttribute('href') || '').trim();
+      var target = (el.getAttribute('target') || '').trim().toLowerCase();
+      var navigable = raw.length > 0 && raw.charAt(0) !== '#' &&
+          raw.toLowerCase().indexOf('javascript:') !== 0;
+      var href = navigable ? (el.href || raw) : '';
+      window.__makawLastTap = {
+        ts: Date.now(),
+        href: href,
+        host: href ? _host(href) : '',
+        isLink: navigable && (!target || target === '_self' || target === '_blank'),
+        control: control
+      };
+    } catch(e) {}
+  }
+  window.addEventListener('pointerdown', _record, {capture: true, passive: true});
+  window.addEventListener('click', _record, {capture: true, passive: true});
+})();
+''';
 
   /// Clean, non-blocking `AT_DOCUMENT_START` navigation guard script.
   ///
@@ -540,9 +624,8 @@ class BrowserNavigationPolicy {
         }
         var rawHref = (el.getAttribute('href') || '').trim();
         var tgt = (el.getAttribute('target') || '').trim().toLowerCase();
-        // Anchor-as-button ("Register Now" style): a javascript: href or an
+        // Anchor-as-button ("Register Now" style): javascript: href or an
         // onclick handler is a deliberate control action, not a plain link.
-        // Its window.open must reach the native policy, never be squashed here.
         if (!control && (el.hasAttribute('onclick') ||
             rawHref.toLowerCase().indexOf('javascript:') === 0)) {
           control = true;

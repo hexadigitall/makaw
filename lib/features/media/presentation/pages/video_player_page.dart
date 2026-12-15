@@ -3608,6 +3608,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       v,
       durationMs: dur > 0 ? dur : null,
       categoryOverride: _service.categoryOverrides[v.filePath],
+      seriesOverride: _service.seriesOverrides[v.filePath],
     );
   }
 
@@ -3659,6 +3660,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       isNew: _service.isNewFile,
       durationMsByPath: durMap,
       categoryOverrides: _service.categoryOverrides,
+      seriesOverrides: _service.seriesOverrides,
       includePrivate: !_hidePrivateFolder,
     );
   }
@@ -4157,6 +4159,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 _toast('Added ${selected.length} videos to queue');
               } else if (opt == 'category' && selected.isNotEmpty) {
                 _showBatchCategoryOverrideDialog(selected);
+              } else if (opt == 'series' && selected.isNotEmpty) {
+                _showSeriesOverrideDialog(selected);
               } else if (opt == 'share' && selected.isNotEmpty) {
                 Share.shareXFiles(selected.map((v) => XFile(v.filePath)).toList());
               }
@@ -4201,7 +4205,18 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                   children: [
                     Icon(Icons.category_outlined, size: 18),
                     SizedBox(width: 10),
-                    Text('Change category…'),
+                    Text('Change category...'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'series',
+                enabled: selected.isNotEmpty,
+                child: const Row(
+                  children: [
+                    Icon(Icons.video_library_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('Set series name...'),
                   ],
                 ),
               ),
@@ -4259,6 +4274,110 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     if (!mounted) return;
     _exitVideoSelectMode();
     _toast(picked.cleared ? 'Reset selected to Auto category' : 'Updated category for ${videos.length} videos');
+  }
+
+  Future<void> _showSeriesOverrideDialog(List<VideoFileInfo> videos) async {
+    if (videos.isEmpty) return;
+    final currentSeries = videos
+        .map((v) => _service.seriesOverrides[v.filePath])
+        .whereType<String>()
+        .firstOrNull;
+    final controller = TextEditingController(text: currentSeries ?? '');
+    final isBatch = videos.length > 1;
+    final picked = await showDialog<({String? series, bool cleared})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _kCard,
+        title: Text(
+          isBatch
+              ? 'Set series for ${videos.length} videos'
+              : 'Set series for ${videos.first.fileName}',
+          style: TextStyle(color: _c.textPrimary, fontSize: 15),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: controller,
+              autofocus: true,
+              style: TextStyle(color: _c.textPrimary),
+              decoration: InputDecoration(
+                hintText: 'Series name',
+                hintStyle: TextStyle(color: _c.textSubtle),
+              ),
+              onSubmitted: (value) {
+                final name = value.trim();
+                if (name.isNotEmpty) {
+                  Navigator.pop(ctx, (series: name, cleared: false));
+                }
+              },
+            ),
+            if (currentSeries != null) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () =>
+                      Navigator.pop(ctx, (series: null, cleared: true)),
+                  child: const Text(
+                    'Reset to Auto series',
+                    style: TextStyle(color: Color(0xFF818CF8)),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Cancel', style: TextStyle(color: _c.textSecondary)),
+          ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (_, value, __) {
+              final name = value.text.trim();
+              return TextButton(
+                onPressed: name.isEmpty
+                    ? null
+                    : () =>
+                        Navigator.pop(ctx, (series: name, cleared: false)),
+                child: const Text(
+                  'Save',
+                  style: TextStyle(color: Color(0xFF818CF8)),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (picked == null || !mounted) return;
+    for (final v in videos) {
+      if (picked.cleared) {
+        await _service.setVideoSeriesOverride(v.filePath, null);
+        if (_service.categoryOverrides[v.filePath] == VideoCategory.series) {
+          await _service.setVideoCategoryOverride(v.filePath, null);
+        }
+      } else {
+        await _service.setVideoSeriesOverride(v.filePath, picked.series);
+        await _service.setVideoCategoryOverride(v.filePath, VideoCategory.series);
+      }
+    }
+    if (!mounted) return;
+    if (_selectMode) _exitVideoSelectMode();
+    _toast(
+      picked.cleared
+          ? (isBatch
+              ? 'Reset selected series to Auto'
+              : 'Reset series to Auto')
+          : (isBatch
+              ? 'Updated series for ${videos.length} videos'
+              : 'Series updated'),
+    );
   }
 
   void _addBatchToPlaylistSheet(List<VideoFileInfo> videos) {
@@ -5140,6 +5259,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
           isFav ? 'Remove from favourites' : 'Add to favourites',
         ),
+        _buildPopupMenuRowItem('series', Icons.video_library_outlined, 'Set series name...'),
         _buildPopupMenuRowItem('category', Icons.category_outlined, 'Change category…'),
         _buildPopupMenuRowItem('move', Icons.drive_file_move_outlined, 'Move to folder…'),
         _buildPopupMenuRowItem('subtitle', Icons.subtitles_outlined, 'Download subtitle'),
@@ -5174,6 +5294,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       _infoDialog(v);
     } else if (opt == 'category') {
       _showCategoryDialog(v);
+    } else if (opt == 'series') {
+      _showSeriesOverrideDialog([v]);
     } else if (opt == 'move') {
       _moveVideosWithPicker([v]);
     } else if (opt == 'playlist') {
@@ -6025,6 +6147,34 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     return FutureBuilder<SharedPreferences>(
       future: SharedPreferences.getInstance(),
       builder: (ctx, snap) {
+        if (snap.hasError ||
+            (snap.connectionState == ConnectionState.done && !snap.hasData)) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.settings_outlined, color: _c.textSubtle, size: 36),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Could not load video settings.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _c.textPrimary, fontSize: 14),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => setState(() {}),
+                    child: const Text(
+                      'Retry',
+                      style: TextStyle(color: Color(0xFF818CF8)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
         if (!snap.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
@@ -6100,14 +6250,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
 
   // ─── History Page ─────────────────────────────────────────────────────────
   Widget _buildHistoryPage() {
-    final items = _service.allVideos
-        .where((v) =>
-            _service.hasResume(v.filePath) &&
-            !_service.isPrivatePath(v.filePath))
-        .toList()
-      ..sort((a, b) => _service
-          .resumeUpdatedAt(b.filePath)
-          .compareTo(_service.resumeUpdatedAt(a.filePath)));
+    final items = _service.historyVideos;
     if (items.isEmpty) {
       return Center(
         child: Padding(
@@ -6125,7 +6268,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       itemCount: items.length,
       itemBuilder: (_, i) {
         final v = items[i];
-        final pct = (_service.resumeProgress(v.filePath) * 100).round();
+        final progress = _service.resumeProgress(v.filePath);
+        final pct = (progress * 100).round();
         return Container(
           margin: const EdgeInsets.only(bottom: 8),
           child: Material(
@@ -6135,16 +6279,21 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             child: ListTile(
               leading: Icon(Icons.play_circle_outline, color: _kAccent),
               title: Text(v.fileName, style: TextStyle(color: _c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text('$pct% watched', style: TextStyle(color: _c.textSubtle, fontSize: 12)),
-              trailing: SizedBox(
-                width: 64,
-                child: LinearProgressIndicator(
-                  value: _service.resumeProgress(v.filePath),
-                  backgroundColor: Colors.white12,
-                  color: _kAccent,
-                  minHeight: 4,
-                ),
+              subtitle: Text(
+                progress > 0 ? '$pct% watched' : 'Watched',
+                style: TextStyle(color: _c.textSubtle, fontSize: 12),
               ),
+              trailing: progress > 0
+                  ? SizedBox(
+                      width: 64,
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        backgroundColor: Colors.white12,
+                        color: _kAccent,
+                        minHeight: 4,
+                      ),
+                    )
+                  : Icon(Icons.check_circle_outline, color: _c.textSubtle, size: 20),
               onTap: () => _playVideoFromList(items, i),
             ),
           ),

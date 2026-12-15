@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/app/providers/service_providers.dart';
 import 'package:makaw/features/media/application/media_freshness_tracker.dart';
+import 'package:makaw/features/media/application/video_library_organizer.dart';
 import 'package:makaw/features/media/data/services/media_thumbnail_service.dart';
 import 'package:makaw/features/media/data/services/video_player_service.dart';
 import 'package:makaw/features/media/presentation/pages/video_player_page.dart';
@@ -162,6 +163,139 @@ void main() {
           .getTopLeft(find.text('Older.Movie.2026.mp4'))
           .dy;
       expect(recentY, lessThan(olderY));
+    },
+  );
+
+  test(
+    'markVideoOpened records watch history independent of resume and persists it',
+    () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'makaw_video_watch_history_',
+      );
+      addTearDown(() {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+      final downloadDir = Directory(p.join(tempDir.path, 'Download'))
+        ..createSync();
+      final openedPath = p.join(downloadDir.path, 'Opened.Clip.mp4');
+      final completedPath = p.join(downloadDir.path, 'Finished.Clip.mp4');
+      final privatePath = p.join(downloadDir.path, 'XNX_private_clip_01.mp4');
+      _writeDummyFile(openedPath);
+      _writeDummyFile(completedPath);
+      _writeDummyFile(privatePath);
+
+      final service = VideoPlayerService();
+      service.markVideoOpened(openedPath);
+      service.markVideoOpened(privatePath);
+      service.saveResume(completedPath, 10000, 60000);
+      service.markVideoOpened(completedPath);
+      service.clearResume(completedPath);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(service.watchUpdatedAt(openedPath), greaterThan(0));
+      expect(
+        service.watchUpdatedAt(privatePath),
+        0,
+        reason: 'private videos must never enter watch history',
+      );
+      expect(service.historyVideos.map((v) => v.filePath), contains(openedPath));
+      expect(
+        service.historyVideos.map((v) => v.filePath),
+        contains(completedPath),
+        reason: 'clearing resume must not erase the watch history entry',
+      );
+
+      final reloaded = VideoPlayerService();
+      await reloaded.loadResumePositions();
+      expect(reloaded.watchHistoryPaths, contains(openedPath));
+      expect(reloaded.watchHistoryPaths, contains(completedPath));
+      expect(reloaded.watchHistoryPaths, isNot(contains(privatePath)));
+    },
+  );
+
+  test(
+    'manual series overrides persist and a non-series category clears them',
+    () async {
+      const path = '/storage/emulated/0/Download/12 12 12.mp4';
+      final service = VideoPlayerService();
+      await service.setVideoSeriesOverride(path, '12 12 12');
+      await service.setVideoCategoryOverride(path, VideoCategory.series);
+
+      final reloaded = VideoPlayerService();
+      await reloaded.loadCachedVideos();
+      await reloaded.loadResumePositions();
+      expect(reloaded.seriesOverrides[path], '12 12 12');
+      expect(reloaded.categoryOverrides[path], VideoCategory.series);
+
+      await reloaded.setVideoCategoryOverride(path, VideoCategory.movie);
+      expect(reloaded.seriesOverrides, isNot(contains(path)));
+
+      final afterClear = VideoPlayerService();
+      await afterClear.loadCachedVideos();
+      await afterClear.loadResumePositions();
+      expect(afterClear.seriesOverrides, isNot(contains(path)));
+      expect(afterClear.categoryOverrides[path], VideoCategory.movie);
+    },
+  );
+
+  testWidgets(
+    'Video History lists opened videos even without resume progress',
+    (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'makaw_video_history_opened_',
+      );
+      addTearDown(() {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+      final downloadDir = Directory(p.join(tempDir.path, 'Download'))
+        ..createSync();
+      final openedPath = p.join(downloadDir.path, 'Opened.Only.mp4');
+      _writeDummyFile(openedPath);
+
+      final service = VideoPlayerService();
+      await tester.runAsync(
+        () => service.scanAllVideos(
+          force: true,
+          scanRootsOverride: [tempDir.path],
+        ),
+      );
+      service.markVideoOpened(openedPath);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoPlayerServiceProvider.overrideWith((ref) => service),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: VideoPlayerWidget()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 3),
+      );
+
+      await tester.tap(find.text('More'));
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 3),
+      );
+      await tester.tap(find.text('History'));
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 3),
+      );
+
+      expect(find.text('Opened.Only.mp4'), findsOneWidget);
+      expect(find.text('Watched'), findsOneWidget);
     },
   );
 }

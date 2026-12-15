@@ -248,7 +248,7 @@ void main() {
   tearDownAll(() => MakawHome.debugForceDesktopBrowser = null);
 
   testWidgets(
-    'regular and Incognito tabs do not install password channels or inject autofill scripts',
+    'tabs install only the passive focus observer and never expose credential channels or secrets',
     (tester) async {
       final regular = await _openBrowserTab(
         tester,
@@ -258,6 +258,10 @@ void main() {
       expect(
         regular.controller.handlers,
         isNot(contains('PasswordAutofillChannel')),
+      );
+      expect(
+        regular.controller.handlers,
+        contains('MakawPasswordFieldFocused'),
       );
       await tester.runAsync(() async {
         regular.params.onLoadStop?.call(
@@ -274,6 +278,10 @@ void main() {
       expect(
         regular.controller.evaluatedScripts.join('\n'),
         isNot(contains('password-autofill')),
+      );
+      expect(
+        regular.controller.evaluatedScripts.join('\n'),
+        contains('MakawPasswordFieldFocused'),
       );
       expect(
         regular.controller.evaluatedScripts.join('\n'),
@@ -300,6 +308,10 @@ void main() {
       expect(
         privateTab.controller.handlers,
         isNot(contains('PasswordAutofillChannel')),
+      );
+      expect(
+        privateTab.controller.handlers,
+        isNot(contains('MakawPasswordFieldFocused')),
       );
       await tester.runAsync(() async {
         privateTab.params.onLoadStop?.call(

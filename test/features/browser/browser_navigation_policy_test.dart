@@ -36,12 +36,20 @@ class _NavController extends PlatformInAppWebViewController {
 
   final loadedUrls = <String>[];
   WebUri? currentUrl;
+  Object? javascriptResult;
 
   @override
   Future<String> getDefaultUserAgent() async => '';
 
   @override
   Future<WebUri?> getUrl() async => currentUrl;
+
+  @override
+  Future<dynamic> evaluateJavascript({
+    required String source,
+    ContentWorld? contentWorld,
+  }) async =>
+      javascriptResult;
 
   @override
   Future<void> loadUrl({
@@ -317,6 +325,51 @@ void main() {
         adBlocked: false,
       );
       expect(blank.action, CreateWindowActionKind.deny);
+      expect(blank.reason, 'blank-window');
+
+      // Android delivers many real target=_blank links as about:blank. The
+      // tap observer's href must recover the intended navigation in-tab.
+      final blankWithTap = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'about:blank',
+        currentUrl: 'https://github.com/owner/repo',
+        inFront: true,
+        hasGesture: false,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: 'https://github.com/owner/repo/issues',
+        lastTapWasLink: true,
+      );
+      expect(blankWithTap.action, CreateWindowActionKind.loadInCurrentTab);
+      expect(blankWithTap.reason, 'blank-window-tap-target');
+      expect(blankWithTap.resolvedUrl, 'https://github.com/owner/repo/issues');
+
+      final blankWithBlockedTap = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'about:blank',
+        currentUrl: 'https://news.example.org/',
+        inFront: true,
+        hasGesture: true,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: 'https://promo.isatissalaam.cyou/go',
+        lastTapWasLink: true,
+      );
+      expect(blankWithBlockedTap.action, CreateWindowActionKind.deny);
+      expect(blankWithBlockedTap.reason, 'blocked-popup');
+
+      // A button/control tap must not be rejected just because an enclosing
+      // anchor left stale href metadata; Register/Apply popups are legitimate.
+      final controlPopup = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'https://apply.example.org/register',
+        currentUrl: 'https://university.example.edu/admissions',
+        inFront: true,
+        hasGesture: true,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: 'https://university.example.edu/admissions',
+        lastTapWasLink: false,
+        lastTapWasControl: true,
+      );
+      expect(controlPopup.action, CreateWindowActionKind.loadInCurrentTab);
 
       final noGesture = BrowserNavigationPolicy.decideCreateWindow(
         targetUrl: 'https://example.org/popup',
@@ -386,13 +439,11 @@ void main() {
       expect(mainSrc, contains('_injectNavigationGuardScript(ctrl)'));
       expect(mainSrc, contains('_injectNavigationGuardScript(InAppWebViewController'));
       expect(mainSrc, isNot(contains("UserScript(source: _checkedScript('anti-tapjack'")));
-      // Round-2: anchor-as-button register controls, tabnabbing guard,
-      // bookmark-backed suggestions, and password-focus surfacing.
+      // Round-2 (merged): anchor-as-button controls + hidden-tab hijack guard.
       expect(script, contains('a[onclick]'));
       expect(script, contains('document.hidden'));
-      expect(mainSrc, contains('_fetchBookmarkSuggestions'));
-      expect(mainSrc, contains('passwordFormFocus'));
-      expect(mainSrc, contains('_injectPasswordFocusWatcher'));
+      expect(mainSrc, contains('MakawPasswordFieldFocused'));
+      expect(mainSrc, contains('_syncBookmarksToShortcuts'));
     });
 
     test('navigation guard script uses passive observation without capture-phase click blocking or site hacks', () {
@@ -405,6 +456,26 @@ void main() {
       expect(script, contains('__makawLastTap'));
       expect(script, contains('HTMLAnchorElement.prototype.click'));
       expect(script, contains('MutationObserver'));
+    });
+
+    test('tap observer runs on trusted pages and popup blocking follows site shield', () {
+      final observer = BrowserNavigationPolicy.buildTapObserverScript();
+      expect(observer, contains('__makawLastTap'));
+      expect(observer, contains('pointerdown'));
+      expect(observer, contains('target.closest'));
+      expect(observer, isNot(contains('preventDefault')));
+      expect(observer, isNot(contains('stopPropagation')));
+
+      final mainSrc = File('lib/main.dart').readAsStringSync();
+      expect(mainSrc, contains('_injectTapObserverScript(ctrl)'));
+      expect(
+        mainSrc,
+        contains('popupBlockingEnabled: shieldForPage && _contentBlocker.blockPopups'),
+      );
+      expect(mainSrc, contains('blank-window-tap-target'));
+      expect(mainSrc, contains('Future<void>.delayed('));
+      expect(mainSrc, contains('lastTapWasControl'));
+      expect(mainSrc, contains('lastTappedHrefBlocked'));
     });
 
     test('isBlockedSubresource neutralizes rotating ad/popup scripts while preserving main frame & trusted hosts', () {
@@ -538,7 +609,7 @@ void main() {
           request: URLRequest(url: WebUri('https://naijaprey.net/download-file/')),
         ),
       );
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(mirrorHop, isFalse);
       expect(view.controller.loadedUrls, ['https://naijaprey.net/download-file/']);
 
@@ -553,12 +624,39 @@ void main() {
           request: URLRequest(url: WebUri('http://127.0.0.1:8788/requested-tab')),
         ),
       );
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
       expect(inTabLink, isFalse);
       expect(
         view.controller.loadedUrls,
         contains('http://127.0.0.1:8788/requested-tab'),
       );
+
+      // 5. Android blank-window delivery recovers the tapped link (GitHub-
+      // class target=_blank) and loads it in the active tab instead of dying.
+      view.controller.currentUrl = WebUri('https://github.com/');
+      view.controller.javascriptResult = {
+        'href': 'https://github.com/owner/repo/issues',
+        'isLink': true,
+        'control': false,
+      };
+      final blankLink = await onCreateWindow(
+        ctrl,
+        CreateWindowAction(
+          windowId: 14,
+          isForMainFrame: true,
+          hasGesture: false,
+          request: URLRequest(url: WebUri('about:blank')),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(blankLink, isFalse);
+      expect(
+        view.controller.loadedUrls,
+        contains('https://github.com/owner/repo/issues'),
+      );
+      view.controller.javascriptResult = null;
 
       // Verify still only 1 regular tab in the tab tray.
       tabCount();

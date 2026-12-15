@@ -1131,7 +1131,6 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   bool _homeInitialized = false;
   bool _typeViewFromHome = false;
   DateTime? _lastPopupToast;
-  DateTime? _lastPasswordPromptAt;
   late final TextEditingController _urlController;
   late final TextEditingController _searchController;
 
@@ -1144,9 +1143,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   List<FileRecent> _homeRecentFiles = [];
   List<String> _searchSuggestions = [];
   List<SuggestionItem> _suggestions = [];
-  List<(String, String)> _bookmarkSuggestions = [];
   bool _ignoreUrlChanges = false;
   Timer? _suggestDebounce;
+  String? _lastPasswordPromptHost;
+  DateTime? _lastPasswordPromptAt;
+  bool _passwordPromptOpen = false;
 
   bool _desktopSite = false;
   final TextEditingController _findController = TextEditingController();
@@ -1901,6 +1902,43 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     _exportAppData();
   }
 
+  /// Merges SQLite bookmarks (including imported HTML) into the shortcut list
+  /// that powers the omnibox suggestions, bookmarks dialog and new-tab grid.
+  Future<void> _syncBookmarksToShortcuts() async {
+    try {
+      await _loadShortcuts();
+      final bookmarks = await BookmarkService.getAll(limit: 5000);
+      if (bookmarks.isEmpty) return;
+      final seen = _shortcuts.map((s) => s.$2).toSet();
+      var added = 0;
+      for (final bookmark in bookmarks) {
+        final url = bookmark.url.trim();
+        if (url.isEmpty || !seen.add(url)) continue;
+        final title = bookmark.title.trim();
+        _shortcuts.add((title.isEmpty ? url : title, url));
+        added++;
+      }
+      if (added == 0) return;
+      _shortcutsLoaded = true;
+      await _saveShortcuts();
+      if (!mounted) return;
+      setState(() {});
+      if (_urlController.text.trim().isNotEmpty) _onUrlChanged();
+    } catch (_) {}
+  }
+
+  Future<void> _persistBookmarkToDb(String title, String url) async {
+    try {
+      final now = DateTime.now();
+      await BookmarkService.upsert(Bookmark(
+        title: title.trim().isEmpty ? url : title.trim(),
+        url: url.trim(),
+        createdAt: now,
+        updatedAt: now,
+      ));
+    } catch (_) {}
+  }
+
   bool _isCurrentPageBookmarked() {
     final url = _urlController.text.trim();
     return url.isNotEmpty && _shortcuts.any((s) => s.$2 == url);
@@ -1912,6 +1950,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     if (_isCurrentPageBookmarked()) {
       _shortcuts.removeWhere((s) => s.$2 == url);
       _saveShortcuts();
+      unawaited(BookmarkService.deleteByUrl(url).catchError((_) {}));
       _showToast('Bookmark removed');
       setState(() {});
     } else {
@@ -1966,6 +2005,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
                 _shortcuts.removeWhere((s) => s.$2 == u);
                 _shortcuts.insert(0, (name, u));
                 _saveShortcuts();
+                unawaited(_persistBookmarkToDb(name, u));
                 _showToast('Bookmark added');
                 setState(() {});
               }
@@ -2085,6 +2125,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       unawaited(DocumentStateService.warmCache());
     unawaited(_loadHomeRecentFiles());
       await _migrateLegacyShortcuts();
+      await _syncBookmarksToShortcuts();
     } catch (_) {}
   }
 
@@ -5911,7 +5952,9 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     );
   }
 
-  void _showBookmarksDialog() {
+  Future<void> _showBookmarksDialog() async {
+    await _syncBookmarksToShortcuts();
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (ctx2) {
@@ -5940,8 +5983,8 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     );
   }
 
-  Future<void> _showOriginPasswordSheet() async {
-    final url = _activeTab.url.trim();
+  Future<void> _showOriginPasswordSheet({String? originUrl}) async {
+    final url = (originUrl ?? _activeTab.url).trim();
     final isIncognito = _isIncognitoActive;
     final eligible = PasswordFillPolicy.isEligibleHttpsOrigin(url);
     final host = PasswordFillPolicy.canonicalOriginHost(url);
@@ -6076,7 +6119,13 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                             trailing: const Icon(Icons.input_rounded, size: 18),
                             onTap: () async {
                               final ctrl = _activeWebview;
+                              final currentHost = PasswordFillPolicy
+                                  .canonicalOriginHost(_activeTab.url);
                               Navigator.of(ctx).pop();
+                              if (currentHost == null || currentHost != host) {
+                                _showToast('Page changed; open Passwords again');
+                                return;
+                              }
                               if (ctrl != null) {
                                 await ctrl.evaluateJavascript(
                                   source: PasswordFillPolicy.buildUserInitiatedFillScript(
@@ -6164,6 +6213,44 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     pinCtrl.dispose();
     userCtrl.dispose();
     passCtrl.dispose();
+  }
+
+  /// Shows saved credentials (or an unlock prompt) when the user focuses a
+  /// password field on a verified HTTPS page. Throttled per host and never
+  /// runs in Incognito.
+  Future<void> _maybePromptPasswordAutofill(String url) async {
+    if (!mounted || _passwordPromptOpen || _isIncognitoActive) return;
+    if (!PasswordFillPolicy.isEligibleHttpsOrigin(url)) return;
+    final host = PasswordFillPolicy.canonicalOriginHost(url);
+    if (host == null || host.isEmpty) return;
+    final now = DateTime.now();
+    if (_lastPasswordPromptHost == host &&
+        _lastPasswordPromptAt != null &&
+        now.difference(_lastPasswordPromptAt!) < const Duration(minutes: 5)) {
+      return;
+    }
+    _passwordPromptOpen = true;
+    try {
+      if (!await passwordService.hasPin()) return;
+      if (passwordService.isUnlocked) {
+        final entries = await passwordService.getForVerifiedHttpsOrigin(url);
+        if (entries.isEmpty) {
+          _lastPasswordPromptHost = host;
+          _lastPasswordPromptAt = now;
+          return;
+        }
+      }
+      if (!mounted) return;
+      final currentUrl = _activeTab.url.trim();
+      final currentHost = PasswordFillPolicy.canonicalOriginHost(currentUrl);
+      if (currentHost == null || currentHost != host) return;
+      _lastPasswordPromptHost = host;
+      _lastPasswordPromptAt = now;
+      await _showOriginPasswordSheet(originUrl: currentUrl);
+    } catch (_) {
+    } finally {
+      _passwordPromptOpen = false;
+    }
   }
 
   // ─── Browser Content ──────────────────────────────────────────────────────
@@ -7355,6 +7442,7 @@ TappableIcon(
             assign();
             setDlgState(() {});
             unawaited(cb.saveSettings());
+            unawaited(_reloadCurrentPage());
           }
           return AlertDialog(
             backgroundColor: cs.surface,
@@ -7432,7 +7520,7 @@ TappableIcon(
                   _buildToggleTile(setDlgState, cb, 'Drive-by Download Protection', cb.blockDriveByDownloads, (v) => toggleBlocker(() => cb.blockDriveByDownloads = v)),
                   _buildToggleTile(setDlgState, cb, 'Typosquatting Protection', cb.protectTyposquatting, (v) => toggleBlocker(() => cb.protectTyposquatting = v)),
                   const SizedBox(height: 8),
-                  Text('Changes take effect on next page load', style: TextStyle(color: mutedColor, fontSize: 11)),
+                  Text('Changes reload the active page immediately', style: TextStyle(color: mutedColor, fontSize: 11)),
                 ],
               ),
             ),
@@ -7739,13 +7827,12 @@ TappableIcon(
     final results = SuggestionEngine.rank(
       query: text,
       history: _browserHistory,
-      shortcuts: [..._shortcuts, ..._bookmarkSuggestions],
+      shortcuts: _shortcuts,
       searchSuggestions: _searchSuggestions,
       isIncognito: _isIncognitoActive,
     );
     setState(() => _suggestions = results);
     _fetchSearchSuggestions(text);
-    _fetchBookmarkSuggestions(text);
   }
 
   void _fetchSearchSuggestions(String query) {
@@ -7772,7 +7859,7 @@ TappableIcon(
             final ranked = SuggestionEngine.rank(
               query: text,
               history: _browserHistory,
-              shortcuts: [..._shortcuts, ..._bookmarkSuggestions],
+              shortcuts: _shortcuts,
               searchSuggestions: suggestions,
               isIncognito: _isIncognitoActive,
             );
@@ -7781,32 +7868,6 @@ TappableIcon(
         }
       } catch (_) {}
     });
-  }
-
-  /// Merges imported/saved bookmarks (BookmarkService) into address-bar
-  /// suggestions. Regular profile only; debounced by [_suggestDebounce]
-  /// sibling call from [_onUrlChanged] and re-ranked on arrival.
-  Future<void> _fetchBookmarkSuggestions(String query) async {
-    if (_isIncognitoActive || query.trim().length < 2) return;
-    try {
-      final found = await BookmarkService.search(query.trim(), limit: 8);
-      if (!mounted || _isIncognitoActive) return;
-      if (_urlController.text.trim() != query) return;
-      setState(() {
-        _bookmarkSuggestions = [
-          for (final b in found) (b.title.isNotEmpty ? b.title : b.url, b.url),
-        ];
-      });
-      final text = _urlController.text.trim();
-      if (text.isEmpty) return;
-      setState(() => _suggestions = SuggestionEngine.rank(
-            query: text,
-            history: _browserHistory,
-            shortcuts: [..._shortcuts, ..._bookmarkSuggestions],
-            searchSuggestions: _searchSuggestions,
-            isIncognito: _isIncognitoActive,
-          ));
-    } catch (_) {}
   }
 
   // ─── Browsing View ─────────────────────────────────────────────────────────
@@ -8094,6 +8155,7 @@ TappableIcon(
         } catch (_) {}
         String? lastTappedHref;
         bool? lastTapWasLink;
+        bool? lastTapWasControl;
         try {
           final tapMeta = await ctrl.evaluateJavascript(
             source: '(function(){ var t = window.__makawLastTap; if (!t || (Date.now() - t.ts) > 1500) return null; return t; })()',
@@ -8104,9 +8166,17 @@ TappableIcon(
             if (tapMeta['isLink'] is bool) {
               lastTapWasLink = tapMeta['isLink'] as bool;
             }
+            if (tapMeta['control'] is bool) {
+              lastTapWasControl = tapMeta['control'] as bool;
+            }
           }
         } catch (_) {}
         final shieldForPage = _contentBlocker.isShieldEnabledForUrl(currentUrl ?? tab.url);
+        final tappedHrefBlocked = lastTappedHref != null &&
+            (BrowserNavigationPolicy.isBlockedRedirect(lastTappedHref) ||
+                (shieldForPage &&
+                    (_contentBlocker.shouldBlockUrl(lastTappedHref) ||
+                        _adBlocker.isBlocked(lastTappedHref))));
         final decision = BrowserNavigationPolicy.decideCreateWindow(
           targetUrl: targetUrl,
           currentUrl: currentUrl,
@@ -8117,7 +8187,9 @@ TappableIcon(
           shouldPerformDownload: request.shouldPerformDownload ?? false,
           lastTappedHref: lastTappedHref,
           lastTapWasLink: lastTapWasLink,
-          popupBlockingEnabled: _contentBlocker.blockPopups,
+          lastTapWasControl: lastTapWasControl,
+          lastTappedHrefBlocked: tappedHrefBlocked,
+          popupBlockingEnabled: shieldForPage && _contentBlocker.blockPopups,
         );
         switch (decision.action) {
           case CreateWindowActionKind.deny:
@@ -8173,8 +8245,38 @@ TappableIcon(
             return false;
           case CreateWindowActionKind.loadInCurrentTab:
             if (inFront()) {
-              debugPrint('MAKAW-POPUP loadInPlace (${decision.reason}) $targetUrl');
-              unawaited(ctrl.loadUrl(urlRequest: request.request));
+              final resolvedUrl = (decision.resolvedUrl ?? targetUrl).trim();
+              final isBlankRecovery = decision.reason == 'blank-window-tap-target';
+              if (resolvedUrl.isNotEmpty &&
+                  (resolvedUrl.startsWith('http://') ||
+                      resolvedUrl.startsWith('https://'))) {
+                final expectedCurrent = currentUrl;
+                final loadRequest = isBlankRecovery
+                    ? URLRequest(url: WebUri(resolvedUrl))
+                    : request.request;
+                debugPrint(
+                    'MAKAW-POPUP loadInPlace (${decision.reason}) $resolvedUrl');
+                // Return false first so Android cancels the pending child
+                // WebView transport, then load in the active tab. Loading
+                // synchronously here is swallowed on some WebView builds and
+                // leaves legitimate target=_blank links dead.
+                unawaited(Future<void>.delayed(
+                  const Duration(milliseconds: 300),
+                  () async {
+                    if (!view.isCurrent || !inFront()) return;
+                    try {
+                      final now = (await ctrl.getUrl())?.toString() ?? '';
+                      if (expectedCurrent != null &&
+                          now.isNotEmpty &&
+                          now != expectedCurrent &&
+                          now != resolvedUrl) {
+                        return;
+                      }
+                      await ctrl.loadUrl(urlRequest: loadRequest);
+                    } catch (_) {}
+                  },
+                ));
+              }
             }
             return false;
           case CreateWindowActionKind.openNewTab:
@@ -8293,33 +8395,15 @@ TappableIcon(
           }
           _showToast(label);
         });
-        ctrl.addJavaScriptHandler(handlerName: 'passwordFormFocus', callback: (args) async {
-          if (!inFront() || !mounted) return;
-          final url = tab.url;
-          if (!PasswordFillPolicy.isEligibleHttpsOrigin(url)) return;
-          if (passwordService.isLocked) return;
-          try {
-            final matches = await passwordService.getForVerifiedHttpsOrigin(url);
-            if (matches.isEmpty || !mounted || !inFront()) return;
-            final now = DateTime.now();
-            if (_lastPasswordPromptAt != null &&
-                now.difference(_lastPasswordPromptAt!) < const Duration(seconds: 20)) return;
-            _lastPasswordPromptAt = now;
-            final host = PasswordFillPolicy.canonicalOriginHost(url) ?? url;
-            final messenger = ScaffoldMessenger.maybeOf(context);
-            if (messenger == null) return;
-            messenger.showSnackBar(
-              SnackBar(
-                content: Text('Saved password available for $host'),
-                duration: const Duration(seconds: 8),
-                action: SnackBarAction(
-                  label: 'Fill',
-                  onPressed: () => _showOriginPasswordSheet(),
-                ),
-              ),
-            );
-          } catch (_) {}
-        });
+        if (!tab.incognito) {
+          ctrl.addJavaScriptHandler(
+            handlerName: 'MakawPasswordFieldFocused',
+            callback: (args) {
+              if (!inFront()) return;
+              unawaited(_maybePromptPasswordAutofill(tab.url));
+            },
+          );
+        }
         ctrl.addJavaScriptHandler(handlerName: 'popUnderDetected', callback: (args) {
           if (!inFront()) return;
           _showToast('Pop-under attempt detected and blocked');
@@ -8516,9 +8600,13 @@ TappableIcon(
               .evaluateJavascript(source: _checkedScript('blocker', cbScript))
               .catchError((_) {});
         }
+        _injectTapObserverScript(ctrl);
+        if (!tab.incognito &&
+            PasswordFillPolicy.isEligibleHttpsOrigin(urlStr)) {
+          _injectPasswordFocusObserver(ctrl);
+        }
         if (shieldEnabledForPage) {
           _injectNavigationGuardScript(ctrl);
-          _injectPasswordFocusWatcher(ctrl);
         }
         _injectFilePickerScript(ctrl);
         if (!skipBlocker) {
@@ -8895,6 +8983,28 @@ TappableIcon(
         "console.log('MAKAW-SCRIPT-ERR $name: '+(e&&e.message?e.message:e));}})();";
   }
 
+  /// Records the last trusted tap on every page, including trusted sites
+  /// where the full navigation guard intentionally does nothing.
+  void _injectTapObserverScript(InAppWebViewController c) {
+    c
+        .evaluateJavascript(source: _checkedScript(
+          'tap-observer',
+          BrowserNavigationPolicy.buildTapObserverScript(),
+        ))
+        .catchError((_) {});
+  }
+
+  /// Installs a passive password-field focus observer. It sends no credential
+  /// data; the host re-checks the active HTTPS origin before prompting.
+  void _injectPasswordFocusObserver(InAppWebViewController c) {
+    c
+        .evaluateJavascript(source: _checkedScript(
+          'password-focus',
+          PasswordFillPolicy.buildPasswordFocusObserverScript(),
+        ))
+        .catchError((_) {});
+  }
+
   /// Injects the navigation guard into the page's *main* world so its
   /// window.open wrapper and tap observer actually govern page scripts.
   /// Document-start user scripts are isolated-world on Android and were
@@ -8903,33 +9013,6 @@ TappableIcon(
     c
         .evaluateJavascript(
             source: _checkedScript('anti-tapjack', _antiTapjackScript()))
-        .catchError((_) {});
-  }
-
-  /// Passive password-form focus watcher: notifies Dart (throttled in-page)
-  /// when a password field gains focus so a user-tap Fill offer can surface.
-  /// Never fills anything by itself (PV1: user-initiated only).
-  void _injectPasswordFocusWatcher(InAppWebViewController c) {
-    c
-        .evaluateJavascript(source: _checkedScript('password-focus', '''
-(function() {
-  if (window._makawPwFocus) return;
-  window._makawPwFocus = true;
-  var _last = 0;
-  document.addEventListener('focusin', function(e) {
-    try {
-      var t = e.target;
-      if (!t || (t.getAttribute && t.getAttribute('type') || '').toLowerCase() !== 'password') return;
-      var now = Date.now();
-      if (now - _last < 3000) return;
-      _last = now;
-      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-        window.flutter_inappwebview.callHandler('passwordFormFocus', '');
-      }
-    } catch(err) {}
-  }, true);
-})();
-'''))
         .catchError((_) {});
   }
 
@@ -9435,6 +9518,9 @@ TappableIcon(
             children: [
               _importButton(ctx, 'Import Bookmarks (HTML)', Icons.bookmark, () async {
                 final result = await importService.pickAndImportBookmarks();
+                if (result.bookmarksImported > 0) {
+                  await _syncBookmarksToShortcuts();
+                }
                 if (ctx.mounted) Navigator.of(ctx).pop();
                 _showToast(result.summary);
               }),

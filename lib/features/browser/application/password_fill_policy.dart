@@ -54,6 +54,49 @@ class PasswordFillPolicy {
     return storedHost == pageHost;
   }
 
+  /// Passive observer that tells the host when the user focuses a visible
+  /// password field. It never reads or fills values; the host verifies the
+  /// current HTTPS origin again before showing any saved credential.
+  static String buildPasswordFocusObserverScript() => '''
+(function () {
+  if (window.__makawPasswordFocusObserver) return;
+  window.__makawPasswordFocusObserver = true;
+  var lastNotify = 0;
+  function isPasswordField(el) {
+    try {
+      if (!el || !el.tagName || el.tagName.toLowerCase() !== 'input') return false;
+      if ((el.getAttribute('type') || '').toLowerCase() !== 'password') return false;
+      if (el.disabled || el.readOnly) return false;
+      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      return !r || (r.width > 0 && r.height > 0);
+    } catch (_) { return false; }
+  }
+  function notify() {
+    try {
+      var now = Date.now();
+      if (now - lastNotify < 1200) return;
+      lastNotify = now;
+      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+        window.flutter_inappwebview.callHandler('MakawPasswordFieldFocused', {
+          url: window.location.href, ts: now
+        });
+      }
+    } catch (_) {}
+  }
+  document.addEventListener('focusin', function (e) {
+    if (isPasswordField(e && e.target)) setTimeout(notify, 120);
+  }, true);
+  document.addEventListener('pointerdown', function (e) {
+    if (isPasswordField(e && e.target)) setTimeout(notify, 260);
+  }, true);
+  setTimeout(function () {
+    try { if (isPasswordField(document.activeElement)) notify(); } catch (_) {}
+  }, 800);
+})();
+''';
+
   /// Builds a self-contained IIFE script executed ONLY upon explicit user tap
   /// to populate a visible login form. Leaves zero globals or passive listeners.
   static String buildUserInitiatedFillScript({

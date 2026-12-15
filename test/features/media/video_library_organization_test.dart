@@ -194,6 +194,49 @@ void main() {
       );
       expect(publicOnly.map((f) => f.title), ['Movies']);
     });
+
+    test('manual series override groups non-episodic files under the chosen series name', () {
+      final clip = _makeVideo(
+        '/storage/emulated/0/Download/12 12 12.mp4',
+        id: 21,
+        fileSize: 8 * 1024 * 1024,
+      );
+
+      final autoParsed = VideoTitleParser.parse(
+        clip,
+        durationMs: 20 * 60 * 1000,
+      );
+      expect(autoParsed.category, VideoCategory.other);
+
+      final overridden = VideoTitleParser.parse(
+        clip,
+        durationMs: 20 * 60 * 1000,
+        seriesOverride: '12 12 12',
+      );
+      expect(overridden.category, VideoCategory.series);
+      expect(overridden.seriesDisplayName, '12 12 12');
+      expect(overridden.seriesKey, '12 12 12');
+      expect(overridden.displayTitle, '12 12 12');
+
+      final explicitMovie = VideoTitleParser.parse(
+        clip,
+        durationMs: 20 * 60 * 1000,
+        categoryOverride: VideoCategory.movie,
+        seriesOverride: '12 12 12',
+      );
+      expect(explicitMovie.category, VideoCategory.movie);
+
+      final folders = VideoLibraryOrganizer.buildSmartFolders(
+        [clip],
+        isWatched: (_) => false,
+        isNew: (_) => false,
+        durationMsByPath: {clip.filePath: 20 * 60 * 1000},
+        seriesOverrides: {clip.filePath: '12 12 12'},
+      );
+      expect(folders.map((f) => f.title), ['12 12 12']);
+      expect(folders.single.kind, VideoFolderKind.series);
+      expect(folders.single.videos, [clip]);
+    });
   });
 
   group('FA3-V Safe Physical Disk Organizer & Move Plan', () {

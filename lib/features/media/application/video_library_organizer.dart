@@ -131,6 +131,7 @@ class VideoTitleParser {
     VideoFileInfo video, {
     int? durationMs,
     VideoCategory? categoryOverride,
+    String? seriesOverride,
   }) {
     final raw = video.fileName;
     final stem = MediaFilenameHeuristics.stripExtension(raw);
@@ -182,7 +183,11 @@ class VideoTitleParser {
       episode = int.tryParse(epMatch!.group(1)!);
     }
 
+    final normalizedSeriesOverride = seriesOverride?.trim() ?? '';
+    final hasSeriesOverride = normalizedSeriesOverride.isNotEmpty &&
+        (categoryOverride == null || categoryOverride == VideoCategory.series);
     if (categoryOverride == VideoCategory.series ||
+        hasSeriesOverride ||
         (categoryOverride == null &&
             epMatch != null &&
             season != null &&
@@ -190,10 +195,13 @@ class VideoTitleParser {
             !isCaptureOrSocial)) {
       final rawPrefix = epMatch != null ? stem.substring(0, epMatch.start) : stem;
       final cleanedSeries = _cleanHumanTitle(rawPrefix.isNotEmpty ? rawPrefix : stem);
-      if (categoryOverride == VideoCategory.series ||
+      if (hasSeriesOverride ||
+          categoryOverride == VideoCategory.series ||
           (cleanedSeries.isNotEmpty &&
               !MediaFilenameHeuristics.isOpaqueOrGenericFilename(cleanedSeries))) {
-        final displaySeries = cleanedSeries.isNotEmpty ? cleanedSeries : 'Series';
+        final displaySeries = hasSeriesOverride
+            ? normalizedSeriesOverride
+            : (cleanedSeries.isNotEmpty ? cleanedSeries : 'Series');
         final key = displaySeries
             .toLowerCase()
             .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
@@ -372,6 +380,7 @@ class VideoLibraryOrganizer {
     required bool Function(String path) isNew,
     Map<String, int>? durationMsByPath,
     Map<String, VideoCategory>? categoryOverrides,
+    Map<String, String>? seriesOverrides,
     bool includePrivate = true,
   }) {
     final movieVideos = <VideoFileInfo>[];
@@ -387,6 +396,7 @@ class VideoLibraryOrganizer {
         v,
         durationMs: dur,
         categoryOverride: override,
+        seriesOverride: seriesOverrides?[v.filePath],
       );
       switch (parsed.category) {
         case VideoCategory.series:

@@ -42,6 +42,8 @@ class VideoPlayerService extends ChangeNotifier {
   static const String _cachedVideosPrefKey = 'cached_videos_v1';
   static const String _durationsCachePrefKey = 'video_durations_cache_v1';
   static const String _categoryOverridesPrefKey = 'video_category_overrides_v1';
+  static const String _seriesOverridesPrefKey = 'video_series_overrides_v1';
+  static const String _watchHistoryPrefKey = 'video_watch_history_v1';
   static const String seriesSpeedsPrefKey = 'video_series_speed_v1';
   static const String seriesIntroMsPrefKey = 'video_series_intro_ms_v1';
   static const String seriesSubPrefKey = 'video_series_sub_pref_v1';
@@ -53,6 +55,8 @@ class VideoPlayerService extends ChangeNotifier {
   final Map<String, DateTime?> _knownModifiedByPath = {};
   final Map<String, int> _mediaStoreDurations = {};
   final Map<String, VideoCategory> _categoryOverrides = {};
+  final Map<String, String> _seriesOverrides = {};
+  final Map<String, int> _watchHistory = {};
   final Map<String, double> _seriesSpeeds = {};
   final Map<String, int> _seriesIntroMs = {};
   final Map<String, bool> _seriesSubPrefs = {};
@@ -81,6 +85,22 @@ class VideoPlayerService extends ChangeNotifier {
   Map<String, VideoCategory> get categoryOverrides =>
       Map.unmodifiable(_categoryOverrides);
 
+  Map<String, String> get seriesOverrides =>
+      Map.unmodifiable(_seriesOverrides);
+
+  Future<void> setVideoSeriesOverride(String filePath, String? series) async {
+    final trimmed = series?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      _seriesOverrides.remove(filePath);
+    } else {
+      _seriesOverrides[filePath] = trimmed;
+    }
+    _invalidatePublicVideosCache();
+    _invalidateLastInProgressCache();
+    notifyListeners();
+    await _saveSeriesOverrides();
+  }
+
   void setVideoDurationForTest(String filePath, int durationMs) {
     if (durationMs > 0) {
       _mediaStoreDurations[filePath] = durationMs;
@@ -97,10 +117,19 @@ class VideoPlayerService extends ChangeNotifier {
     } else {
       _categoryOverrides[filePath] = category;
     }
+    var seriesCleared = false;
+    if (category != null &&
+        category != VideoCategory.series &&
+        _seriesOverrides.remove(filePath) != null) {
+      seriesCleared = true;
+    }
     _invalidatePublicVideosCache();
     _invalidateLastInProgressCache();
     notifyListeners();
     await _saveCategoryOverrides();
+    if (seriesCleared) {
+      await _saveSeriesOverrides();
+    }
   }
 
   bool isPrivatePath(String filePath) {
@@ -141,9 +170,21 @@ class VideoPlayerService extends ChangeNotifier {
   }
 
   void markVideoOpened(String filePath) {
-    if (MediaFreshnessTracker.instance.markOpened(filePath)) {
+    final isNewHistoryEntry = _recordWatchHistory(filePath);
+    if (MediaFreshnessTracker.instance.markOpened(filePath) ||
+        isNewHistoryEntry) {
       notifyListeners();
     }
+  }
+
+  bool _recordWatchHistory(String filePath) {
+    if (filePath.trim().isEmpty) return false;
+    if (FileExclusionFilter.isPrivateManagedPath(filePath)) return false;
+    if (isPrivatePath(filePath)) return false;
+    final isNewEntry = !_watchHistory.containsKey(filePath);
+    _watchHistory[filePath] = DateTime.now().millisecondsSinceEpoch;
+    unawaited(_saveWatchHistory());
+    return isNewEntry;
   }
 
   void markVideoSighted(String filePath) {
@@ -274,6 +315,51 @@ class VideoPlayerService extends ChangeNotifier {
 
   int resumeUpdatedAt(String filePath) => _resumeData[filePath]?['ts'] ?? 0;
   Iterable<String> get resumePaths => _resumeData.keys;
+
+  Map<String, int> get watchHistory => Map.unmodifiable(_watchHistory);
+  Iterable<String> get watchHistoryPaths => _watchHistory.keys;
+  int watchUpdatedAt(String filePath) => _watchHistory[filePath] ?? 0;
+  int historyUpdatedAt(String filePath) {
+    final watchedAt = watchUpdatedAt(filePath);
+    final resumedAt = resumeUpdatedAt(filePath);
+    return watchedAt > resumedAt ? watchedAt : resumedAt;
+  }
+
+  /// Videos shown in History: every opened video plus in-progress resumes,
+  /// including files that are no longer in the scanned library but still exist.
+  List<VideoFileInfo> get historyVideos {
+    final byPath = <String, VideoFileInfo>{
+      for (final video in _allVideos) video.filePath: video,
+    };
+    final paths = <String>{..._watchHistory.keys, ..._resumeData.keys};
+    final items = <VideoFileInfo>[];
+    for (final path in paths) {
+      if (path.trim().isEmpty || isPrivatePath(path)) continue;
+      final known = byPath[path];
+      if (known != null) {
+        items.add(known);
+        continue;
+      }
+      try {
+        if (!File(path).existsSync()) continue;
+      } catch (_) {
+        continue;
+      }
+      items.add(VideoFileInfo(
+        id: path.hashCode,
+        filePath: path,
+        fileName: p.basename(path),
+        folder: p.basename(p.dirname(path)),
+        fileSize: 0,
+      ));
+    }
+    items.sort(
+      (a, b) => historyUpdatedAt(b.filePath).compareTo(
+            historyUpdatedAt(a.filePath),
+          ),
+    );
+    return items;
+  }
 
   /// Path of the in-progress video with the furthest watch position, if any.
   /// Used by Home to offer a real "Continue watching" entry. Excludes private
@@ -815,6 +901,7 @@ class VideoPlayerService extends ChangeNotifier {
           }
         }
       }
+      _loadSeriesOverrides(prefs);
       final raw = prefs.getString(_cachedVideosPrefKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw) as List<dynamic>;
@@ -851,6 +938,38 @@ class VideoPlayerService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> _saveSeriesOverrides() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _seriesOverridesPrefKey,
+        jsonEncode(_seriesOverrides),
+      );
+    } catch (_) {}
+  }
+
+  void _loadSeriesOverrides(SharedPreferences prefs) {
+    try {
+      final seriesRaw = prefs.getString(_seriesOverridesPrefKey);
+      if (seriesRaw == null || seriesRaw.isEmpty) return;
+      final seriesDecoded = jsonDecode(seriesRaw);
+      if (seriesDecoded is! Map) return;
+      for (final e in seriesDecoded.entries) {
+        final name = e.value?.toString().trim() ?? '';
+        if (name.isNotEmpty) {
+          _seriesOverrides[e.key.toString()] = name;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveWatchHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_watchHistoryPrefKey, jsonEncode(_watchHistory));
+    } catch (_) {}
+  }
+
   Future<void> _saveResumePositions() async {
     _resumeFlushTimer?.cancel();
     _resumeFlushTimer = null;
@@ -873,6 +992,21 @@ class VideoPlayerService extends ChangeNotifier {
         }
       }
     }
+    final historyRaw = prefs.getString(_watchHistoryPrefKey);
+    if (historyRaw != null && historyRaw.isNotEmpty) {
+      try {
+        final decodedHistory = jsonDecode(historyRaw);
+        if (decodedHistory is Map) {
+          for (final entry in decodedHistory.entries) {
+            final ts = entry.value;
+            if (ts is num && ts > 0) {
+              _watchHistory[entry.key.toString()] = ts.toInt();
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    _loadSeriesOverrides(prefs);
     await loadSeriesSpeeds();
     await loadSeriesIntroMarkers();
     await loadSeriesSubtitlePrefs();
@@ -891,7 +1025,10 @@ class VideoPlayerService extends ChangeNotifier {
       folder: folder,
       fileSize: 0,
     );
-    final parsed = VideoTitleParser.parse(info);
+    final parsed = VideoTitleParser.parse(
+      info,
+      seriesOverride: _seriesOverrides[filePath],
+    );
     if (parsed.category != VideoCategory.series) return null;
     final key = parsed.seriesKey?.trim().toLowerCase();
     return (key == null || key.isEmpty) ? null : key;
@@ -1237,6 +1374,7 @@ class VideoPlayerService extends ChangeNotifier {
     var resumeDirty = false;
     var favsDirty = false;
     var playlistsDirty = false;
+    var historyDirty = false;
 
     for (final item in plan) {
       final srcFile = File(item.sourcePath);
@@ -1266,6 +1404,10 @@ class VideoPlayerService extends ChangeNotifier {
           _resumeData[newPath] = _resumeData.remove(oldPath)!;
           _invalidateLastInProgressCache();
           resumeDirty = true;
+        }
+        if (_watchHistory.containsKey(oldPath)) {
+          _watchHistory[newPath] = _watchHistory.remove(oldPath)!;
+          historyDirty = true;
         }
         if (_activeVideoPath == oldPath) {
           _activeVideoPath = newPath;
@@ -1300,6 +1442,11 @@ class VideoPlayerService extends ChangeNotifier {
           _categoryOverrides[newPath] = _categoryOverrides.remove(oldPath)!;
           overrideDirty = true;
         }
+        var seriesOverrideDirty = false;
+        if (_seriesOverrides.containsKey(oldPath)) {
+          _seriesOverrides[newPath] = _seriesOverrides.remove(oldPath)!;
+          seriesOverrideDirty = true;
+        }
 
         final listIdx = _allVideos.indexWhere((v) => v.filePath == oldPath);
         final updatedFolder = p.basename(p.dirname(newPath));
@@ -1319,6 +1466,9 @@ class VideoPlayerService extends ChangeNotifier {
         if (overrideDirty) {
           unawaited(_saveCategoryOverrides());
         }
+        if (seriesOverrideDirty) {
+          unawaited(_saveSeriesOverrides());
+        }
 
         movedMap[oldPath] = newPath;
         moved++;
@@ -1332,6 +1482,7 @@ class VideoPlayerService extends ChangeNotifier {
       _organize();
       await _saveVideosToCache();
       if (resumeDirty) await _saveResumePositions();
+      if (historyDirty) await _saveWatchHistory();
       if (favsDirty) await _saveFavorites();
       if (playlistsDirty) await _savePlaylists();
       await MediaFreshnessTracker.instance.flush();
