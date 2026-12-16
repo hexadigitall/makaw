@@ -7,9 +7,8 @@ import '../../domain/ecosystem.dart';
 /// A collapsible far-left main menu that starts collapsed to a slim icon rail
 /// (with the Makaw logo at the top). The collapse toggle expands it into a
 /// labelled drawer; in both states the menu *pushes* the content area to the
-/// right rather than overlaying it. This menu exists on the Root Portal (all
-/// ecosystems) and on each ecosystem hub (where [excludeEcosystemId] hides
-/// the current ecosystem's own entry) — tool pages do not use it.
+/// right rather than overlaying it. Each entry routes directly to a root
+/// workspace; there are no intermediate hub screens.
 class DesktopPortalShell extends StatefulWidget {
   final Widget child;
   final void Function(String ecosystemId) onOpenEcosystem;
@@ -34,8 +33,8 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
   static const double _collapsedWidth = 72;
   static const double _expandedWidth = 240;
 
-  List<Ecosystem> get _ecosystems => [
-        for (final e in Ecosystems.all)
+  List<MakawSystem> get _ecosystems => [
+        for (final e in MakawSystem.values)
           if (e.id != widget.excludeEcosystemId) e,
       ];
 
@@ -156,7 +155,7 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
     );
   }
 
-  Widget _buildCollapsedItem(MakawColors c, Ecosystem e) {
+  Widget _buildCollapsedItem(MakawColors c, MakawSystem e) {
     return Tooltip(
       message: e.name,
       waitDuration: const Duration(milliseconds: 400),
@@ -180,7 +179,7 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
     );
   }
 
-  Widget _buildExpandedItem(MakawColors c, Ecosystem e) {
+  Widget _buildExpandedItem(MakawColors c, MakawSystem e) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: InkWell(
