@@ -8,6 +8,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:xml/xml.dart';
 import '../../../documents/data/services/document_state_service.dart';
 import '../../../documents/domain/document_format_registry.dart';
+import '../../data/services/xlsx_worksheet_rows.dart';
 
 class _SheetModel {
   final String name;
@@ -138,7 +139,9 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = 'Error reading spreadsheet: $e';
+          _error = e is XlsxWorksheetReadError
+              ? e.message
+              : 'Error reading spreadsheet: $e';
           _loading = false;
         });
       }
@@ -227,10 +230,11 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
     }
 
     final result = <_SheetModel>[];
+    final worksheetRows = XlsxWorksheetRows();
     if (sheetsMeta.isNotEmpty && sheetsMeta.every((e) => e.$2 != null && byLower.containsKey(e.$2))) {
       for (final meta in sheetsMeta) {
         final sf = byLower[meta.$2!]!;
-        final rows = _parseXlsxSheetXml(utf8.decode(sf.content as List<int>, allowMalformed: true), shared);
+        final rows = worksheetRows.read(utf8.decode(sf.content as List<int>), shared);
         result.add(_SheetModel(meta.$1, rows));
       }
       return result;
@@ -247,44 +251,11 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
 
     for (var idx = 0; idx < sheetFiles.length; idx++) {
       final sf = sheetFiles[idx].value;
-      final rows = _parseXlsxSheetXml(utf8.decode(sf.content as List<int>, allowMalformed: true), shared);
+      final rows = worksheetRows.read(utf8.decode(sf.content as List<int>), shared);
       final title = idx < sheetsMeta.length ? sheetsMeta[idx].$1 : 'Sheet ${idx + 1}';
       result.add(_SheetModel(title, rows));
     }
     return result;
-  }
-
-  static List<List<String>> _parseXlsxSheetXml(String xmlText, List<String> shared) {
-    final rows = <List<String>>[];
-    try {
-      final doc = XmlDocument.parse(xmlText);
-      for (final rowEl in doc.findAllElements('row', namespace: '*').take(10000)) {
-        final cells = <int, String>{};
-        var nextCol = 0;
-        for (final c in rowEl.childElements.where((e) => e.name.local == 'c')) {
-          final ref = c.getAttribute('r');
-          final colIdx = ref != null ? _colRefToIndex(ref) : nextCol;
-          nextCol = colIdx + 1;
-          final type = c.getAttribute('t') ?? 'n';
-          var value = '';
-          final vEl = c.childElements.where((e) => e.name.local == 'v').firstOrNull;
-          if (type == 's') {
-            final idx = int.tryParse(vEl?.innerText.trim() ?? '');
-            if (idx != null && idx >= 0 && idx < shared.length) value = shared[idx];
-          } else if (type == 'inlineStr') {
-            value = c.findAllElements('t', namespace: '*').map((e) => e.innerText).join();
-          } else if (type == 'b') {
-            value = vEl?.innerText.trim() == '1' ? 'TRUE' : 'FALSE';
-          } else {
-            value = vEl?.innerText.trim() ?? '';
-          }
-          cells[colIdx] = value;
-        }
-        final width = math.max(1, cells.keys.fold(-1, (a, b) => b > a ? b : a) + 1);
-        rows.add([for (var i = 0; i < width; i++) cells[i] ?? '']);
-      }
-    } catch (_) {}
-    return rows;
   }
 
   // ── Pure-Dart Binary .xls (OLE2 CFBF + BIFF8) Parser ───────────────────────
@@ -589,10 +560,22 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
     var row = <String>[];
     final buf = StringBuffer();
     var inQuotes = false;
+    var fieldQuoted = false;
+
+    String takeField() {
+      final value = buf.toString();
+      buf.clear();
+      // RFC 4180: the bytes inside a quoted field are data, so surrounding
+      // whitespace is preserved verbatim. Padding around an unquoted field is
+      // trimmed so hand-authored CSV/TSV stays readable without altering any
+      // value the author explicitly quoted.
+      return fieldQuoted ? value : value.trim();
+    }
 
     for (var i = 0; i < raw.length && rows.length < 15000; i++) {
       final ch = raw[i];
       if (ch == '"') {
+        fieldQuoted = true;
         if (inQuotes && i + 1 < raw.length && raw[i + 1] == '"') {
           buf.write('"');
           i++;
@@ -600,12 +583,12 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
           inQuotes = !inQuotes;
         }
       } else if (ch == delimiter && !inQuotes) {
-        row.add(buf.toString().trim());
-        buf.clear();
+        row.add(takeField());
+        fieldQuoted = false;
       } else if ((ch == '\n' || ch == '\r') && !inQuotes) {
         if (ch == '\r' && i + 1 < raw.length && raw[i + 1] == '\n') i++;
-        row.add(buf.toString().trim());
-        buf.clear();
+        row.add(takeField());
+        fieldQuoted = false;
         if (row.any((v) => v.isNotEmpty)) rows.add(row);
         row = [];
       } else {
@@ -613,7 +596,7 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
       }
     }
     if (buf.isNotEmpty || row.isNotEmpty) {
-      row.add(buf.toString().trim());
+      row.add(takeField());
       if (row.any((v) => v.isNotEmpty)) rows.add(row);
     }
     return rows;
@@ -670,15 +653,6 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
     ];
   }
 
-  static int _colRefToIndex(String ref) {
-    final letters = RegExp(r'^([A-Z]+)', caseSensitive: false).firstMatch(ref)?.group(1)?.toUpperCase() ?? 'A';
-    var sum = 0;
-    for (final ch in letters.codeUnits) {
-      sum = sum * 26 + (ch - 64);
-    }
-    return math.max(0, sum - 1);
-  }
-
   @override
   Widget build(BuildContext context) {
     final name = widget.title.isNotEmpty ? widget.title : widget.filePath.split('\\').last.split('/').last;
@@ -700,6 +674,13 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
       ),
       body: _buildBody(context),
     );
+  }
+
+  void _setSearch(String value) {
+    setState(() {
+      _searchQuery = value.toLowerCase();
+      _selectedCellInfo = '';
+    });
   }
 
   Widget _buildBody(BuildContext context) {
@@ -731,13 +712,16 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
 
     final current = _sheets[_activeSheetIdx.clamp(0, _sheets.length - 1)];
     final allRows = current.rows;
-    final rows = _searchQuery.isEmpty
-        ? allRows
+    final visibleRows = _searchQuery.isEmpty
+        ? null
         : [
-            if (allRows.isNotEmpty) allRows.first,
-            ...allRows.skip(1).where((r) => r.any((c) => c.toLowerCase().contains(_searchQuery))),
+            for (var index = 0; index < allRows.length; index++)
+              if (index == 0 ||
+                  allRows[index].any((c) => c.toLowerCase().contains(_searchQuery)))
+                index,
           ];
-    final maxCols = rows.fold<int>(0, (prev, r) => math.max(prev, r.length)).clamp(1, 120);
+    final rowCount = visibleRows?.length ?? allRows.length;
+    final maxCols = allRows.fold<int>(0, (prev, r) => math.max(prev, r.length)).clamp(1, XlsxWorksheetRows.maxColumns);
     const cellWidth = 138.0;
     const rowNumWidth = 44.0;
     final totalTableWidth = rowNumWidth + maxCols * cellWidth;
@@ -761,7 +745,7 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
                             icon: const Icon(Icons.clear, size: 16, color: Color(0xFF94A3B8)),
                             onPressed: () {
                               _searchCtrl.clear();
-                              setState(() => _searchQuery = '');
+                              _setSearch('');
                             },
                           )
                         : null,
@@ -771,11 +755,11 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
                     contentPadding: const EdgeInsets.symmetric(vertical: 8),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                   ),
-                  onChanged: (v) => setState(() => _searchQuery = v.toLowerCase()),
+                  onChanged: _setSearch,
                 ),
               ),
               const SizedBox(width: 8),
-              Text('${rows.length}x$maxCols', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+              Text('${rowCount}x$maxCols', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
             ],
           ),
         ),
@@ -790,7 +774,7 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
             ),
           ),
         Expanded(
-          child: rows.isEmpty
+          child: rowCount == 0
               ? const Center(child: Text('No matching rows', style: TextStyle(color: Colors.white54)))
               : Scrollbar(
                   controller: _hScrollCtrl,
@@ -801,11 +785,12 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
                     child: SizedBox(
                       width: totalTableWidth,
                       child: ListView.builder(
-                        itemCount: rows.length,
+                        itemCount: rowCount,
                         itemExtent: 38,
                         itemBuilder: (_, r) {
-                          final row = rows[r];
-                          final isHeader = r == 0;
+                          final sourceRow = visibleRows?[r] ?? r;
+                          final row = allRows[sourceRow];
+                          final isHeader = sourceRow == 0;
                           return Container(
                             decoration: BoxDecoration(
                               color: isHeader
@@ -822,13 +807,13 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
                                     color: Color(0xFF141826),
                                     border: Border(right: BorderSide(color: Color(0xFF283148), width: 0.7)),
                                   ),
-                                  child: Text(isHeader ? '#' : '$r', style: const TextStyle(color: Color(0xFF64748B), fontSize: 11)),
+                                  child: Text('${sourceRow + 1}', style: const TextStyle(color: Color(0xFF64748B), fontSize: 11)),
                                 ),
                                 for (var c = 0; c < maxCols; c++)
                                   InkWell(
                                     onTap: () {
                                       final val = c < row.length ? row[c] : '';
-                                      setState(() => _selectedCellInfo = 'R${r + 1}C${c + 1}: $val');
+                                      setState(() => _selectedCellInfo = 'R${sourceRow + 1}C${c + 1}: $val');
                                     },
                                     child: Container(
                                       width: cellWidth,
