@@ -29,7 +29,6 @@ import 'dart:math' as math;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core/platform/file_exclusion_filter.dart';
 import 'core/platform/platform_paths.dart';
-import 'core/platform/system_launcher.dart';
 import 'core/utils/media_filename_heuristics.dart';
 import 'dart:convert';
 import 'dart:collection';
@@ -85,10 +84,8 @@ import 'features/documents/data/services/document_service.dart';
 import 'features/documents/presentation/pages/document_page.dart';
 import 'features/documents/presentation/pages/folders_page.dart';
 import 'features/documents/presentation/pages/trash_page.dart';
-import 'features/documents/presentation/widgets/recent_activity_section.dart';
 import 'features/terminal/data/model_registry_repository.dart';
 import 'features/terminal/presentation/terminal_sessions_page.dart';
-import 'features/terminal/presentation/recent_terminal_sections.dart';
 import 'features/studio/presentation/pages/makaw_ide_workspace.dart';
 import 'features/studio/presentation/pages/makaw_desktop_ide_screen.dart';
 import 'features/studio/data/studio_project.dart';
@@ -117,8 +114,6 @@ import 'features/portal/domain/home_quick_actions.dart';
 import 'features/portal/presentation/pages/makaw_home_portal_page.dart';
 import 'features/portal/presentation/pages/universal_search_palette.dart';
 import 'features/portal/presentation/pages/desktop_portal_shell.dart';
-import 'features/portal/presentation/pages/ecosystem_hub_page.dart';
-import 'features/portal/domain/ecosystem.dart';
 import 'core/storage/makaw_manager_db.dart';
 import 'core/storage/bookmark_service.dart';
 import 'core/storage/settings_service.dart';
@@ -131,63 +126,6 @@ import 'features/manager/presentation/pages/downloads_page.dart';
 import 'features/manager/presentation/pages/settings_page.dart';
 import 'features/manager/presentation/pages/lyrics_page.dart';
 import 'features/manager/presentation/pages/subtitles_page.dart';
-
-/// Tracks ecosystem hub routes currently in the navigator stack. Used to
-/// decide whether a pushed tool page should offer a "back to hub" affordance
-/// (the hub is the tool's ecosystem home) and to name that hub.
-class _HubRouteObserver extends NavigatorObserver {
-  final List<String> _hubIds = [];
-
-  bool get hasHub => _hubIds.isNotEmpty;
-
-  /// The most recently pushed (topmost) ecosystem hub id still on the stack.
-  String? get topHubId => _hubIds.isEmpty ? null : _hubIds.last;
-
-  static const _hubPrefix = '/ecosystem_hub/';
-
-  String? _hubId(Route<dynamic> route) {
-    final name = route.settings.name ?? '';
-    return name.startsWith(_hubPrefix) ? name.substring(_hubPrefix.length) : null;
-  }
-
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    final id = _hubId(route);
-    if (id != null) _hubIds.add(id);
-  }
-
-  @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    final id = _hubId(route);
-    if (id != null && _hubIds.isNotEmpty) _hubIds.removeLast();
-  }
-
-  @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    final id = _hubId(route);
-    if (id != null) _hubIds.remove(id);
-  }
-
-  @override
-  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
-    final oldId = _hubId(oldRoute!);
-    final newId = _hubId(newRoute!);
-    if (oldId == null && newId != null) {
-      _hubIds.add(newId);
-    } else if (oldId != null && newId == null) {
-      _hubIds.remove(oldId);
-    } else if (oldId != null && newId != null) {
-      final i = _hubIds.lastIndexOf(oldId);
-      if (i >= 0) {
-        _hubIds[i] = newId;
-      } else {
-        _hubIds.add(newId);
-      }
-    }
-  }
-}
-
-final _hubRouteObserver = _HubRouteObserver();
 
 class _AppRouteObserver extends NavigatorObserver {
   int _routeDepth = 0;
@@ -557,7 +495,7 @@ class _MakawAppState extends ConsumerState<MakawApp> with WidgetsBindingObserver
             themeModeListenable: _themeModeNotifier,
             onThemeChanged: setThemeMode,
           ),
-          navigatorObservers: [_hubRouteObserver, _appRouteObserver],
+          navigatorObservers: [_appRouteObserver],
           builder: (context, child) {
             return FloatingUpdateHost(
               child: GlobalFloatingPlayerHost(
@@ -1307,8 +1245,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       case 'files':
         // "File Explorer" is the full-device explorer: it lists ALL files and
         // folders from the storage root (not just documents). It must never
-        // fall through to the documents-only browser regardless of the hub it
-        // is opened from.
+        // fall through to the documents-only browser regardless of the surface
+        // it is opened from.
         return _buildFoldersPage();
       case 'bookmarks': return _browserToolPage(const BookmarksPage());
       case 'passwords': return _browserToolPage(const PasswordsPage());
@@ -4120,6 +4058,14 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         setState(() => _currentView = 'terminal');
         return;
       }
+      if (ecosystemId == 'settings') {
+        setState(() => _currentView = 'settings');
+        return;
+      }
+      if (ecosystemId == 'cloud') {
+        setState(() => _currentView = 'cloud');
+        return;
+      }
     }
     if (ecosystemId == 'browser') {
       _openBrowserTab();
@@ -4145,24 +4091,14 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       _switchToView('terminal');
       return;
     }
-    Ecosystem? ecosystem;
-    for (final e in Ecosystems.all) {
-      if (e.id == ecosystemId) {
-        ecosystem = e;
-        break;
-      }
-    }
-    if (ecosystem == null) return;
-    if (ecosystem.id == 'browser') {
-      // The browser renders in-place as the app's main surface: pop any pushed
-      // hub/tool routes, then open the last tab (or the New Tab page) — never
-      // the Makaw Root Portal grid.
-      _openBrowserTab();
+    if (ecosystemId == 'settings') {
+      _switchToView('settings');
       return;
     }
-    final hub = ecosystem;
-    if (!mounted) return;
-    _scheduleNavigation(() => _pushEcosystemHub(hub));
+    if (ecosystemId == 'cloud') {
+      _switchToView('cloud');
+      return;
+    }
   }
 
   /// Debounces navigator mutations to a single safe execution per frame turn
@@ -4192,151 +4128,35 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     });
   }
 
-  void _pushEcosystemHub(Ecosystem hub) {
-    if (!mounted) return;
-    _currentView = 'browser';
-    _viewMode = ViewMode.home;
-    _browserSubView = BrowserSubView.browsing;
-    final route = PageRouteBuilder(
-      settings: RouteSettings(name: '/ecosystem_hub/${hub.id}'),
-      pageBuilder: (_, __, ___) {
-        final content = EcosystemHubPage(
-          ecosystem: hub,
-          onOpenTool: (tool) => _openEcosystemTool(hub, tool),
-          onGoHome: _goToMakawHome,
-          isDesktopShell: _usesDesktopBrowser,
-          onSearch: _openUniversalSearch,
-          recentActivity: hub.id == 'documents'
-              ? RecentActivitySection(onOpen: (doc) => _openFile(doc.filePath, fromHome: true))
-              : hub.id == 'terminal'
-                  ? RecentTerminalSessionsSection(
-                      onOpenSession: _openTerminalSession,
-                      onNewSession: () => _switchToView('terminal'),
-                    )
-                  : null,
-          auxSections: hub.id == 'code_studio' ? [_buildRecentProjectsSection()] : const [],
-        );
-        if (_usesDesktopBrowser) {
-          return DesktopPortalShell(
-            onOpenEcosystem: _openEcosystem,
-            onGoHome: _goToMakawHome,
-            excludeEcosystemId: hub.id,
-            child: content,
-          );
-        }
-        return Material(color: const Color(0xFF0F172A), child: content);
-      },
-      transitionDuration: const Duration(milliseconds: 220),
-      reverseTransitionDuration: const Duration(milliseconds: 160),
-      transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
-    );
-    // Navigating hub→hub replaces the current hub instead of stacking another
-    // (the Main Menu rail on a hub lists the other ecosystems).
-    if (_hubRouteObserver.hasHub) {
-      Navigator.of(context).pushReplacement(route);
-    } else {
-      Navigator.of(context).push(route).then((_) {
-        if (mounted) {
-          setState(() {
-            _currentView = 'browser';
-            _viewMode = ViewMode.home;
-            _browserSubView = BrowserSubView.browsing;
-          });
-        }
-      });
-    }
-  }
-
   /// Hosts pushed tool pages within a [Material] so inked taps render
   /// correctly. The Main Menu rail (DesktopPortalShell) is intentionally NOT
   /// wrapped here: per the model, tool pages have no rail.
   ///
-  /// On desktop a floating bottom-right cluster gives one-tap navigation back:
-  /// when an ecosystem hub route is alive underneath, a "hub" home button
-  /// (back to the tool's own ecosystem hub) is shown alongside the Makaw logo
-  /// (directly to the Makaw Home / Root Portal).
+  /// On desktop a floating bottom-right Makaw logo gives one-tap navigation
+  /// back to the Makaw Home / Root Portal.
   Widget _wrapDesktopShell(Widget child) {
     final shelled = Material(
       color: const Color(0xFF0F172A),
       child: child,
     );
     if (_usesDesktopBrowser) {
-      final isTool = _hasEcosystemHubRoute();
       return Stack(
         children: [
           Positioned.fill(child: shelled),
           Positioned(
             right: 18,
             bottom: 18,
-            // InkWell (for the float buttons' ripples) requires a Material
+            // InkWell (for the float button's ripple) requires a Material
             // ancestor; the page's Material is a Stack sibling, so provide one.
             child: Material(
               color: Colors.transparent,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isTool) ...[
-                    _buildEcosystemHubFloatButton(),
-                    const SizedBox(width: 10),
-                  ],
-                  _buildMakawHomeFloatButton(),
-                ],
-              ),
+              child: _buildMakawHomeFloatButton(),
             ),
           ),
         ],
       );
     }
     return shelled;
-  }
-
-  /// True when an ecosystem hub route is still alive in the navigator stack
-  /// (so a pushed tool page can offer a "back to its ecosystem hub" button).
-  bool _hasEcosystemHubRoute() => _hubRouteObserver.hasHub;
-
-  String? _ecosystemNameForHub() {
-    final id = _hubRouteObserver.topHubId;
-    if (id == null) return null;
-    for (final e in Ecosystems.all) {
-      if (e.id == id) return e.name;
-    }
-    return null;
-  }
-
-  /// Floating "hub" home button shown on ecosystem tool pages: returns to the
-  /// tool's own ecosystem hub (not to the Makaw Home / Root Portal).
-  Widget _buildEcosystemHubFloatButton() {
-    final ecosystemName = _ecosystemNameForHub() ?? 'Ecosystem';
-    return Tooltip(
-      message: '$ecosystemName hub',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(28),
-        onTap: _goToActiveEcosystemHub,
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: const Color(0xFF0B1120),
-            border: Border.all(color: Colors.white.withOpacity(0.12)),
-            boxShadow: [
-              BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 12, offset: const Offset(0, 4)),
-            ],
-          ),
-          child: const Icon(Icons.grid_view_rounded, color: Colors.white, size: 20),
-        ),
-      ),
-    );
-  }
-
-  /// Pops back through any tool screens until the current ecosystem's hub.
-  void _goToActiveEcosystemHub() {
-    if (!mounted) return;
-    _scheduleNavigation(() {
-      if (!mounted) return;
-      Navigator.of(context)
-          .popUntil((route) => (route.settings.name ?? '').startsWith(_HubRouteObserver._hubPrefix));
-    });
   }
 
   /// Floating Makaw logo that always returns to the Makaw Home / Root Portal.
@@ -4404,60 +4224,6 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     });
   }
 
-  /// Recent / saved projects shown on the Code Studio hub.
-  Widget _buildRecentProjectsSection() {
-    final projects = List<Map<String, dynamic>>.from(_projects);
-    projects.sort((a, b) => (b['updated_at']?.toString() ?? '').compareTo(a['updated_at']?.toString() ?? ''));
-    final recents = projects.take(5).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const Icon(Icons.folder_rounded, color: Color(0xFFFBBF24), size: 18),
-            const SizedBox(width: 6),
-            const Text('Recent Projects',
-                style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-          ],
-        ),
-        const SizedBox(height: 10),
-        if (recents.isEmpty)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: const Color(0xFF1E293B), borderRadius: BorderRadius.circular(12)),
-            child: const Text('No saved projects yet — write code in Studio and tap Save',
-                style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
-          )
-        else
-          for (final p in recents)
-            Container(
-              margin: const EdgeInsets.only(bottom: 6),
-              decoration: BoxDecoration(color: const Color(0xFF1E293B), borderRadius: BorderRadius.circular(10)),
-              child: ListTile(
-                dense: true,
-                leading: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF818CF8).withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(Icons.insert_drive_file, color: Color(0xFF818CF8), size: 20),
-                ),
-                title: Text(p['name']?.toString() ?? 'untitled',
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                    overflow: TextOverflow.ellipsis),
-                subtitle: Text('${p['language'] ?? 'javascript'}',
-                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
-                trailing: const Icon(Icons.open_in_new, color: Color(0xFF94A3B8), size: 18),
-                onTap: () => _openStudioWorkspace(Directory(_projectPath)),
-              ),
-            ),
-      ],
-    );
-  }
-
   /// Deferred one-step pop: taps that land while a route transition is in
   /// flight otherwise throw '!_debugLocked' in the Navigator, freezing the app.
   void _popStep() {
@@ -4466,68 +4232,6 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       if (!mounted) return;
       Navigator.of(context).pop();
     });
-  }
-
-  /// Opens a tool page within an ecosystem, loading the tool behind the hub.
-  void _openEcosystemTool(Ecosystem ecosystem, EcosystemTool tool) {
-    if (ecosystem.id == 'utilities') {
-      _launchUtility(tool.view);
-      return;
-    }
-    if (tool.view == 'browser') {
-      _openBrowserTab();
-      return;
-    }
-    final page = _buildFeaturePage(tool.view);
-    if (page != null) {
-      if (!mounted) return;
-      _scheduleNavigation(() {
-        if (!mounted) return;
-        Navigator.of(context).push(PageRouteBuilder(
-          pageBuilder: (_, __, ___) => _wrapDesktopShell(page),
-          transitionDuration: const Duration(milliseconds: 200),
-          reverseTransitionDuration: const Duration(milliseconds: 150),
-          transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
-        ));
-      });
-    }
-  }
-
-  /// Launches a real Windows OS utility from the Utilities ecosystem.
-  void _launchUtility(String view) {
-    final home = PlatformPaths.home();
-    switch (view) {
-      case 'util_this_pc':
-        SystemLauncher.openThisPc();
-      case 'util_profile':
-        if (home.isNotEmpty) SystemLauncher.openExplorer(home);
-      case 'util_downloads':
-        SystemLauncher.openDownloads();
-      case 'util_cmd':
-        if (home.isNotEmpty) SystemLauncher.openTerminalAt(home);
-      case 'util_powershell':
-        if (home.isNotEmpty) SystemLauncher.openPowerShellAt(home);
-      case 'util_run':
-        SystemLauncher.openRunDialog();
-      case 'util_taskmgr':
-        SystemLauncher.openTaskManager();
-      case 'util_settings':
-        SystemLauncher.openSettings();
-      case 'util_display':
-        SystemLauncher.openDisplaySettings();
-      case 'util_device':
-        SystemLauncher.openDeviceManager();
-      case 'util_disk':
-        SystemLauncher.openDiskManagement();
-      case 'util_control':
-        SystemLauncher.openControlPanel();
-      case 'util_sysinfo':
-        SystemLauncher.openSystemInfo();
-      case 'util_notepad':
-        SystemLauncher.openNotepad();
-      case 'util_calc':
-        SystemLauncher.openCalculator();
-    }
   }
 
   void _stopAndClosePlayer() {
@@ -5085,23 +4789,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     );
   }
 
-  /// Opens the Terminal tool focused on a specific session (from the hub's
-  /// Recent Sessions section).
-  void _openTerminalSession(int sessionId) {
-    if (!mounted) return;
-    _scheduleNavigation(() {
-      if (!mounted) return;
-      Navigator.of(context).push(PageRouteBuilder(
-        pageBuilder: (_, __, ___) => _wrapDesktopShell(TerminalSessionsPage(initialSessionId: sessionId)),
-        transitionDuration: const Duration(milliseconds: 200),
-        reverseTransitionDuration: const Duration(milliseconds: 150),
-        transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
-      ));
-    });
-  }
-
   Widget _buildFeatureScaffold(String title, IconData icon, Widget body) {
-    final hubName = _ecosystemNameForHub();
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -5115,10 +4803,8 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
           leading: IconButton(
             icon: Icon(Icons.arrow_back, color: Theme.of(context).colorScheme.onSurface),
             onPressed: _popStep,
-            tooltip: hubName != null ? 'Back to $hubName Hub' : 'Back',
+            tooltip: 'Back',
           ),
-          leadingWidth: hubName != null ? 300 : kToolbarHeight,
-          titleSpacing: hubName != null ? 0 : null,
           title: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(icon, size: 20, color: kAccentTeal),
             SizedBox(width: 8),
@@ -5128,11 +4814,6 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(title, overflow: TextOverflow.ellipsis),
-                  if (hubName != null)
-                    Text(
-                      'From $hubName Hub',
-                      style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.5)),
-                    ),
                 ],
               ),
             ),
