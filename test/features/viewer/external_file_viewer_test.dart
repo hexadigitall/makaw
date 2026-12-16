@@ -72,6 +72,7 @@ void main() {
       'application/vnd.oasis.opendocument.spreadsheet':
           AttachmentFormat.spreadsheet,
       'text/csv': AttachmentFormat.spreadsheet,
+      'text/comma-separated-values': AttachmentFormat.spreadsheet,
       'text/tab-separated-values': AttachmentFormat.spreadsheet,
       'application/rtf': AttachmentFormat.richText,
       'text/rtf': AttachmentFormat.richText,
@@ -147,6 +148,13 @@ void main() {
     expect(
       AttachmentFormat.spreadsheetStagingSuffix('text/csv', 'Data.tsv'),
       'tsv',
+    );
+    expect(
+      AttachmentFormat.spreadsheetStagingSuffix(
+        'text/comma-separated-values',
+        'Data.csv',
+      ),
+      'csv',
     );
     expect(
       AttachmentFormat.spreadsheetStagingSuffix(

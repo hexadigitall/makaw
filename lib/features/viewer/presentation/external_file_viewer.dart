@@ -57,7 +57,7 @@ enum AttachmentFormat {
       'application/vnd.ms-excel.sheet.macroenabled.12' => 'xlsm',
       'application/vnd.oasis.opendocument.spreadsheet' => ext == 'ots' ? 'ots' : 'ods',
       'application/vnd.ms-excel' => isSheet(ext) ? ext : 'xls',
-      'text/csv' => ext == 'tsv' ? 'tsv' : 'csv',
+      'text/csv' || 'text/comma-separated-values' => ext == 'tsv' ? 'tsv' : 'csv',
       'text/tab-separated-values' => 'tsv',
       _ => isSheet(ext) ? ext : 'xlsx',
     };
@@ -81,6 +81,7 @@ enum AttachmentFormat {
       'application/vnd.ms-excel' ||
       'application/vnd.oasis.opendocument.spreadsheet' ||
       'text/csv' ||
+      'text/comma-separated-values' ||
       'text/tab-separated-values' => spreadsheet,
       'application/rtf' || 'text/rtf' => richText,
       'text/plain' => plainText,
