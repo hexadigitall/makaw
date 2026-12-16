@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/features/viewer/presentation/external_file_viewer.dart';
+import 'package:makaw/features/viewer/presentation/pages/spreadsheet_viewer_page.dart';
 import 'package:makaw/features/viewer/presentation/pages/text_viewer_page.dart';
 import 'package:xml/xml.dart';
 
@@ -63,6 +64,15 @@ void main() {
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
           AttachmentFormat.wordXml,
       'application/vnd.oasis.opendocument.text': AttachmentFormat.openDocument,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
+          AttachmentFormat.spreadsheet,
+      'application/vnd.ms-excel.sheet.macroEnabled.12':
+          AttachmentFormat.spreadsheet,
+      'application/vnd.ms-excel': AttachmentFormat.spreadsheet,
+      'application/vnd.oasis.opendocument.spreadsheet':
+          AttachmentFormat.spreadsheet,
+      'text/csv': AttachmentFormat.spreadsheet,
+      'text/tab-separated-values': AttachmentFormat.spreadsheet,
       'application/rtf': AttachmentFormat.richText,
       'text/rtf': AttachmentFormat.richText,
       'text/plain': AttachmentFormat.plainText,
@@ -84,7 +94,126 @@ void main() {
     expect(AttachmentFormat.forMime('image/svg+xml'), AttachmentFormat.svg);
     expect(AttachmentFormat.audio.stagingSuffix, isNull);
     expect(AttachmentFormat.video.stagingSuffix, isNull);
+    expect(AttachmentFormat.spreadsheet.stagingSuffix, isNull);
+    // The Kotlin stage whitelist must accept every suffix Dart can request.
+    final kotlin = File(
+      'android/app/src/main/kotlin/com/hexadigitall/makaw/ExternalFileActivity.kt',
+    ).readAsStringSync();
+    for (final suffix in const [
+      'xlsx',
+      'xlsm',
+      'xltx',
+      'xltm',
+      'xls',
+      'xlt',
+      'ods',
+      'ots',
+      'csv',
+      'tsv',
+    ]) {
+      expect(kotlin, contains('"$suffix"'));
+    }
   });
+
+  test('spreadsheet staging suffix follows strong MIME types and file names', () {
+    expect(
+      AttachmentFormat.spreadsheetStagingSuffix(
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Budget',
+      ),
+      'xlsx',
+    );
+    expect(
+      AttachmentFormat.spreadsheetStagingSuffix(
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Wrong name.xls',
+      ),
+      'xlsx',
+    );
+    expect(
+      AttachmentFormat.spreadsheetStagingSuffix(
+        'application/vnd.ms-excel',
+        'Exported.csv',
+      ),
+      'csv',
+    );
+    expect(
+      AttachmentFormat.spreadsheetStagingSuffix(
+        'application/vnd.ms-excel',
+        'Legacy sheet',
+      ),
+      'xls',
+    );
+    expect(
+      AttachmentFormat.spreadsheetStagingSuffix('text/csv', 'Data.tsv'),
+      'tsv',
+    );
+    expect(
+      AttachmentFormat.spreadsheetStagingSuffix(
+        'text/csv; charset=utf-8',
+        'No extension',
+      ),
+      'csv',
+    );
+    expect(
+      AttachmentFormat.spreadsheetStagingSuffix(
+        'application/vnd.oasis.opendocument.spreadsheet',
+        'Ledger.ots',
+      ),
+      'ots',
+    );
+    expect(
+      AttachmentFormat.spreadsheetStagingSuffix(
+        'application/octet-stream',
+        'Fallback.ods',
+      ),
+      'ods',
+    );
+  });
+
+  testWidgets(
+    'spreadsheet delivery stages the real extension and opens a temporary reader',
+    (tester) async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'describe') {
+          return {
+            'mime': 'text/csv',
+            'uri': 'content://fixture/opaque-sheet',
+            'title': 'Quarterly report',
+          };
+        }
+        expect(call.arguments, {'suffix': 'csv'});
+        return 'test/fixtures/external-reader.csv';
+      });
+      await tester.pumpWidget(const ExternalFileViewerApp());
+      await tester.pump();
+      for (
+        var attempt = 0;
+        attempt < 60 &&
+            (find.byType(SpreadsheetViewerPage).evaluate().isEmpty ||
+                find.text('Item').evaluate().isEmpty);
+        attempt++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(find.byType(SpreadsheetViewerPage), findsOneWidget);
+      expect(find.text('Item'), findsOneWidget);
+      final page = tester.widget<SpreadsheetViewerPage>(
+        find.byType(SpreadsheetViewerPage),
+      );
+      expect(page.title, 'Quarterly report');
+      expect(page.temporary, isTrue);
+      await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+      await tester.pump();
+      expect(finishes, 1);
+      expect(calls, ['describe', 'stage']);
+    },
+  );
 
   testWidgets(
     'chooser delivery opens a single reader; Back dismisses its menu before finishing',

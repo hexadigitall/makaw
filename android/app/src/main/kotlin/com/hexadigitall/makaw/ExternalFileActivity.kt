@@ -141,7 +141,10 @@ class ExternalFileActivity : FlutterActivity() {
     // Only path-based readers stage. Never use DISPLAY_NAME, _data or an
     // untrusted document ID as a path; never modify the provider's original.
     private fun stage(uri: Uri, suffix: String): File {
-        require(suffix in setOf("pdf", "epub", "doc", "docx", "odt", "rtf", "txt", "img"))
+        require(suffix in setOf(
+            "pdf", "epub", "doc", "docx", "odt", "rtf", "txt", "img",
+            "xlsx", "xlsm", "xltx", "xltm", "xls", "xlt", "ods", "ots", "csv", "tsv"
+        ))
         staged?.let { return it }
         val dest = newStage(cacheDir, suffix)
         synchronized(this) {
