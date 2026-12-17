@@ -29,8 +29,9 @@ class SpreadsheetViewerPage extends StatefulWidget {
   final String filePath;
   final String title;
   final VoidCallback? onClose;
+  final bool temporary; // A borrowed attachment has no durable reading-state key.
 
-  const SpreadsheetViewerPage({super.key, required this.filePath, this.title = '', this.onClose});
+  const SpreadsheetViewerPage({super.key, required this.filePath, this.title = '', this.onClose, this.temporary = false});
 
   @override
   State<SpreadsheetViewerPage> createState() => _SpreadsheetViewerPageState();
@@ -62,7 +63,7 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
   }
 
   Future<void> _saveSheetState() async {
-    if (_sheets.isEmpty) return;
+    if (widget.temporary || _sheets.isEmpty) return;
     await DocumentStateService.saveProgress(
       widget.filePath,
       title: widget.title.isNotEmpty ? widget.title : widget.filePath.split('\\').last.split('/').last,
@@ -124,7 +125,9 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
         }
       }
 
-      final saved = await DocumentStateService.getState(widget.filePath);
+      final saved = widget.temporary
+          ? null
+          : await DocumentStateService.getState(widget.filePath);
       final restoredSheet = (saved != null && sheets.isNotEmpty)
           ? (saved.currentPage - 1).clamp(0, sheets.length - 1)
           : 0;

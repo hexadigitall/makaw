@@ -9,6 +9,7 @@ import '../../pdf/presentation/pages/pdf_viewer_page.dart';
 import 'external_audio_player.dart';
 import 'pages/document_viewer_page.dart';
 import 'pages/epub_viewer_page.dart';
+import 'pages/spreadsheet_viewer_page.dart';
 import 'pages/text_viewer_page.dart';
 
 enum AttachmentFormat {
@@ -19,6 +20,7 @@ enum AttachmentFormat {
   openDocument('odt'),
   richText('rtf'),
   plainText('txt'),
+  spreadsheet(null),
   image('img'),
   svg('img'),
   video(null),
@@ -26,6 +28,40 @@ enum AttachmentFormat {
 
   const AttachmentFormat(this.stagingSuffix);
   final String? stagingSuffix;
+
+  /// Picks the staging extension for a borrowed spreadsheet.
+  ///
+  /// Strong provider MIME types win over the display name; ambiguous providers
+  /// (for example `application/vnd.ms-excel` for CSV or XLS) fall back to the
+  /// file's own extension. The staged file is later parsed by extension.
+  static String spreadsheetStagingSuffix(String mime, String title) {
+    final type = mime.split(';').first.trim().toLowerCase();
+    final dot = title.lastIndexOf('.');
+    final ext = dot >= 0 ? title.substring(dot + 1).trim().toLowerCase() : '';
+    const sheetExtensions = {
+      'xlsx',
+      'xlsm',
+      'xltx',
+      'xltm',
+      'xls',
+      'xlt',
+      'ods',
+      'ots',
+      'csv',
+      'tsv',
+    };
+    bool isSheet(String value) => sheetExtensions.contains(value);
+    return switch (type) {
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' =>
+        isSheet(ext) && const {'xlsm', 'xltx', 'xltm'}.contains(ext) ? ext : 'xlsx',
+      'application/vnd.ms-excel.sheet.macroenabled.12' => 'xlsm',
+      'application/vnd.oasis.opendocument.spreadsheet' => ext == 'ots' ? 'ots' : 'ods',
+      'application/vnd.ms-excel' => isSheet(ext) ? ext : 'xls',
+      'text/csv' || 'text/comma-separated-values' => ext == 'tsv' ? 'tsv' : 'csv',
+      'text/tab-separated-values' => 'tsv',
+      _ => isSheet(ext) ? ext : 'xlsx',
+    };
+  }
 
   static AttachmentFormat? forMime(String mime) {
     final type = mime.split(';').first.trim().toLowerCase();
@@ -40,6 +76,13 @@ enum AttachmentFormat {
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document' =>
         wordXml,
       'application/vnd.oasis.opendocument.text' => openDocument,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+      'application/vnd.ms-excel.sheet.macroenabled.12' ||
+      'application/vnd.ms-excel' ||
+      'application/vnd.oasis.opendocument.spreadsheet' ||
+      'text/csv' ||
+      'text/comma-separated-values' ||
+      'text/tab-separated-values' => spreadsheet,
       'application/rtf' || 'text/rtf' => richText,
       'text/plain' => plainText,
       _ => null,
@@ -60,7 +103,13 @@ class _Attachment {
     final format = AttachmentFormat.forMime(data?['mime'] ?? '');
     if (format == null) throw const FormatException('Unsupported file type.');
     final uri = Uri.parse(data!['uri']!);
-    final suffix = format.stagingSuffix;
+    final suffix =
+        format == AttachmentFormat.spreadsheet
+            ? AttachmentFormat.spreadsheetStagingSuffix(
+              data['mime'] ?? '',
+              data['title'] ?? '',
+            )
+            : format.stagingSuffix;
     final path =
         suffix == null
             ? null
@@ -85,6 +134,12 @@ class _Attachment {
         temporary: true,
       ),
       AttachmentFormat.plainText => TextViewerPage(
+        filePath: path!,
+        title: title,
+        onClose: close,
+        temporary: true,
+      ),
+      AttachmentFormat.spreadsheet => SpreadsheetViewerPage(
         filePath: path!,
         title: title,
         onClose: close,
