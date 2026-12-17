@@ -1971,7 +1971,6 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                 ('New Folder', Icons.create_new_folder_outlined, () { Navigator.pop(ctx); _handleCrudAction('new_folder', null); }),
                 ('Save', Icons.save_outlined, () { Navigator.pop(ctx); _saveActiveFile(); }),
                 ('Close Editor', Icons.close, () { Navigator.pop(ctx); _closeActiveTab(); }),
-                ('Run and Debug', Icons.play_circle_outline, () { Navigator.pop(ctx); _showIdeToast('Run & Debug coming soon'); }),
                 ('Toggle Terminal', Icons.terminal, () { Navigator.pop(ctx); setState(() => _showDesktopTerminal = !_showDesktopTerminal); }),
                 ('Toggle Live Preview', Icons.visibility, () { Navigator.pop(ctx); setState(() => _showDesktopPreview = !_showDesktopPreview); }),
                 ('Source Control', Icons.source_outlined, () { Navigator.pop(ctx); setState(() => _leftPanelMode = _LeftPanelMode.sourceControl); }),
@@ -2348,11 +2347,6 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                 );
               },
             ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.call_split, color: Colors.white38, size: 15),
-            tooltip: 'Split editor',
-            onPressed: () => _showIdeToast('Split editor coming soon'),
           ),
           const SizedBox(width: 6),
         ],

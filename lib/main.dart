@@ -5253,7 +5253,6 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                     _ellipsisItem(Icons.visibility_off, 'New Incognito', () { Navigator.of(ctx).pop(); Future.microtask(() => _createBrowserTab(incognito: true)); }),
                     _ellipsisItem(Icons.home_rounded, 'Makaw Home', () { Navigator.of(ctx).pop(); Future.microtask(_goToMakawHome); }),
                     _ellipsisItem(Icons.auto_awesome, 'Ask AI about this page', () { Navigator.of(ctx).pop(); Future.microtask(_showBrowserAiMode); }),
-                    _ellipsisItem(Icons.folder, 'Add to Group', () { _showToast('Tab groups coming soon'); Navigator.of(ctx).pop(); }),
                     _ellipsisItem(Icons.history, 'History', () { Navigator.of(ctx).pop(); _switchToView('history'); }),
                     _ellipsisItem(Icons.delete_sweep, 'Delete Browsing Data', () {
                       Navigator.of(ctx).pop();

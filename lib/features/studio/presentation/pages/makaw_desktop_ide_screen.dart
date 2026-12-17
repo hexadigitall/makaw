@@ -521,7 +521,6 @@ class _MakawDesktopIdeScreenState extends State<MakawDesktopIdeScreen> {
           _buildActivityIcon('explorer', Icons.copy_rounded, 'Explorer (Ctrl+Shift+E)'),
           _buildActivityIcon('search', Icons.search_rounded, 'Search (Ctrl+Shift+F)'),
           _buildActivityIcon('git', Icons.fork_right_rounded, 'Source Control (Ctrl+Shift+G)'),
-          _buildActivityIcon('debug', Icons.play_arrow_outlined, 'Run and Debug'),
           const Spacer(),
           _buildActivityIcon('settings', Icons.settings_outlined, 'Settings'),
           const SizedBox(height: 6),
