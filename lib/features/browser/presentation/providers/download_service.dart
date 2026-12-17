@@ -848,6 +848,21 @@ class DownloadService extends ChangeNotifier {
     return true;
   }
 
+  /// Forgets private download records whose files were removed or restored by
+  /// the unified Vault. The Vault already moved/deleted the bytes, so this
+  /// only clears stale history entries.
+  Future<void> forgetPrivateRecordsForPaths(Iterable<String> paths) async {
+    final targets = paths.toSet();
+    if (targets.isEmpty) return;
+    final before = _privateDownloads.length;
+    _privateDownloads.removeWhere(
+      (item) => item.savePath != null && targets.contains(item.savePath),
+    );
+    if (_privateDownloads.length == before) return;
+    notifyListeners();
+    await _savePrivateHistory();
+  }
+
   void retryAllFailed({bool isPrivate = false}) {
     for (final d in _listFor(
       isPrivate,

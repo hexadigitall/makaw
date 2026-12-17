@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../../app/providers/service_providers.dart';
 import '../providers/download_manager_provider.dart';
 import '../providers/download_service.dart';
 
@@ -30,11 +31,11 @@ class DownloadsWidget extends ConsumerWidget {
 
     return ListenableBuilder(
       listenable: mgr,
-      builder: (context, _) => _buildList(context, mgr),
+      builder: (context, _) => _buildList(context, ref, mgr),
     );
   }
 
-  Widget _buildList(BuildContext context, DownloadService mgr) {
+  Widget _buildList(BuildContext context, WidgetRef ref, DownloadService mgr) {
     final dl = isPrivate ? mgr.privateDownloads : mgr.downloads;
     final active = isPrivate ? mgr.activePrivateDownloads : mgr.activeDownloads;
     final completed = isPrivate ? mgr.completedPrivateDownloads : mgr.completedDownloads;
@@ -52,19 +53,19 @@ class DownloadsWidget extends ConsumerWidget {
                   children: [
                     if (active.isNotEmpty) ...[
                       _buildSectionLabel(context, 'Active (${active.length})'),
-                      ...active.map((d) => _buildDownloadItem(context, d, mgr)),
+                      ...active.map((d) => _buildDownloadItem(context, ref, d, mgr)),
                     ],
                     if (paused.isNotEmpty) ...[
                       _buildSectionLabel(context, 'Paused (${paused.length})'),
-                      ...paused.map((d) => _buildDownloadItem(context, d, mgr)),
+                      ...paused.map((d) => _buildDownloadItem(context, ref, d, mgr)),
                     ],
                     if (completed.isNotEmpty) ...[
                       _buildSectionLabel(context, 'Completed (${completed.length})'),
-                      ...completed.map((d) => _buildDownloadItem(context, d, mgr)),
+                      ...completed.map((d) => _buildDownloadItem(context, ref, d, mgr)),
                     ],
                     if (failed.isNotEmpty) ...[
                       _buildSectionLabel(context, 'Failed (${failed.length})'),
-                      ...failed.map((d) => _buildDownloadItem(context, d, mgr)),
+                      ...failed.map((d) => _buildDownloadItem(context, ref, d, mgr)),
                     ],
                     const SizedBox(height: 16),
                   ],
@@ -177,7 +178,7 @@ class DownloadsWidget extends ConsumerWidget {
     );
   }
 
-  Widget _buildDownloadItem(BuildContext context, DownloadItem item, DownloadService mgr) {
+  Widget _buildDownloadItem(BuildContext context, WidgetRef ref, DownloadItem item, DownloadService mgr) {
     final c = MakawColors.of(context);
     final canOpen = item.state == DownloadState.completed && item.savePath != null;
     return Material(
@@ -249,7 +250,7 @@ class DownloadsWidget extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                _buildActionButton(context, item, mgr),
+                _buildActionButton(context, ref, item, mgr),
               ],
             ),
           ),
@@ -312,7 +313,7 @@ class DownloadsWidget extends ConsumerWidget {
     }
   }
 
-  Widget _buildActionButton(BuildContext context, DownloadItem item, DownloadService mgr) {
+  Widget _buildActionButton(BuildContext context, WidgetRef ref, DownloadItem item, DownloadService mgr) {
     switch (item.state) {
       case DownloadState.downloading:
         return _smallBtn(context, Icons.pause, 'Pause', () => mgr.pause(item));
@@ -336,7 +337,10 @@ class DownloadsWidget extends ConsumerWidget {
                 _smallBtn(context, Icons.drive_file_move_outlined, 'Export copy to device', () => onExportPrivate!(item)),
                 const SizedBox(width: 4),
               ],
-              _smallBtn(context, Icons.delete_outline_rounded, 'Delete private file', () => mgr.deletePrivateFile(item)),
+              _smallBtn(context, Icons.delete_outline_rounded, 'Delete private file', () async {
+                await mgr.deletePrivateFile(item);
+                await ref.read(vaultServiceProvider)?.reconcile();
+              }),
             ],
           );
         }

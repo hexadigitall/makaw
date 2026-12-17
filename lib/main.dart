@@ -29,6 +29,7 @@ import 'dart:math' as math;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core/platform/file_exclusion_filter.dart';
 import 'core/platform/platform_paths.dart';
+import 'core/platform/media_scanner.dart';
 import 'core/utils/media_filename_heuristics.dart';
 import 'dart:convert';
 import 'dart:collection';
@@ -113,6 +114,8 @@ import 'features/portal/domain/home_activity.dart';
 import 'features/portal/domain/home_quick_actions.dart';
 import 'features/portal/presentation/pages/makaw_home_portal_page.dart';
 import 'features/portal/presentation/pages/universal_search_palette.dart';
+import 'features/vault/data/services/vault_service.dart';
+import 'features/vault/presentation/pages/vault_page.dart';
 import 'features/portal/presentation/pages/desktop_portal_shell.dart';
 import 'core/storage/makaw_manager_db.dart';
 import 'core/storage/bookmark_service.dart';
@@ -1231,6 +1234,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           initialOpenFolderId: pendingFolder,
           onOpenMusic: () => _switchToView('music'),
           onHome: () => Navigator.of(context).pop(),
+          onOpenVault: () => unawaited(_openPrivateFolder()),
           onOpenInBrowser: (url) {
             if (Navigator.of(context).canPop()) {
               Navigator.of(context).pop();
@@ -1326,6 +1330,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   DateTime? _lastDialogBlockToast;
   final FfmpegStitchService _ffmpegStitch = FfmpegStitchService();
   DownloadService? _downloadManager;
+  VaultService? _vaultService;
   NewsFeedService? _newsService;
   int _landingFocusRequest = 0;
   UpdateService? _updateService;
@@ -1588,6 +1593,9 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
               ]);
               unawaited(_loadHomeRecentFiles());
             }
+            if (isPrivate && item.state == DownloadState.completed) {
+              unawaited(_vaultService?.reconcile());
+            }
             if (mounted) {
               _showDownloadBanner(
                 item,
@@ -1598,6 +1606,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           },
         );
         ref.read(downloadServiceProvider.notifier).state = _downloadManager;
+        _vaultService = VaultService(
+          publicDownloadsDirectory: () async => Directory(_defaultDownloadDir()),
+        );
+        ref.read(vaultServiceProvider.notifier).state = _vaultService;
+        unawaited(_vaultService!.ensureInitialized());
         _adBlocker.onBlacklistUpdated = () {};
         _adBlocker.updateBlacklist();
         _initDb();
@@ -6354,14 +6367,67 @@ TappableIcon(
     _goToMakawHome();
   }
 
-  /// Home → Private tile: authenticate (PV3), then open Videos directly
-  /// inside the Private smart folder — no intermediate hub screen.
+  /// Home → Private tile: authenticate (PV3), then open the Private Vault
+  /// tool. The Vault exists even when empty, so this never depends on private
+  /// content already being present.
   Future<void> _openPrivateFolder() async {
     if (!mounted) return;
     final ok = await showPrivacyGate(context);
     if (!ok || !mounted) return;
-    _pendingVideoFolderId = 'smart:private';
-    _switchToView('player');
+    final vault = _vaultService;
+    if (vault == null) {
+      _showToast('Vault is not ready yet');
+      return;
+    }
+    _scheduleNavigation(() {
+      if (!mounted) return;
+      Navigator.of(context).push(_fastToolRoute(VaultPage(
+        service: vault,
+        onOpenFile: (path) async {
+          _openFile(path, isPrivate: true);
+        },
+        onEntriesRestored: _handleVaultRestored,
+        onEntriesRemoved: _handleVaultRemoved,
+      )));
+    });
+  }
+
+  /// After Vault entries are restored to public storage: refresh libraries,
+  /// recents and the OS media index so restored files join the general
+  /// population immediately.
+  Future<void> _handleVaultRestored(List<String> paths) async {
+    if (paths.isEmpty) return;
+    await MediaScanner.scan(paths);
+    var documentsChanged = false;
+    for (final path in paths) {
+      final lower = path.toLowerCase();
+      if (const ['.mp4', '.mkv', '.webm', '.avi', '.mov', '.flv', '.wmv', '.3gp', '.m4v', '.ts']
+          .any(lower.endsWith)) {
+        _videoService.registerNewDownload(path);
+      } else if (const ['.mp3', '.flac', '.wav', '.ogg', '.aac', '.m4a', '.wma', '.opus']
+          .any(lower.endsWith)) {
+        _musicService.registerNewDownload(path);
+      } else if (const ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif']
+          .any(lower.endsWith)) {
+        _imageService.markCatalogDirty();
+      } else {
+        documentsChanged = true;
+      }
+      await FileRecentsService.record(path);
+    }
+    if (documentsChanged) {
+      await _documentService.scanAllDocuments();
+    }
+    unawaited(_imageService.reconcileIfDirty());
+    if (mounted) unawaited(_loadHomeRecentFiles());
+  }
+
+  /// Keeps DownloadService's private history in sync when the Vault deletes
+  /// entries, and drops removed paths from the OS media index.
+  Future<void> _handleVaultRemoved(List<String> paths) async {
+    if (paths.isEmpty) return;
+    await _downloadManager?.forgetPrivateRecordsForPaths(paths);
+    await MediaScanner.scan(paths);
   }
 
   Future<void> _goIncognitoNtp() async {

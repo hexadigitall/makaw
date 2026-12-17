@@ -7,7 +7,9 @@
 class FileExclusionFilter {
   FileExclusionFilter._();
 
-  /// App-managed, non-indexed directory used for Incognito / private downloads.
+  /// App-managed, non-indexed directory used for the Private Vault (Incognito
+  /// downloads and media moved out of public libraries). The legacy directory
+  /// name is retained so every existing privacy guard keeps matching.
   static const String privateDownloadsDirName = '.makaw_private_downloads';
 
   /// App-managed, recoverable trash directory (excluded from public indexing).

@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import '../../../../core/platform/session_paths.dart';
 import '../../../../core/platform/platform_paths.dart';
+import '../../../../core/platform/media_scanner.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../../../core/services/privacy_gate_service.dart';
@@ -26,6 +27,7 @@ import '../../data/services/video_player_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
 import '../../../music/data/services/music_player_service.dart';
+import '../../../vault/domain/vault_models.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/storage/subtitle_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
@@ -3518,6 +3520,7 @@ class VideoPlayerWidget extends ConsumerStatefulWidget {
   final void Function()? onOpenMusic;
   final void Function()? onHome;
   final void Function(String url)? onOpenInBrowser;
+  final VoidCallback? onOpenVault;
 
   /// Smart-folder id to open on first frame (e.g. `smart:private` from the
   /// Home Private tile). Private folders still resolve only while the
@@ -3529,6 +3532,7 @@ class VideoPlayerWidget extends ConsumerStatefulWidget {
     this.onOpenMusic,
     this.onHome,
     this.onOpenInBrowser,
+    this.onOpenVault,
     this.initialOpenFolderId,
   });
 
@@ -4079,10 +4083,13 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               if (v == 'refresh') _service.scanAllVideos(force: true);
               else if (v == 'select') setState(() => _selectMode = true);
               else if (v == 'organize') _showOrganizeMoviesDialog();
+              else if (v == 'vault') widget.onOpenVault?.call();
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'organize', child: ListTile(leading: Icon(Icons.drive_file_move_outlined), title: Text('Organize movies into folders…'))),
               const PopupMenuItem(value: 'select', child: ListTile(leading: Icon(Icons.checklist), title: Text('Select'))),
+              if (widget.onOpenVault != null)
+                const PopupMenuItem(value: 'vault', child: ListTile(leading: Icon(Icons.lock_outline_rounded), title: Text('Open Vault'))),
               const PopupMenuItem(value: 'refresh', child: ListTile(leading: Icon(Icons.refresh), title: Text('Refresh'))),
             ],
           ),
@@ -4135,6 +4142,11 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             onPressed: selected.isEmpty ? null : () => _moveVideosWithPicker(selected),
           ),
           IconButton(
+            icon: const Icon(Icons.lock_outline_rounded, color: Color(0xFFC084FC), size: 21),
+            tooltip: 'Move to Vault',
+            onPressed: selected.isEmpty ? null : () => unawaited(_moveVideosToVault(selected)),
+          ),
+          IconButton(
             icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 21),
             tooltip: 'Delete Selected',
             onPressed: selected.isEmpty ? null : () => _deleteBatchDialog(selected),
@@ -4164,6 +4176,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                 _showSeriesOverrideDialog(selected);
               } else if (opt == 'share' && selected.isNotEmpty) {
                 Share.shareXFiles(selected.map((v) => XFile(v.filePath)).toList());
+              } else if (opt == 'vault' && selected.isNotEmpty) {
+                unawaited(_moveVideosToVault(selected));
               }
             },
             itemBuilder: (_) => [
@@ -4174,6 +4188,17 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     Icon(allSelected ? Icons.deselect_rounded : Icons.select_all_rounded, size: 18),
                     const SizedBox(width: 10),
                     Text(allSelected ? 'Deselect all' : 'Select all'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'vault',
+                enabled: selected.isNotEmpty,
+                child: const Row(
+                  children: [
+                    Icon(Icons.lock_outline_rounded, size: 18, color: Color(0xFFC084FC)),
+                    SizedBox(width: 10),
+                    Text('Move to Vault'),
                   ],
                 ),
               ),
@@ -4583,12 +4608,12 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Hidden from public tabs. Move to Private Storage to hide from Android Gallery.',
+              'Flagged private. Move to Vault to hide from Gallery, other apps and public libraries.',
               style: TextStyle(color: _c.textSecondary, fontSize: 11.5),
             ),
           ),
           TextButton(
-            onPressed: () => _movePrivateToAppStorage(videos),
+            onPressed: () => unawaited(_moveVideosToVault(videos)),
             child: Text(
               'Move to Vault',
               style: TextStyle(color: _c.isDark ? const Color(0xFFC084FC) : const Color(0xFF7E22CE), fontWeight: FontWeight.w700, fontSize: 12),
@@ -5259,6 +5284,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         _buildPopupMenuRowItem('series', Icons.video_library_outlined, 'Set series name...'),
         _buildPopupMenuRowItem('category', Icons.category_outlined, 'Change category…'),
         _buildPopupMenuRowItem('move', Icons.drive_file_move_outlined, 'Move to folder…'),
+        _buildPopupMenuRowItem('vault', Icons.lock_outline_rounded, 'Move to Vault', color: const Color(0xFFC084FC)),
         _buildPopupMenuRowItem('subtitle', Icons.subtitles_outlined, 'Download subtitle'),
         _buildPopupMenuRowItem('info', Icons.info_outline_rounded, 'Details'),
         _buildPopupMenuRowItem('share', Icons.share_rounded, 'Share'),
@@ -5295,6 +5321,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       _showSeriesOverrideDialog([v]);
     } else if (opt == 'move') {
       _moveVideosWithPicker([v]);
+    } else if (opt == 'vault') {
+      unawaited(_moveVideosToVault([v]));
     } else if (opt == 'playlist') {
       _addToPlaylistSheet(v);
     } else if (opt == 'queue') {
@@ -5593,15 +5621,32 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     _toast(picked.cleared ? 'Reset to Auto category' : 'Category updated');
   }
 
-  Future<void> _movePrivateToAppStorage(List<VideoFileInfo> videos) async {
-    if (videos.isEmpty) return;
+  Future<void> _moveVideosToVault(List<VideoFileInfo> videos) async {
+    if (videos.isEmpty || !mounted) return;
+    if (!privacyGateService.isUnlocked) {
+      final ok = await showPrivacyGate(context);
+      if (!ok || !mounted) return;
+    } else {
+      privacyGateService.touch();
+    }
+    final vault = ref.read(vaultServiceProvider);
+    if (vault == null) {
+      _toast('Vault is not available');
+      return;
+    }
+    final count = videos.length;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
-        title: Text('Move to Private Storage?', style: TextStyle(color: _c.textPrimary, fontSize: 15)),
+        title: Text(
+          'Move to Vault?',
+          style: TextStyle(color: _c.textPrimary, fontSize: 15),
+        ),
         content: Text(
-          'Move ${videos.length} file${videos.length == 1 ? '' : 's'} into Makaw\'s .nomedia private storage so other gallery apps hide ${videos.length == 1 ? 'it' : 'them'} cleanly?',
+          'Move $count video${count == 1 ? '' : 's'} into Makaw\'s Private Vault? '
+          '${count == 1 ? 'It' : 'They'} will be hidden from Gallery, other apps and public libraries. '
+          'Restore ${count == 1 ? 'it' : 'them'} anytime from the Vault.',
           style: TextStyle(color: _c.textSecondary, fontSize: 13),
         ),
         actions: [
@@ -5610,18 +5655,42 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             child: Text('Cancel', style: TextStyle(color: _c.textSecondary)),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC084FC)),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF9333EA),
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Move'),
+            child: const Text('Move to Vault'),
           ),
         ],
       ),
     );
     if (confirmed != true || !mounted) return;
-    final res = await _service.moveVideosToPrivateStorage(videos);
+    final res = await vault.moveIntoVault(
+      videos.map((v) => v.filePath).toList(growable: false),
+      source: VaultSource.videoMove,
+      includeSidecars: true,
+    );
     if (!mounted) return;
-    setState(() => _openVirtualFolderId = null);
-    _toast('Moved ${res.movedCount} video${res.movedCount == 1 ? '' : 's'} to Private Storage');
+    if (res.movedSourcePaths.isNotEmpty) {
+      await _service.detachMovedToVault(res.movedSourcePaths);
+      await MediaScanner.scan(res.movedSourcePaths);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectMode = false;
+      _selectedVideoPaths.clear();
+      if (_openVirtualFolderId == 'smart:private') {
+        _openVirtualFolderId = null;
+      }
+    });
+    if (res.movedCount > 0) {
+      _toast('Moved ${res.movedCount} video${res.movedCount == 1 ? '' : 's'} to Vault');
+    } else if (res.errors.isNotEmpty) {
+      _toast(res.errors.first);
+    } else {
+      _toast('No videos moved');
+    }
   }
 
   void _infoDialog(VideoFileInfo v) {

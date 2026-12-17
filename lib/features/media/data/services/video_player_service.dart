@@ -1502,6 +1502,57 @@ class VideoPlayerService extends ChangeNotifier {
     return _knownModifiedByPath.remove(path) != null;
   }
 
+  /// Drops all public-library records for videos moved into the Private Vault.
+  /// Those files now live in the app-private Vault and must not remain in
+  /// video lists, folders, resume history, favourites or playlists.
+  Future<void> detachMovedToVault(List<String> oldPaths) async {
+    if (oldPaths.isEmpty) return;
+    final paths = oldPaths.toSet();
+    final removedIds = <int>{};
+    var changed = false;
+    final kept = <VideoFileInfo>[];
+    for (final video in _allVideos) {
+      if (paths.contains(video.filePath)) {
+        removedIds.add(video.id);
+        changed = true;
+      } else {
+        kept.add(video);
+      }
+    }
+    if (changed) {
+      _allVideos = kept;
+    }
+    for (final path in paths) {
+      if (_resumeData.remove(path) != null) changed = true;
+      if (_watchHistory.remove(path) != null) changed = true;
+      if (_categoryOverrides.remove(path) != null) changed = true;
+      if (_seriesOverrides.remove(path) != null) changed = true;
+      if (_mediaStoreDurations.remove(path) != null) changed = true;
+      if (_knownModifiedByPath.remove(path) != null) changed = true;
+    }
+    if (removedIds.isNotEmpty) {
+      _favoriteIds.removeWhere(removedIds.contains);
+      for (final playlist in _playlists) {
+        final ids = playlist['videoIds'];
+        if (ids is List) ids.removeWhere(removedIds.contains);
+      }
+    }
+    if (_activeVideoPath != null && paths.contains(_activeVideoPath)) {
+      stopActiveVideo(deferNotify: true);
+    }
+    if (!changed) return;
+    _organize();
+    notifyListeners();
+    await _saveVideosToCache();
+    await _saveResumePositions();
+    await _saveWatchHistory();
+    await _saveCategoryOverrides();
+    await _saveSeriesOverrides();
+    await _saveFavorites();
+    await _savePlaylists();
+    await MediaFreshnessTracker.instance.flush();
+  }
+
   /// Moves explicit/private videos (and subtitle sidecars) out of public shared
   /// storage into Makaw's `.nomedia` app-private directory so Gallery/Photos
   /// hide them immediately while preserving metadata links until Vault lock.

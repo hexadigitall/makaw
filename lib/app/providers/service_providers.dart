@@ -7,8 +7,10 @@ import 'package:makaw/features/news/data/services/news_feed_service.dart';
 import 'package:makaw/core/services/terminal_sessions_store.dart';
 import 'package:makaw/features/terminal/application/terminal_runtime_manager.dart';
 import 'package:makaw/features/terminal/data/ssh_vault_service.dart';
+import 'package:makaw/features/vault/data/services/vault_service.dart';
 
 final imageViewerServiceProvider = StateProvider<ImageViewerService?>((ref) => null);
+final vaultServiceProvider = StateProvider<VaultService?>((ref) => null);
 final videoPlayerServiceProvider = StateProvider<VideoPlayerService?>((ref) => null);
 final documentServiceProvider = StateProvider<DocumentService?>((ref) => null);
 final musicPlayerServiceProvider = StateProvider<MusicPlayerService?>((ref) => null);

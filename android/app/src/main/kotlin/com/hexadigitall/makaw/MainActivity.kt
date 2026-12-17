@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.media.MediaPlayer
+import android.media.MediaScannerConnection
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -92,6 +93,20 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     } catch (e: Exception) {
                         result.error("NAV_BAR", e.message, null)
+                    }
+                }
+                "scanMediaFiles" -> {
+                    val paths = call.argument<List<String>>("paths") ?: emptyList()
+                    try {
+                        MediaScannerConnection.scanFile(
+                            applicationContext,
+                            paths.toTypedArray(),
+                            null,
+                            null
+                        )
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SCAN_MEDIA", e.message, null)
                     }
                 }
                 else -> result.notImplemented()
