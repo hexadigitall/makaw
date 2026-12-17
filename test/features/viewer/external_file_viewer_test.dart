@@ -74,6 +74,15 @@ void main() {
       'text/csv': AttachmentFormat.spreadsheet,
       'text/comma-separated-values': AttachmentFormat.spreadsheet,
       'text/tab-separated-values': AttachmentFormat.spreadsheet,
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation':
+          AttachmentFormat.presentation,
+      'application/vnd.openxmlformats-officedocument.presentationml.template':
+          AttachmentFormat.presentation,
+      'application/vnd.openxmlformats-officedocument.presentationml.slideshow':
+          AttachmentFormat.presentation,
+      'application/vnd.ms-powerpoint': AttachmentFormat.presentation,
+      'application/vnd.oasis.opendocument.presentation':
+          AttachmentFormat.presentation,
       'application/rtf': AttachmentFormat.richText,
       'text/rtf': AttachmentFormat.richText,
       'text/plain': AttachmentFormat.plainText,
@@ -96,6 +105,7 @@ void main() {
     expect(AttachmentFormat.audio.stagingSuffix, isNull);
     expect(AttachmentFormat.video.stagingSuffix, isNull);
     expect(AttachmentFormat.spreadsheet.stagingSuffix, isNull);
+    expect(AttachmentFormat.presentation.stagingSuffix, isNull);
     // The Kotlin stage whitelist must accept every suffix Dart can request.
     final kotlin = File(
       'android/app/src/main/kotlin/com/hexadigitall/makaw/ExternalFileActivity.kt',
@@ -111,6 +121,16 @@ void main() {
       'ots',
       'csv',
       'tsv',
+      'pptx',
+      'pptm',
+      'ppsx',
+      'ppsm',
+      'potx',
+      'potm',
+      'odp',
+      'otp',
+      'fodp',
+      'ppt',
     ]) {
       expect(kotlin, contains('"$suffix"'));
     }
@@ -176,6 +196,65 @@ void main() {
         'Fallback.ods',
       ),
       'ods',
+    );
+  });
+
+  test('presentation staging suffix follows strong MIME types and file names', () {
+    expect(
+      AttachmentFormat.presentationStagingSuffix(
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'Roadmap',
+      ),
+      'pptx',
+    );
+    expect(
+      AttachmentFormat.presentationStagingSuffix(
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'Macro deck.pptm',
+      ),
+      'pptm',
+    );
+    expect(
+      AttachmentFormat.presentationStagingSuffix(
+        'application/vnd.openxmlformats-officedocument.presentationml.template',
+        'Template',
+      ),
+      'potx',
+    );
+    expect(
+      AttachmentFormat.presentationStagingSuffix(
+        'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
+        'Show.ppsm',
+      ),
+      'ppsm',
+    );
+    expect(
+      AttachmentFormat.presentationStagingSuffix(
+        'application/vnd.ms-powerpoint',
+        'Exported.pptx',
+      ),
+      'pptx',
+    );
+    expect(
+      AttachmentFormat.presentationStagingSuffix(
+        'application/vnd.ms-powerpoint',
+        'Legacy deck',
+      ),
+      'ppt',
+    );
+    expect(
+      AttachmentFormat.presentationStagingSuffix(
+        'application/vnd.oasis.opendocument.presentation',
+        'Notes.fodp',
+      ),
+      'fodp',
+    );
+    expect(
+      AttachmentFormat.presentationStagingSuffix(
+        'application/octet-stream',
+        'Fallback.odp',
+      ),
+      'odp',
     );
   });
 

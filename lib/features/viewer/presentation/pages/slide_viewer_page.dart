@@ -19,12 +19,14 @@ class SlideViewerPage extends StatefulWidget {
   final String filePath;
   final String title;
   final VoidCallback? onClose;
+  final bool temporary; // A borrowed attachment has no durable reading-state key.
 
   const SlideViewerPage({
     super.key,
     required this.filePath,
     this.title = '',
     this.onClose,
+    this.temporary = false,
   });
 
   @override
@@ -55,7 +57,7 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
   }
 
   Future<void> _saveProgress() async {
-    if (_slides.isEmpty) return;
+    if (widget.temporary || _slides.isEmpty) return;
     await DocumentStateService.saveProgress(
       widget.filePath,
       title: widget.title.isNotEmpty ? widget.title : p.basename(widget.filePath),

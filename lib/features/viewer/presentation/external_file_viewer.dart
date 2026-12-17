@@ -9,6 +9,7 @@ import '../../pdf/presentation/pages/pdf_viewer_page.dart';
 import 'external_audio_player.dart';
 import 'pages/document_viewer_page.dart';
 import 'pages/epub_viewer_page.dart';
+import 'pages/slide_viewer_page.dart';
 import 'pages/spreadsheet_viewer_page.dart';
 import 'pages/text_viewer_page.dart';
 
@@ -21,6 +22,7 @@ enum AttachmentFormat {
   richText('rtf'),
   plainText('txt'),
   spreadsheet(null),
+  presentation(null),
   image('img'),
   svg('img'),
   video(null),
@@ -63,6 +65,45 @@ enum AttachmentFormat {
     };
   }
 
+  /// Picks the staging extension for a borrowed presentation. Strong
+  /// provider MIME types win; ambiguous ones (for example
+  /// `application/vnd.ms-powerpoint`, which also labels OOXML files) fall
+  /// back to the display name's own slide extension. The staged file is
+  /// parsed by extension, like spreadsheets.
+  static String presentationStagingSuffix(String mime, String title) {
+    final type = mime.split(';').first.trim().toLowerCase();
+    final dot = title.lastIndexOf('.');
+    final ext = dot >= 0 ? title.substring(dot + 1).trim().toLowerCase() : '';
+    const slideExtensions = {
+      'pptx',
+      'pptm',
+      'ppsx',
+      'ppsm',
+      'potx',
+      'potm',
+      'odp',
+      'otp',
+      'fodp',
+      'ppt',
+    };
+    bool isSlide(String value) => slideExtensions.contains(value);
+    return switch (type) {
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation' =>
+        isSlide(ext) &&
+                const {'pptm', 'ppsx', 'ppsm', 'potx', 'potm'}.contains(ext)
+            ? ext
+            : 'pptx',
+      'application/vnd.openxmlformats-officedocument.presentationml.template' =>
+        ext == 'potm' ? 'potm' : 'potx',
+      'application/vnd.openxmlformats-officedocument.presentationml.slideshow' =>
+        ext == 'ppsm' ? 'ppsm' : 'ppsx',
+      'application/vnd.oasis.opendocument.presentation' =>
+        ext == 'otp' || ext == 'fodp' ? ext : 'odp',
+      'application/vnd.ms-powerpoint' => isSlide(ext) ? ext : 'ppt',
+      _ => isSlide(ext) ? ext : 'pptx',
+    };
+  }
+
   static AttachmentFormat? forMime(String mime) {
     final type = mime.split(';').first.trim().toLowerCase();
     if (type.startsWith('audio/')) return audio;
@@ -83,6 +124,11 @@ enum AttachmentFormat {
       'text/csv' ||
       'text/comma-separated-values' ||
       'text/tab-separated-values' => spreadsheet,
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+      'application/vnd.openxmlformats-officedocument.presentationml.template' ||
+      'application/vnd.openxmlformats-officedocument.presentationml.slideshow' ||
+      'application/vnd.ms-powerpoint' ||
+      'application/vnd.oasis.opendocument.presentation' => presentation,
       'application/rtf' || 'text/rtf' => richText,
       'text/plain' => plainText,
       _ => null,
@@ -103,13 +149,18 @@ class _Attachment {
     final format = AttachmentFormat.forMime(data?['mime'] ?? '');
     if (format == null) throw const FormatException('Unsupported file type.');
     final uri = Uri.parse(data!['uri']!);
-    final suffix =
-        format == AttachmentFormat.spreadsheet
-            ? AttachmentFormat.spreadsheetStagingSuffix(
-              data['mime'] ?? '',
-              data['title'] ?? '',
-            )
-            : format.stagingSuffix;
+    final suffix = switch (format) {
+      AttachmentFormat.spreadsheet => AttachmentFormat.spreadsheetStagingSuffix(
+        data['mime'] ?? '',
+        data['title'] ?? '',
+      ),
+      AttachmentFormat.presentation =>
+        AttachmentFormat.presentationStagingSuffix(
+          data['mime'] ?? '',
+          data['title'] ?? '',
+        ),
+      _ => format.stagingSuffix,
+    };
     final path =
         suffix == null
             ? null
@@ -140,6 +191,12 @@ class _Attachment {
         temporary: true,
       ),
       AttachmentFormat.spreadsheet => SpreadsheetViewerPage(
+        filePath: path!,
+        title: title,
+        onClose: close,
+        temporary: true,
+      ),
+      AttachmentFormat.presentation => SlideViewerPage(
         filePath: path!,
         title: title,
         onClose: close,

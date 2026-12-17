@@ -143,7 +143,8 @@ class ExternalFileActivity : FlutterActivity() {
     private fun stage(uri: Uri, suffix: String): File {
         require(suffix in setOf(
             "pdf", "epub", "doc", "docx", "odt", "rtf", "txt", "img",
-            "xlsx", "xlsm", "xltx", "xltm", "xls", "xlt", "ods", "ots", "csv", "tsv"
+            "xlsx", "xlsm", "xltx", "xltm", "xls", "xlt", "ods", "ots", "csv", "tsv",
+            "pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "odp", "otp", "fodp", "ppt"
         ))
         staged?.let { return it }
         val dest = newStage(cacheDir, suffix)
