@@ -336,16 +336,24 @@ Future<void> _initMediaNotification() async {
     globalMusicService.notificationStatus = 'channel: ${notif.channelImportance}';
 
     notif.onPlay = () {
-      globalMusicService.player.play();
-      globalMusicService.notifyNowPlaying();
+      final video = VideoPlayerService.shared;
+      if (video != null && video.isVideoPlaying && !globalMusicService.isPlaying) {
+        video.toggleActiveVideoPlayPause();
+      } else {
+        globalMusicService.play();
+      }
     };
     notif.onPause = () {
-      globalMusicService.player.pause();
-      globalMusicService.notifyNowPlaying();
+      final video = VideoPlayerService.shared;
+      if (video != null && video.isVideoPlaying && !globalMusicService.isPlaying) {
+        video.toggleActiveVideoPlayPause();
+      } else {
+        globalMusicService.pause();
+      }
     };
     notif.onNext = () => globalMusicService.nextSong();
     notif.onPrevious = () => globalMusicService.previousSong();
-    notif.onSeek = (pos) => globalMusicService.player.seek(pos);
+    notif.onSeek = (pos) => globalMusicService.seek(pos);
 
     globalMusicService.onNowPlaying = () {
       final song = globalMusicService.currentSong;

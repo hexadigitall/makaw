@@ -598,6 +598,13 @@ class MusicPlayerService extends ChangeNotifier {
       player.playerStateStream.listen((s) {
         if (_disposed) return;
         _isPlaying = s.playing;
+        // Keep the system session/notification in step with ground truth
+        // (Bluetooth/headset/audio-focus/notification-initiated changes),
+        // not only with in-app button presses.
+        MediaNotificationService.instance.syncPlaybackState(
+          isPlaying: _isPlaying,
+          position: _position,
+        );
         if (s.processingState == ProcessingState.completed) {
           if (_loopMode == LoopMode.one) {
             player.seek(Duration.zero);
@@ -1002,12 +1009,31 @@ class MusicPlayerService extends ChangeNotifier {
 
   void togglePlayPause() {
     if (player.playing) {
-      player.pause();
-      _isPlaying = false;
+      pause();
     } else {
-      player.play();
-      _isPlaying = true;
+      play();
     }
+  }
+
+  /// Platform play with [_isPlaying] committed before notifying, so the
+  /// media notification/session always receives the post-action state.
+  /// (Reading _isPlaying synchronously after calling player.play() races
+  /// the playerStateStream update and inverted the notification icon.)
+  Future<void> play() async {
+    if (_queue.isEmpty || _currentIndex < 0) return;
+    if (!debugSkipAudioPlayerPlayback) {
+      await player.play();
+    }
+    _isPlaying = true;
+    notifyNowPlaying();
+  }
+
+  /// Platform pause with [_isPlaying] committed before notifying; see [play].
+  Future<void> pause() async {
+    if (!debugSkipAudioPlayerPlayback) {
+      await player.pause();
+    }
+    _isPlaying = false;
     notifyNowPlaying();
   }
 

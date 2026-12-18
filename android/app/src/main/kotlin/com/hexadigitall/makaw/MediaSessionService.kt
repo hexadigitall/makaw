@@ -15,6 +15,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
 import java.io.File
+import java.util.concurrent.Executors
 
 class MediaSessionService : Service() {
 
@@ -42,6 +43,10 @@ class MediaSessionService : Service() {
         private var lastPositionMs: Long = 0
         private var lastFilePath: String? = null
         private var lastArtworkBitmap: Bitmap? = null
+        private var lastDurationMs: Long = 0
+        @Volatile private var lastIsPlaying: Boolean? = null
+        @Volatile private var artworkToken: String? = null
+        private val artworkExecutor = Executors.newSingleThreadExecutor()
 
         private fun extractArtwork(filePath: String?): Bitmap? {
             if (filePath.isNullOrEmpty()) return null
@@ -53,7 +58,25 @@ class MediaSessionService : Service() {
                 retriever.setDataSource(filePath)
                 val picture = retriever.embeddedPicture
                 if (picture != null) {
-                    return BitmapFactory.decodeByteArray(picture, 0, picture.size)
+                    val full = BitmapFactory.decodeByteArray(picture, 0, picture.size)
+                        ?: return null
+                    // Embedded art can be multi-megapixel; notifications only
+                    // need a small thumbnail and huge bitmaps risk binder
+                    // transaction failures.
+                    val maxDim = 512
+                    val w = full.width
+                    val h = full.height
+                    return if (w > maxDim || h > maxDim) {
+                        val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+                        Bitmap.createScaledBitmap(
+                            full,
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1),
+                            true
+                        )
+                    } else {
+                        full
+                    }
                 }
             } catch (_: Exception) {
             } finally {
@@ -74,11 +97,18 @@ class MediaSessionService : Service() {
                     )
                     .setState(
                         if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                        positionMs, 1.0f
+                        positionMs, if (isPlaying) 1.0f else 0.0f
                     )
                     .build()
                 session.setPlaybackState(state)
-                service.updateNotificationOnly(isPlaying)
+                // Rebuilding the whole notification on every position sync
+                // flickers and burns CPU; only the play/pause icon (state
+                // change) needs a rebuild. Position-only syncs ride the
+                // session PlaybackState above.
+                if (lastIsPlaying != isPlaying) {
+                    lastIsPlaying = isPlaying
+                    service.updateNotificationOnly(isPlaying)
+                }
             }
         }
     }
@@ -140,99 +170,110 @@ class MediaSessionService : Service() {
         return START_STICKY
     }
 
+    private fun channelBuilder(): Notification.Builder {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+    }
+
+    private fun formatDuration(ms: Long): String {
+        val totalSec = ms / 1000
+        val m = totalSec / 60
+        val s = totalSec % 60
+        val h = m / 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m % 60, s) else "%d:%02d".format(m, s)
+    }
+
+    private fun contentText(): String {
+        if (lastArtist.isNotBlank()) return lastArtist
+        return if (lastDurationMs > 0) formatDuration(lastDurationMs) else ""
+    }
+
     @Suppress("DEPRECATION")
+    private fun buildNotification(isPlaying: Boolean): Notification {
+        val playPauseIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        val playPauseAction = if (isPlaying) CALLBACK_PAUSE else CALLBACK_PLAY
+
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            action = "com.hexadigitall.makaw.OPEN_PLAYER"
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            this, 0, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // Lockscreen shows only this redacted public version; track
+        // titles/artist stay private-visibility on the secure lockscreen.
+        val publicVersion = channelBuilder()
+            .setContentTitle("Makaw")
+            .setContentText("Playback in progress")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .build()
+
+        val builder = channelBuilder()
+        builder
+            .setContentTitle(lastTitle)
+            .setContentText(contentText())
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setOngoing(isPlaying)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setContentIntent(contentPendingIntent)
+            .setStyle(Notification.MediaStyle()
+                .setMediaSession(mediaSession?.sessionToken)
+                .setShowActionsInCompactView(0, 1, 2))
+            .addAction(android.R.drawable.ic_media_previous, "Previous", mediaActionIntent(CALLBACK_PREV))
+            .addAction(playPauseIcon, if (isPlaying) "Pause" else "Play", mediaActionIntent(playPauseAction))
+            .addAction(android.R.drawable.ic_media_next, "Next", mediaActionIntent(CALLBACK_NEXT))
+            .setPriority(Notification.PRIORITY_LOW)
+
+        if (lastArtworkBitmap != null) {
+            builder.setLargeIcon(lastArtworkBitmap)
+        }
+
+        return builder.build()
+    }
+
     private fun showNotification(title: String, artist: String, isPlaying: Boolean, filePath: String? = null) {
         lastTitle = title
         lastArtist = artist
+        lastIsPlaying = isPlaying
         if (!filePath.isNullOrEmpty() && filePath != lastFilePath) {
             lastFilePath = filePath
-            lastArtworkBitmap = extractArtwork(filePath)
+            artworkToken = filePath
+            val token = filePath
+            // Artwork decode on a background thread; the notification is
+            // rebuilt once the (downscaled) bitmap lands, if still current.
+            artworkExecutor.execute {
+                val art = extractArtwork(token)
+                if (artworkToken == token) {
+                    lastArtworkBitmap = art
+                    currentService?.updateNotificationOnly(lastIsPlaying ?: isPlaying)
+                }
+            }
         }
-        val playPauseIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        val playPauseAction = if (isPlaying) CALLBACK_PAUSE else CALLBACK_PLAY
-
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
+        val notification = buildNotification(isPlaying)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID, notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
         } else {
-            Notification.Builder(this)
+            startForeground(NOTIFICATION_ID, notification)
         }
-
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            action = "com.hexadigitall.makaw.OPEN_PLAYER"
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            this, 0, openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        builder
-            .setContentTitle(title)
-            .setContentText(artist)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setOngoing(isPlaying)
-            .setShowWhen(false)
-            .setOnlyAlertOnce(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(contentPendingIntent)
-            .setStyle(Notification.MediaStyle()
-                .setMediaSession(mediaSession?.sessionToken)
-                .setShowActionsInCompactView(0, 1, 2))
-            .addAction(android.R.drawable.ic_media_previous, "Previous", mediaActionIntent(CALLBACK_PREV))
-            .addAction(playPauseIcon, if (isPlaying) "Pause" else "Play", mediaActionIntent(playPauseAction))
-            .addAction(android.R.drawable.ic_media_next, "Next", mediaActionIntent(CALLBACK_NEXT))
-            .setPriority(Notification.PRIORITY_LOW)
-
-        if (lastArtworkBitmap != null) {
-            builder.setLargeIcon(lastArtworkBitmap)
-        }
-
-        val notification = builder.build()
-        startForeground(NOTIFICATION_ID, notification)
     }
 
     fun updateNotificationOnly(isPlaying: Boolean) {
-        val playPauseIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        val playPauseAction = if (isPlaying) CALLBACK_PAUSE else CALLBACK_PLAY
-
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            Notification.Builder(this)
-        }
-
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            action = "com.hexadigitall.makaw.OPEN_PLAYER"
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            this, 0, openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        builder
-            .setContentTitle(lastTitle)
-            .setContentText(lastArtist)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setOngoing(isPlaying)
-            .setShowWhen(false)
-            .setOnlyAlertOnce(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(contentPendingIntent)
-            .setStyle(Notification.MediaStyle()
-                .setMediaSession(mediaSession?.sessionToken)
-                .setShowActionsInCompactView(0, 1, 2))
-            .addAction(android.R.drawable.ic_media_previous, "Previous", mediaActionIntent(CALLBACK_PREV))
-            .addAction(playPauseIcon, if (isPlaying) "Pause" else "Play", mediaActionIntent(playPauseAction))
-            .addAction(android.R.drawable.ic_media_next, "Next", mediaActionIntent(CALLBACK_NEXT))
-            .setPriority(Notification.PRIORITY_LOW)
-
-        if (lastArtworkBitmap != null) {
-            builder.setLargeIcon(lastArtworkBitmap)
-        }
-
+        lastIsPlaying = isPlaying
         val mgr = getSystemService(NotificationManager::class.java)
-        mgr?.notify(NOTIFICATION_ID, builder.build())
+        mgr?.notify(NOTIFICATION_ID, buildNotification(isPlaying))
     }
 
     private fun mediaActionIntent(action: String): PendingIntent {
@@ -246,6 +287,8 @@ class MediaSessionService : Service() {
     }
 
     private fun updateSession(title: String, artist: String, isPlaying: Boolean, position: Long, duration: Long) {
+        lastDurationMs = duration
+        lastIsPlaying = isPlaying
         val metaBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
@@ -264,7 +307,7 @@ class MediaSessionService : Service() {
             )
             .setState(
                 if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                position, 1.0f
+                position, if (isPlaying) 1.0f else 0.0f
             )
             .build()
         mediaSession?.setPlaybackState(state)

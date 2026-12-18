@@ -47,16 +47,15 @@ class MainActivity : FlutterActivity() {
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedAudioSessionId: Int = -1
     private var pipActionReceiver: BroadcastReceiver? = null
+    private var mediaChannelRef: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
         MediaSessionService.flutterCallback = { action, position ->
-            val engine = flutterEngine
-            if (engine != null) {
-                MethodChannel(engine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
-                    .invokeMethod("onMediaAction", mapOf("action" to action, "position" to position))
-            }
+            mediaChannelRef?.invokeMethod(
+                "onMediaAction", mapOf("action" to action, "position" to position)
+            )
         }
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
@@ -168,6 +167,7 @@ class MainActivity : FlutterActivity() {
         bindMediaExtractChannel(flutterEngine, metadataExecutor, mainHandler)
 
         val mediaChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
+        mediaChannelRef = mediaChannel
         mediaChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "startForeground" -> {
@@ -422,6 +422,7 @@ class MainActivity : FlutterActivity() {
             unregisterMediaStoreObservers()
             metadataChannelRef = null
             videoControlChannelRef = null
+            mediaChannelRef = null
             metadataExecutor.shutdown()
             eq?.release()
             bassBoost?.release()

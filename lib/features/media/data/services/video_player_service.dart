@@ -14,7 +14,9 @@ import '../../domain/entities/video_file_info.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/utils/natural_sort.dart';
+import '../../../../core/services/media_notification_service.dart';
 import '../../../../core/utils/stable_path_id.dart';
+import '../../../music/data/services/music_player_service.dart';
 export '../../domain/entities/video_file_info.dart';
 
 class VideoPlayerService extends ChangeNotifier {
@@ -229,6 +231,11 @@ class VideoPlayerService extends ChangeNotifier {
   VoidCallback? onTogglePlayback;
   VoidCallback? onStopPlayback;
 
+  bool _ownsMediaNotification = false;
+
+  bool get _musicOwnsNotification =>
+      MusicPlayerService.shared?.isPlaying ?? false;
+
   void setActiveVideo({
     required String path,
     required String title,
@@ -248,6 +255,22 @@ class VideoPlayerService extends ChangeNotifier {
     if (onToggle != null) onTogglePlayback = onToggle;
     if (onStop != null) onStopPlayback = onStop;
     notifyListeners();
+    // Surface video playback in the system media notification/session so
+    // play/pause work from the shade and lockscreen, unless the music
+    // player currently owns the session.
+    if (!_musicOwnsNotification) {
+      _ownsMediaNotification = true;
+      unawaited(
+        MediaNotificationService.instance.show(
+          title: title,
+          artist: 'Video',
+          filePath: path,
+          isPlaying: isPlaying,
+          position: Duration(milliseconds: positionMs),
+          duration: Duration(milliseconds: durationMs),
+        ),
+      );
+    }
   }
 
   void updateActiveProgress({
@@ -267,6 +290,16 @@ class VideoPlayerService extends ChangeNotifier {
     if (isPlaying != null && _isVideoPlaying != isPlaying) {
       _isVideoPlaying = isPlaying;
       changed = true;
+      // The system session must follow play/pause transitions promptly;
+      // position-only updates are already covered by PlaybackState speed.
+      if (_ownsMediaNotification && !_musicOwnsNotification) {
+        unawaited(
+          MediaNotificationService.instance.syncPlaybackState(
+            isPlaying: _isVideoPlaying,
+            position: Duration(milliseconds: _activePositionMs),
+          ),
+        );
+      }
     }
     if (changed) notifyListeners();
   }
@@ -286,6 +319,10 @@ class VideoPlayerService extends ChangeNotifier {
         onStopPlayback!();
       } catch (_) {}
     }
+    if (_ownsMediaNotification && !_musicOwnsNotification) {
+      unawaited(MediaNotificationService.instance.hide());
+    }
+    _ownsMediaNotification = false;
     unawaited(flushPendingResume());
     _activeVideoPath = null;
     _activeVideoTitle = null;

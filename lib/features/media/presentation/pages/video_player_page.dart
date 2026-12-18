@@ -92,6 +92,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   List<_SubtitleEntry> _subtitles = [];
   SubtitleCueIndex _subtitleIndex = const SubtitleCueIndex.empty();
   int _subtitleLoadGeneration = 0;
+  int _playerInitGeneration = 0;
   final ValueNotifier<String> _activeSubtitleNotifier = ValueNotifier<String>('');
   String _subtitlePath = '';
   String _subtitleFileLabel = '';
@@ -227,6 +228,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   }
 
   void _initPlayer() {
+    final generation = ++_playerInitGeneration;
     // Pause background music cleanly so ExoPlayer gets clean AudioFocus without stuttering
     if (MusicPlayerService.shared?.isPlaying == true) {
       MusicPlayerService.shared?.player.pause();
@@ -252,19 +254,27 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       setState(() => _initialized = true);
       return;
     }
-    _controller!.initialize().then((_) {
-      if (!mounted) return;
-      _controller!.setLooping(_loopVideo);
-      _controller!.addListener(_onVideoEvent);
+    final controller = _controller!;
+    controller.initialize().then((_) {
+      // A rapid track switch may have superseded this init; applying its
+      // completion to the shared _controller field would corrupt the new
+      // track's state (wrong resume seek, premature initialized flag).
+      if (!mounted ||
+          generation != _playerInitGeneration ||
+          !identical(_controller, controller)) {
+        return;
+      }
+      controller.setLooping(_loopVideo);
+      controller.addListener(_onVideoEvent);
       _restoreResume();
       _restoreSeriesPreferences();
-      _controller!.play();
+      controller.play();
       _setKeepScreenOn(true);
       final cur = _currentFile();
       if (cur != null && cur.isNotEmpty) {
         _resumeService.setActiveVideo(
           path: cur,
-          title: widget.title,
+          title: _currentTitle(),
           isPlaying: true,
           onToggle: () {
             if (mounted) _togglePlay();
@@ -275,12 +285,12 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _startAutoHide();
       _loadSubtitlesForFile();
     }).catchError((e) {
-      if (!mounted) return;
+      if (!mounted || generation != _playerInitGeneration) return;
       print('Video init error: $e');
       setState(() => _initialized = true);
     });
     Future.delayed(const Duration(seconds: 10), () {
-      if (mounted && !_initialized) {
+      if (mounted && !_initialized && generation == _playerInitGeneration) {
         setState(() => _initialized = true);
       }
     });
@@ -295,6 +305,13 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _setKeepScreenOn(isPlayingNow);
       _syncSubtitleTimer();
       unawaited(_syncPiPState());
+      if (widget.attachmentUri == null) {
+        _resumeService.updateActiveProgress(
+          isPlaying: _isPlaying,
+          positionMs: val.position.inMilliseconds,
+          durationMs: val.duration.inMilliseconds,
+        );
+      }
       setState(() {});
     }
 
@@ -318,7 +335,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       final list = widget.playlist;
       if (list != null && list.length > 1) {
         final nextIdx = _shufflePlaylist
-            ? Random().nextInt(list.length)
+            ? _randomNextIndex(list.length)
             : (_currentIndex + 1);
         if (nextIdx < list.length) {
           _startNextEpisodeCountdown(nextIdx);
@@ -331,6 +348,12 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       if (now.difference(_lastResumeSave).inSeconds >= 10) {
         _lastResumeSave = now;
         _persistWatchProgress(flush: false);
+        if (widget.attachmentUri == null) {
+          _resumeService.updateActiveProgress(
+            positionMs: val.position.inMilliseconds,
+            durationMs: val.duration.inMilliseconds,
+          );
+        }
       }
     }
   }
@@ -807,6 +830,14 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
     _saveVideoPref('video_dimension_mode', _dimensionMode);
   }
 
+  /// Random next index that never re-selects the current track.
+  int _randomNextIndex(int length) {
+    if (length <= 1) return _currentIndex;
+    var next = Random().nextInt(length - 1);
+    if (next >= _currentIndex) next++;
+    return next;
+  }
+
   void _switchVideo(int index) {
     _cancelNextEpisodeCountdown(notify: false);
     _persistWatchProgress(flush: true);
@@ -843,7 +874,10 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
             onPressed: closeFn,
           ),
           title: Text(
-            widget.title.isNotEmpty ? widget.title : 'Video',
+            // During a track switch this scaffold shows while the new
+            // controller initializes; widget.title is the FIRST video's
+            // name, so derive from the current playlist entry instead.
+            _currentTitle().isNotEmpty ? _currentTitle() : 'Video',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(color: Colors.white, fontSize: 16),
@@ -2228,11 +2262,9 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   /// appear in the Subtitles hub.
   void _persistSubtitles() {
     if (widget.attachmentUri != null) return;
-    final mediaId = widget.filePath ?? widget.url ?? (_subtitlePath.isNotEmpty ? _subtitlePath : null);
+    final mediaId = _currentFile() ?? widget.url;
     if (mediaId == null || mediaId.isEmpty || _subtitles.isEmpty) return;
-    final mediaTitle = widget.title.isNotEmpty
-        ? widget.title
-        : mediaId.split('\\').last.split('/').last.replaceAll(RegExp(r'\.[^.]+$'), '');
+    final mediaTitle = _currentTitle().replaceAll(RegExp(r'\.[^.]+$'), '');
     try {
       final cues = _subtitles.map((s) => SubtitleCue(
             mediaId: mediaId,
