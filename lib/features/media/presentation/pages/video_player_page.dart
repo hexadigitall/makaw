@@ -1697,6 +1697,12 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
               title: const Text('Share Video', style: TextStyle(color: Colors.white)),
               onTap: () { Navigator.pop(ctx); _shareCurrentVideo(); },
             ),
+            if (widget.attachmentUri == null && _currentFile() != null)
+              ListTile(
+                leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                title: const Text('Delete video', style: TextStyle(color: Colors.redAccent)),
+                onTap: () { Navigator.pop(ctx); _deleteVideo(); },
+              ),
             ListTile(
               leading: const Icon(Icons.graphic_eq_rounded, color: Colors.white70),
               title: const Text('Audio & Sound Controls', style: TextStyle(color: Colors.white)),

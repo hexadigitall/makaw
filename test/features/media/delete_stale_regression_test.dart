@@ -204,6 +204,15 @@ void main() {
       expect(body, contains('scanAllVideos(force: true)'));
     });
 
+    test('video player actions sheet exposes Delete video', () {
+      final src = read('lib/features/media/presentation/pages/video_player_page.dart');
+      final sheetStart = src.indexOf('void _showPlayerMoreSheet()');
+      expect(sheetStart, greaterThanOrEqualTo(0));
+      final body = src.substring(sheetStart, sheetStart + 7000);
+      expect(body, contains("title: const Text('Delete video'"));
+      expect(body, contains('_deleteVideo()'));
+    });
+
     test('music select-bar delete button carries a tooltip', () {
       final src = read('lib/features/music/presentation/pages/music_player_page.dart');
       expect(src, contains("tooltip: 'Delete selected'"));
