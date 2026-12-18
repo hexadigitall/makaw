@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/makaw_theme.dart';
+import '../../data/models/suggestion_item.dart';
 import '../../data/services/browser_search_service.dart';
+import '../../data/services/suggestion_engine.dart';
 import '../../domain/entities/recent_page_item.dart';
 import '../widgets/new_tab_trace.dart';
 import '../../../news/data/services/news_feed_service.dart';
@@ -77,7 +79,8 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
   final FocusNode _focusNode = FocusNode();
 
   List<SearchSuggestion> _recentSearches = const [];
-  List<SearchSuggestion> _suggestions = const [];
+  List<SuggestionItem> _suggestions = const [];
+  int _webSuggestionsGeneration = 0;
   Timer? _debounce;
   bool _typingLoading = false;
   bool _requestedRecents = false;
@@ -155,11 +158,30 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
     setState(() => _recentSearches = recents);
   }
 
+  List<Map<String, dynamic>> _historyMaps() => [
+        for (final page in widget.recentPages)
+          {
+            'url': page.url,
+            'title': page.title,
+            'time': page.visitedAt.toIso8601String(),
+          },
+      ];
+
+  List<SuggestionItem> _rankSuggestions(String text, List<String> webSuggestions) {
+    return SuggestionEngine.rank(
+      query: text,
+      history: _historyMaps(),
+      shortcuts: widget.shortcuts,
+      searchSuggestions: webSuggestions,
+    );
+  }
+
   void _onTextChanged(String value) {
     _debounce?.cancel();
     if (value.isNotEmpty) widget.trace?.mark(NewTabMark.firstEdit);
     final text = value.trim();
     if (text.isEmpty) {
+      _webSuggestionsGeneration++;
       setState(() {
         _state = NewTabState.focused;
         _suggestions = const [];
@@ -167,31 +189,58 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
       });
       return;
     }
+    final generation = ++_webSuggestionsGeneration;
+    final isUrl = SuggestionEngine.looksLikeUrl(text);
     setState(() {
       _state = NewTabState.typing;
-      _typingLoading = true;
+      _typingLoading = !isUrl;
+      _suggestions = _rankSuggestions(text, const []);
     });
+    if (isUrl) return;
     _debounce = Timer(
       const Duration(milliseconds: 180),
-      () => _fetchSuggestions(text),
+      () => _fetchSuggestions(text, generation),
     );
   }
 
-  Future<void> _fetchSuggestions(String text) async {
+  Future<void> _fetchSuggestions(String text, int generation) async {
     final results = await BrowserSearchService.fetchSuggestions(text);
-    if (!mounted || _controller.text.trim() != text) return;
+    if (!mounted ||
+        _controller.text.trim() != text ||
+        generation != _webSuggestionsGeneration) {
+      return;
+    }
+    final web = results
+        .map((s) => s.query)
+        .where((q) => q.isNotEmpty)
+        .take(6)
+        .toList();
     setState(() {
-      _suggestions = results;
       _typingLoading = false;
+      _suggestions = _rankSuggestions(text, web);
     });
   }
 
+  void _openSuggestion(SuggestionItem item) {
+    if (item.source == SuggestionSource.search) {
+      _submit(item.title);
+    } else {
+      _submit(item.url);
+    }
+  }
+
   void _submit([String? override]) {
-    final query = (override ?? _controller.text).trim();
+    var query = (override ?? _controller.text).trim();
     if (query.isEmpty) return;
+    if (override == null && !query.contains(' ')) {
+      final top = SuggestionEngine.topNavigationSuggestion(_suggestions);
+      if (top != null) query = top.url;
+    }
     widget.trace?.mark(NewTabMark.submit);
     _debounce?.cancel();
-    BrowserSearchService.saveSearch(query);
+    if (!SuggestionEngine.looksLikeUrl(query)) {
+      BrowserSearchService.saveSearch(query);
+    }
     setState(() => _state = NewTabState.idle);
     _controller.clear();
     _focusNode.unfocus();
@@ -435,6 +484,8 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
   }
 
   void _exitInput() {
+    _webSuggestionsGeneration++;
+    _debounce?.cancel();
     _controller.clear();
     setState(() {
       _state = NewTabState.idle;
@@ -501,9 +552,10 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
   Widget _buildSuggestionsList(BuildContext context) {
     final c = MakawColors.of(context);
     final results = _suggestions;
+    final query = _controller.text.trim();
     return ListView(
       children: [
-        if (_typingLoading)
+        if (results.isEmpty && _typingLoading)
           Padding(
             padding: const EdgeInsets.all(24),
             child: Center(
@@ -517,45 +569,67 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
               ),
             ),
           )
-        else if (results.isEmpty && _controller.text.trim().isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Center(
-              child: Text(
-                'Search Google for "${_controller.text.trim()}"',
-                style: TextStyle(color: c.textSecondary, fontSize: 14),
-              ),
+        else if (results.isEmpty && query.isNotEmpty)
+          ListTile(
+            dense: true,
+            leading: Icon(Icons.search, color: c.textMuted, size: 20),
+            title: Text(
+              'Search Google for "$query"',
+              style: TextStyle(color: c.textPrimary, fontSize: 14),
             ),
+            subtitle: Text(
+              'Google Search',
+              style: TextStyle(color: c.textSubtle, fontSize: 11),
+            ),
+            onTap: () => _submit(query),
           )
-        else
-          ...results.map(
-            (s) => ListTile(
-              dense: true,
-              leading: Icon(
-                s.kind == SearchSuggestionKind.recent
-                    ? Icons.history
-                    : Icons.search,
-                color: c.textMuted,
-                size: 20,
+        else ...[
+          if (_typingLoading)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+              child: LinearProgressIndicator(
+                minHeight: 1.5,
+                color: c.accentTeal,
+                backgroundColor: c.border,
               ),
-              title: Text(
-                s.query,
-                style: TextStyle(color: c.textPrimary, fontSize: 14),
-              ),
-              subtitle:
-                  s.kind == SearchSuggestionKind.recent
-                      ? null
-                      : Text(
-                        'google.com',
-                        style: TextStyle(
-                          color: c.textSubtle,
-                          fontSize: 11,
-                        ),
-                      ),
-              onTap: () => _submit(s.query),
             ),
-          ),
+          ...results.map((s) => _buildSuggestionTile(context, s, c)),
+        ],
       ],
+    );
+  }
+
+  Widget _buildSuggestionTile(
+    BuildContext context,
+    SuggestionItem item,
+    MakawColors c,
+  ) {
+    final icon = item.source == SuggestionSource.search
+        ? Icons.search
+        : item.source == SuggestionSource.navigate
+            ? Icons.north_east_rounded
+            : item.source == SuggestionSource.bookmark
+                ? Icons.bookmark_outline_rounded
+                : item.source == SuggestionSource.openTab
+                    ? Icons.tab_rounded
+                    : Icons.history_rounded;
+    return ListTile(
+      dense: true,
+      leading: Icon(icon, color: c.textMuted, size: 20),
+      title: Text(
+        item.displayTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: c.textPrimary, fontSize: 14),
+      ),
+      subtitle: Text(
+        item.displaySubtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: c.textSubtle, fontSize: 11),
+      ),
+      trailing: Icon(Icons.north_west, color: c.textSubtle, size: 16),
+      onTap: () => _openSuggestion(item),
     );
   }
 }

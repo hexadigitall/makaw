@@ -1095,6 +1095,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   List<FileRecent> _homeRecentFiles = [];
   List<String> _searchSuggestions = [];
   List<SuggestionItem> _suggestions = [];
+  String _searchSuggestionsQuery = '';
+  int _searchSuggestionsGeneration = 0;
   bool _ignoreUrlChanges = false;
   Timer? _suggestDebounce;
   String? _lastPasswordPromptHost;
@@ -1119,6 +1121,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       if (clean.isNotEmpty) _urlController.text = clean;
       _ignoreUrlChanges = false;
       setState(() { _viewMode = ViewMode.typeView; });
+      _onUrlChanged();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _urlController.selection = TextSelection(baseOffset: 0, extentOffset: _urlController.text.length);
       });
@@ -1840,24 +1843,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       }
     } catch (_) {}
     if (_shortcuts.isEmpty) {
-      _shortcuts = [
-        ('jw.org', 'https://jw.org'),
-        ('YouTube', 'https://youtube.com'),
-        ('Facebook', 'https://facebook.com'),
-        ('Instagram', 'https://instagram.com'),
-        ('X', 'https://x.com'),
-        ('Amazon', 'https://amazon.com'),
-        ('ChatGPT', 'https://chatgpt.com'),
-        ('Wikipedia', 'https://wikipedia.org'),
-        ('WhatsApp', 'https://whatsapp.com'),
-        ('Gmail', 'https://mail.google.com'),
-        ('Google', 'https://google.com'),
-        ('Booking', 'https://booking.com'),
-        ('Weather', 'https://accuweather.com'),
-        ('o2tvseries', 'https://o2tvseries.com'),
-        ('Nkiri', 'https://thenkiri.com'),
-        ('Hexadigitall', 'https://hexadigitall.com'),
-      ];
+      _shortcuts = List.of(SuggestionEngine.defaultShortcuts);
     }
     _shortcutsLoaded = true;
   }
@@ -2509,12 +2495,14 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   void _syncUrlController({bool notify = true}) {
     final tab = _activeBrowserTab;
     _suggestDebounce?.cancel();
+    _searchSuggestionsGeneration++;
     _ignoreUrlChanges = true;
     if (tab.isEmpty || !_showHomeScreen) {
       _urlController.text = tab.isEmpty ? '' : tab.url;
     }
     _ignoreUrlChanges = false;
     _searchSuggestions = [];
+    _searchSuggestionsQuery = '';
     _suggestions = [];
     if (notify && mounted) {
       setState(() {});
@@ -5172,7 +5160,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.go,
                 onSubmitted: (v) {
-                  if (v.trim().isNotEmpty) _typeViewNavigate(v.trim());
+                  if (v.trim().isNotEmpty) _submitOmnibox(v);
                 },
               ),
             ),
@@ -7680,57 +7668,108 @@ TappableIcon(
     );
   }
 
-  void _onUrlChanged() {
-    if (_ignoreUrlChanges) return;
-    final text = _urlController.text.trim();
-    if (text.isEmpty) {
-      setState(() { _suggestions = []; _searchSuggestions = []; });
-      return;
-    }
-    final results = SuggestionEngine.rank(
+  List<Map<String, dynamic>> _openTabsForSuggestions() => [
+        for (final tab in _browserTabs)
+          if (!tab.isEmpty)
+            {
+              'url': tab.url,
+              'title': tab.title,
+            },
+      ];
+
+  List<SuggestionItem> _rankSuggestions(String text) {
+    return SuggestionEngine.rank(
       query: text,
       history: _browserHistory,
       shortcuts: _shortcuts,
-      searchSuggestions: _searchSuggestions,
+      searchSuggestions: _searchSuggestionsQuery == text
+          ? _searchSuggestions
+          : const [],
+      openTabs: _openTabsForSuggestions(),
       isIncognito: _isIncognitoActive,
     );
-    setState(() => _suggestions = results);
+  }
+
+  void _onUrlChanged() {
+    if (_ignoreUrlChanges) return;
+    final text = _urlController.text.trim();
+    if (_searchSuggestionsQuery != text) {
+      _searchSuggestions = [];
+      _searchSuggestionsQuery = '';
+      _searchSuggestionsGeneration++;
+    }
+    if (text.isEmpty) {
+      _suggestDebounce?.cancel();
+      final results = _viewMode == ViewMode.typeView
+          ? _rankSuggestions('')
+          : const <SuggestionItem>[];
+      setState(() => _suggestions = results);
+      return;
+    }
+    setState(() => _suggestions = _rankSuggestions(text));
     _fetchSearchSuggestions(text);
   }
 
   void _fetchSearchSuggestions(String query) {
     _suggestDebounce?.cancel();
-    if (query.length < 2) { setState(() { _searchSuggestions = []; _suggestions = []; }); return; }
+    final generation = ++_searchSuggestionsGeneration;
+    final trimmed = query.trim();
+    if (trimmed.length < 2 || SuggestionEngine.looksLikeUrl(trimmed)) {
+      _searchSuggestions = [];
+      _searchSuggestionsQuery = '';
+      return;
+    }
     _suggestDebounce = Timer(const Duration(milliseconds: 200), () async {
       try {
-        final uri = Uri.parse('https://suggestqueries.google.com/complete/search?client=firefox&q=${Uri.encodeComponent(query)}');
+        final uri = Uri.parse(
+          'https://suggestqueries.google.com/complete/search?client=firefox&q=${Uri.encodeComponent(trimmed)}',
+        );
         final http = HttpClient();
         http.connectionTimeout = const Duration(seconds: 3);
         final req = await http.getUrl(uri);
         req.headers.set('User-Agent', 'Mozilla/5.0');
         final res = await req.close();
-        if (res.statusCode != 200) { http.close(); return; }
+        if (res.statusCode != 200) {
+          http.close();
+          return;
+        }
         final body = await res.transform(utf8.decoder).join();
         http.close();
         final decoded = jsonDecode(body) as List;
         if (decoded.length < 2 || decoded[1] is! List) return;
-        final suggestions = (decoded[1] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).take(6).toList();
-        if (mounted) {
-          setState(() => _searchSuggestions = suggestions);
-          final text = _urlController.text.trim();
-          if (text.isNotEmpty) {
-            final ranked = SuggestionEngine.rank(
-              query: text,
-              history: _browserHistory,
-              shortcuts: _shortcuts,
-              searchSuggestions: suggestions,
-              isIncognito: _isIncognitoActive,
-            );
-            setState(() => _suggestions = ranked);
-          }
+        final suggestions = (decoded[1] as List)
+            .map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .take(6)
+            .toList();
+        if (!mounted ||
+            generation != _searchSuggestionsGeneration ||
+            _urlController.text.trim() != trimmed) {
+          return;
         }
+        setState(() {
+          _searchSuggestions = suggestions;
+          _searchSuggestionsQuery = trimmed;
+          _suggestions = _rankSuggestions(trimmed);
+        });
       } catch (_) {}
     });
+  }
+
+  void _submitOmnibox(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return;
+    if (!trimmed.contains(' ')) {
+      final results = _searchSuggestionsQuery == trimmed
+          ? _suggestions
+          : _rankSuggestions(trimmed);
+      final top = SuggestionEngine.topNavigationSuggestion(results);
+      if (top != null) {
+        _typeViewNavigate(top.url);
+        return;
+      }
+    }
+    _typeViewNavigate(trimmed);
   }
 
   // ─── Browsing View ─────────────────────────────────────────────────────────
@@ -7743,36 +7782,38 @@ TappableIcon(
     final subColor = inc ? Colors.white54 : Theme.of(context).colorScheme.onSurface.withOpacity(0.5);
     final dividerColor = inc ? Colors.white12 : Theme.of(context).colorScheme.onSurface.withOpacity(0.15);
 
+    final navigateSuggestions = _suggestions.where((s) => s.source == SuggestionSource.navigate).toList();
     final historySuggestions = _suggestions.where((s) => s.source == SuggestionSource.history).toList();
     final bookmarkSuggestions = _suggestions.where((s) => s.source == SuggestionSource.bookmark).toList();
     final searchSuggestions = _suggestions.where((s) => s.source == SuggestionSource.search).toList();
     final tabSuggestions = _suggestions.where((s) => s.source == SuggestionSource.openTab).toList();
 
+    final sections = <({String label, List<SuggestionItem> items})>[
+      if (navigateSuggestions.isNotEmpty) (label: 'Open', items: navigateSuggestions),
+      if (historySuggestions.isNotEmpty) (label: 'History', items: historySuggestions),
+      if (bookmarkSuggestions.isNotEmpty) (label: 'Shortcuts', items: bookmarkSuggestions),
+      if (tabSuggestions.isNotEmpty) (label: 'Open Tabs', items: tabSuggestions),
+      if (searchSuggestions.isNotEmpty) (label: 'Search', items: searchSuggestions),
+    ];
+    int orderOf(List<SuggestionItem> items) {
+      if (items.isEmpty) return _suggestions.length;
+      return _suggestions.indexOf(items.first);
+    }
+    sections.sort((a, b) => orderOf(a.items).compareTo(orderOf(b.items)));
+
+    final children = <Widget>[];
+    for (var i = 0; i < sections.length; i++) {
+      final section = sections[i];
+      if (i > 0) children.add(Divider(color: dividerColor, height: 1));
+      children.add(_sectionHeader(section.label, textColor, subColor));
+      children.addAll(section.items.map((s) => _suggestionTile(s, textColor, subColor)));
+    }
+
     return Container(
       color: bgColor,
       child: ListView(
         padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        children: [
-          if (searchSuggestions.isNotEmpty) ...[
-            _sectionHeader('Search', textColor, subColor),
-            ...searchSuggestions.map((s) => _suggestionTile(s, textColor, subColor)),
-          ],
-          if (historySuggestions.isNotEmpty) ...[
-            if (searchSuggestions.isNotEmpty) Divider(color: dividerColor, height: 1),
-            _sectionHeader('History', textColor, subColor),
-            ...historySuggestions.map((s) => _suggestionTile(s, textColor, subColor)),
-          ],
-          if (bookmarkSuggestions.isNotEmpty) ...[
-            if (searchSuggestions.isNotEmpty || historySuggestions.isNotEmpty) Divider(color: dividerColor, height: 1),
-            _sectionHeader('Shortcuts', textColor, subColor),
-            ...bookmarkSuggestions.map((s) => _suggestionTile(s, textColor, subColor)),
-          ],
-          if (tabSuggestions.isNotEmpty) ...[
-            if (searchSuggestions.isNotEmpty || historySuggestions.isNotEmpty || bookmarkSuggestions.isNotEmpty) Divider(color: dividerColor, height: 1),
-            _sectionHeader('Open Tabs', textColor, subColor),
-            ...tabSuggestions.map((s) => _suggestionTile(s, textColor, subColor)),
-          ],
-        ],
+        children: children,
       ),
     );
   }
@@ -7787,11 +7828,13 @@ TappableIcon(
   Widget _suggestionTile(SuggestionItem item, Color textColor, Color subColor) {
     final icon = item.source == SuggestionSource.search
         ? Icons.search
-        : item.source == SuggestionSource.bookmark
-            ? Icons.bookmark
-            : item.source == SuggestionSource.openTab
-                ? Icons.tab
-                : Icons.history;
+        : item.source == SuggestionSource.navigate
+            ? Icons.north_east_rounded
+            : item.source == SuggestionSource.bookmark
+                ? Icons.bookmark
+                : item.source == SuggestionSource.openTab
+                    ? Icons.tab
+                    : Icons.history;
     final iconColor = item.source == SuggestionSource.bookmark
         ? kAccentTeal
         : item.source == SuggestionSource.search
@@ -7836,13 +7879,12 @@ TappableIcon(
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    if (item.source != SuggestionSource.search)
-                      Text(
-                        item.domain,
-                        style: TextStyle(color: subColor, fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                    Text(
+                      item.displaySubtitle,
+                      style: TextStyle(color: subColor, fontSize: 12),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ],
                 ),
               ),

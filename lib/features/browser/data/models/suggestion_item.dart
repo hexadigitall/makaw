@@ -1,4 +1,4 @@
-enum SuggestionSource { history, bookmark, search, openTab }
+enum SuggestionSource { history, bookmark, search, openTab, navigate }
 
 class SuggestionItem {
   final String url;
@@ -28,11 +28,21 @@ class SuggestionItem {
   }
 
   String get displayTitle {
+    if (source == SuggestionSource.navigate && url.isNotEmpty) {
+      return url;
+    }
     if (title.isEmpty || title == 'about:blank' || title == url) {
       return domain;
     }
     return title;
   }
+
+  String get displaySubtitle {
+    if (source == SuggestionSource.search) return 'Google Search';
+    return url;
+  }
+
+  bool get isNavigation => source != SuggestionSource.search;
 
   String get googleFaviconUrl {
     final d = domain;
