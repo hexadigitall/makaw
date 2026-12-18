@@ -51,6 +51,7 @@ class MediaNotificationService {
   Future<void> show({
     required String title,
     required String artist,
+    String? album,
     String? filePath,
     required bool isPlaying,
     required Duration position,
@@ -60,6 +61,7 @@ class MediaNotificationService {
       await _channel.invokeMethod('startForeground', {
         'title': title,
         'artist': artist,
+        'album': album ?? '',
         'filePath': filePath ?? '',
         'isPlaying': isPlaying,
         'position': position.inMilliseconds,
@@ -71,6 +73,7 @@ class MediaNotificationService {
   Future<void> update({
     required String title,
     required String artist,
+    String? album,
     String? filePath,
     required bool isPlaying,
     required Duration position,
@@ -80,6 +83,7 @@ class MediaNotificationService {
       await _channel.invokeMethod('updateNotification', {
         'title': title,
         'artist': artist,
+        'album': album ?? '',
         'filePath': filePath ?? '',
         'isPlaying': isPlaying,
         'position': position.inMilliseconds,

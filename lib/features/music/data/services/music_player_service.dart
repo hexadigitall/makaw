@@ -983,6 +983,7 @@ class MusicPlayerService extends ChangeNotifier {
       MediaNotificationService.instance.show(
         title: cleanTitle,
         artist: 'Video Audio',
+        album: 'Play as Audio',
         filePath: filePath,
         isPlaying: true,
         position: startPosition,

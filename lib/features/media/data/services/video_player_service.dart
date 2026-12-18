@@ -264,6 +264,7 @@ class VideoPlayerService extends ChangeNotifier {
         MediaNotificationService.instance.show(
           title: title,
           artist: 'Video',
+          album: '',
           filePath: path,
           isPlaying: isPlaying,
           position: Duration(milliseconds: positionMs),

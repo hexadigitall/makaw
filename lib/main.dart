@@ -361,6 +361,7 @@ Future<void> _initMediaNotification() async {
         notif.show(
           title: song.displayTitle,
           artist: song.displayArtist,
+          album: song.displayAlbum,
           filePath: song.filePath,
           isPlaying: globalMusicService.isPlaying,
           position: globalMusicService.position,

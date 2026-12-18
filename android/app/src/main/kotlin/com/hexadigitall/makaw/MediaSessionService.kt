@@ -6,8 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.media.MediaMetadata
 import android.media.MediaMetadataRetriever
 import android.media.session.MediaSession
@@ -26,6 +28,7 @@ class MediaSessionService : Service() {
         const val ACTION_HIDE = "HIDE_NOTIFICATION"
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
+        const val EXTRA_ALBUM = "album"
         const val EXTRA_FILE_PATH = "filePath"
         const val EXTRA_IS_PLAYING = "isPlaying"
         const val EXTRA_POSITION = "position"
@@ -40,6 +43,7 @@ class MediaSessionService : Service() {
         private var currentService: MediaSessionService? = null
         private var lastTitle: String = "Unknown"
         private var lastArtist: String = ""
+        private var lastAlbum: String = ""
         private var lastPositionMs: Long = 0
         private var lastFilePath: String? = null
         private var lastArtworkBitmap: Bitmap? = null
@@ -48,41 +52,74 @@ class MediaSessionService : Service() {
         @Volatile private var artworkToken: String? = null
         private val artworkExecutor = Executors.newSingleThreadExecutor()
 
-        private fun extractArtwork(filePath: String?): Bitmap? {
-            if (filePath.isNullOrEmpty()) return null
-            var retriever: MediaMetadataRetriever? = null
-            try {
+        private val videoExtensions = listOf(
+            ".mp4", ".mkv", ".webm", ".mov", ".avi", ".3gp", ".m4v", ".ts"
+        )
+
+        private fun downscale(full: Bitmap): Bitmap {
+            // Embedded art can be multi-megapixel; notifications only need
+            // a small thumbnail and huge bitmaps risk binder failures.
+            val maxDim = 512
+            val w = full.width
+            val h = full.height
+            return if (w > maxDim || h > maxDim) {
+                val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+                Bitmap.createScaledBitmap(
+                    full,
+                    (w * scale).toInt().coerceAtLeast(1),
+                    (h * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                full
+            }
+        }
+
+        private fun launcherArtwork(context: Context): Bitmap? {
+            return try {
+                val drawable = context.packageManager.getApplicationIcon(context.packageName)
+                val size = 512
+                val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                drawable.setBounds(0, 0, size, size)
+                drawable.draw(canvas)
+                bmp
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /// Artwork fallback chain: embedded picture, then a video poster
+        /// frame, then Makaw launcher art — so the notification player
+        /// always shows the right art (never a blank or stale tile).
+        private fun extractArtwork(context: Context, filePath: String?): Bitmap? {
+            if (!filePath.isNullOrEmpty()) {
                 val file = File(filePath)
-                if (!file.exists()) return null
-                retriever = MediaMetadataRetriever()
-                retriever.setDataSource(filePath)
-                val picture = retriever.embeddedPicture
-                if (picture != null) {
-                    val full = BitmapFactory.decodeByteArray(picture, 0, picture.size)
-                        ?: return null
-                    // Embedded art can be multi-megapixel; notifications only
-                    // need a small thumbnail and huge bitmaps risk binder
-                    // transaction failures.
-                    val maxDim = 512
-                    val w = full.width
-                    val h = full.height
-                    return if (w > maxDim || h > maxDim) {
-                        val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
-                        Bitmap.createScaledBitmap(
-                            full,
-                            (w * scale).toInt().coerceAtLeast(1),
-                            (h * scale).toInt().coerceAtLeast(1),
-                            true
-                        )
-                    } else {
-                        full
+                if (file.exists()) {
+                    var retriever: MediaMetadataRetriever? = null
+                    try {
+                        retriever = MediaMetadataRetriever()
+                        retriever.setDataSource(filePath)
+                        val picture = retriever.embeddedPicture
+                        if (picture != null) {
+                            val full = BitmapFactory.decodeByteArray(picture, 0, picture.size)
+                            if (full != null) return downscale(full)
+                        }
+                        val lower = filePath.lowercase()
+                        if (videoExtensions.any { lower.endsWith(it) }) {
+                            val frame = retriever.getFrameAtTime(
+                                1_000_000,
+                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                            )
+                            if (frame != null) return downscale(frame)
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        try { retriever?.release() } catch (_: Exception) {}
                     }
                 }
-            } catch (_: Exception) {
-            } finally {
-                try { retriever?.release() } catch (_: Exception) {}
             }
-            return null
+            return launcherArtwork(context)
         }
 
         fun updatePlaybackState(isPlaying: Boolean, positionMs: Long) {
@@ -155,12 +192,13 @@ class MediaSessionService : Service() {
             ACTION_SHOW -> {
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "Unknown"
                 val artist = intent.getStringExtra(EXTRA_ARTIST) ?: ""
+                val album = intent.getStringExtra(EXTRA_ALBUM) ?: ""
                 val isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
                 val position = intent.getLongExtra(EXTRA_POSITION, 0)
                 val duration = intent.getLongExtra(EXTRA_DURATION, 0)
                 val filePath = intent.getStringExtra(EXTRA_FILE_PATH)
                 showNotification(title, artist, isPlaying, filePath)
-                updateSession(title, artist, isPlaying, position, duration)
+                updateSession(title, artist, album, isPlaying, position, duration)
             }
             ACTION_HIDE -> {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -252,10 +290,17 @@ class MediaSessionService : Service() {
             // Artwork decode on a background thread; the notification is
             // rebuilt once the (downscaled) bitmap lands, if still current.
             artworkExecutor.execute {
-                val art = extractArtwork(token)
+                val art = extractArtwork(this@MediaSessionService, token)
                 if (artworkToken == token) {
                     lastArtworkBitmap = art
-                    currentService?.updateNotificationOnly(lastIsPlaying ?: isPlaying)
+                    currentService?.let { svc ->
+                        val playing = lastIsPlaying ?: isPlaying
+                        svc.updateNotificationOnly(playing)
+                        svc.updateSession(
+                            lastTitle, lastArtist, lastAlbum, playing,
+                            lastPositionMs, lastDurationMs
+                        )
+                    }
                 }
             }
         }
@@ -286,13 +331,28 @@ class MediaSessionService : Service() {
         )
     }
 
-    private fun updateSession(title: String, artist: String, isPlaying: Boolean, position: Long, duration: Long) {
+    private fun updateSession(title: String, artist: String, album: String, isPlaying: Boolean, position: Long, duration: Long) {
+        lastTitle = title
+        lastArtist = artist
         lastDurationMs = duration
+        lastPositionMs = position
         lastIsPlaying = isPlaying
+        lastAlbum = album
         val metaBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+            .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, lastFilePath ?: title)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, duration)
+        lastFilePath?.let { path ->
+            try {
+                metaBuilder.putString(
+                    MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
+                    android.net.Uri.fromFile(File(path)).toString()
+                )
+            } catch (_: Exception) {}
+        }
         if (lastArtworkBitmap != null) {
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, lastArtworkBitmap)
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, lastArtworkBitmap)

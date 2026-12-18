@@ -86,6 +86,7 @@ void main() {
     expect(shown, hasLength(1));
     final args = shown.single.arguments as Map;
     expect(args['title'], 'clip_a.mp4');
+    expect(args['album'], '');
     expect(args['isPlaying'], isTrue);
     expect(args['position'], 12000);
     expect(args['duration'], 120000);
@@ -116,6 +117,25 @@ void main() {
       expect(kt, contains('artworkExecutor'));
       expect(kt, contains('VISIBILITY_PRIVATE'));
       expect(kt, contains('FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK'));
+      expect(kt, contains('EXTRA_ALBUM'));
+      expect(kt, contains('launcherArtwork'));
+      expect(kt, contains('METADATA_KEY_ALBUM_ART'));
+      expect(kt, contains('svc.updateSession('));
+    });
+
+    test('notification channel payload carries album for the media session',
+        () {
+      final main = read('lib/main.dart');
+      expect(main, contains('album: song.displayAlbum,'));
+      final service = read('lib/core/services/media_notification_service.dart');
+      expect(service, contains("'album': album ?? '',"));
+      final activity = read(
+        'android/app/src/main/kotlin/com/hexadigitall/makaw/MainActivity.kt',
+      );
+      expect(
+        activity,
+        contains('putExtra(MediaSessionService.EXTRA_ALBUM, album)'),
+      );
     });
 
     test('player loading scaffold and session title follow current track',
