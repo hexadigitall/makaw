@@ -210,6 +210,7 @@ void main() {
       expect(sheetStart, greaterThanOrEqualTo(0));
       final body = src.substring(sheetStart, sheetStart + 7000);
       expect(body, contains('SingleChildScrollView'));
+      expect(body, contains('isScrollControlled: true'));
       expect(body, contains("title: const Text('Delete video'"));
       expect(body, contains('_deleteVideo()'));
     });

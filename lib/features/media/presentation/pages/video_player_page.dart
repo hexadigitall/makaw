@@ -1610,6 +1610,10 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
         _abPointA != null && _abPointB != null && _abPointB! > _abPointA!;
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+      ),
       backgroundColor: const Color(0xFF141826),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (ctx) => SafeArea(
