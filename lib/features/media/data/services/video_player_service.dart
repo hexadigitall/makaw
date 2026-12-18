@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -13,6 +14,7 @@ import '../../domain/entities/video_file_info.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/utils/natural_sort.dart';
+import '../../../../core/utils/stable_path_id.dart';
 export '../../domain/entities/video_file_info.dart';
 
 class VideoPlayerService extends ChangeNotifier {
@@ -142,7 +144,7 @@ class VideoPlayerService extends ChangeNotifier {
     final folder = p.basename(p.dirname(filePath));
     return VideoTitleParser.parse(
       VideoFileInfo(
-        id: filePath.hashCode,
+        id: stablePathId(filePath),
         filePath: filePath,
         fileName: p.basename(filePath),
         folder: folder,
@@ -686,7 +688,7 @@ class VideoPlayerService extends ChangeNotifier {
                   if (!_isValidVideoFile(entity.path, stat.size)) continue;
                   final f = entity.parent.uri.pathSegments.last;
                   found.add(VideoFileInfo(
-                    id: entity.path.hashCode, filePath: entity.path,
+                    id: stablePathId(entity.path), filePath: entity.path,
                     fileName: entity.uri.pathSegments.last,
                     folder: f == 'emulated' ? entity.parent.parent.uri.pathSegments.last : f,
                     dateTime: stat.modified, fileSize: stat.size,
@@ -759,7 +761,7 @@ class VideoPlayerService extends ChangeNotifier {
             if (!_isValidVideoFile(entity.path, stat.size)) continue;
             final f = entity.parent.uri.pathSegments.last;
             found.add(VideoFileInfo(
-              id: entity.path.hashCode, filePath: entity.path,
+              id: stablePathId(entity.path), filePath: entity.path,
               fileName: entity.uri.pathSegments.last,
               folder: f == 'emulated' ? entity.parent.parent.uri.pathSegments.last : f,
               dateTime: stat.modified, fileSize: stat.size,
@@ -775,9 +777,30 @@ class VideoPlayerService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Remaps persisted favorite ids from the legacy path-hashCode scheme
+  /// to stablePathId values once the catalog is known. Idempotent:
+  /// already-stable ids pass through, unrecognized ids are dropped.
+  void _normalizeFavoriteIds() {
+    if (_favoriteIds.isEmpty || _allVideos.isEmpty) return;
+    final byStable = {for (final v in _allVideos) v.id};
+    final byLegacyHash = {
+      for (final v in _allVideos) v.filePath.hashCode: stablePathId(v.filePath),
+    };
+    final normalized = <int>[];
+    for (final id in _favoriteIds) {
+      final mapped = byStable.contains(id) ? id : byLegacyHash[id];
+      if (mapped != null && !normalized.contains(mapped)) normalized.add(mapped);
+    }
+    if (!listEquals(normalized, _favoriteIds)) {
+      _favoriteIds = normalized;
+      unawaited(_saveFavorites());
+    }
+  }
+
   void _organize() {
     _invalidatePublicVideosCache();
     _invalidateLastInProgressCache();
+    _normalizeFavoriteIds();
     _folders = {};
     _knownModifiedByPath.clear();
     for (final v in _allVideos) {
@@ -1032,7 +1055,7 @@ class VideoPlayerService extends ChangeNotifier {
     if (filePath.trim().isEmpty || isPrivatePath(filePath)) return null;
     final folder = p.basename(p.dirname(filePath));
     final info = VideoFileInfo(
-      id: filePath.hashCode,
+      id: stablePathId(filePath),
       filePath: filePath,
       fileName: p.basename(filePath),
       folder: folder,

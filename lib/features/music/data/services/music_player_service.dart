@@ -10,6 +10,7 @@ import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/services/media_notification_service.dart';
 import '../../../../core/utils/natural_sort.dart';
+import '../../../../core/utils/stable_path_id.dart';
 import '../../../media/application/media_freshness_tracker.dart';
 import '../../application/audio_tag_editor_service.dart';
 import '../../application/music_smart_mixes.dart';
@@ -496,14 +497,7 @@ class MusicPlayerService extends ChangeNotifier {
   /// Favorites and playlists persist song ids, so scan-assigned ids must
   /// survive rescans; positional enumeration ids silently repointed them
   /// at other songs whenever the library changed.
-  static int stableIdForPath(String path) {
-    var hash = 0x811c9dc5;
-    for (final byte in utf8.encode(path)) {
-      hash ^= byte;
-      hash = (hash * 0x01000193) & 0xffffffff;
-    }
-    return hash & 0x7fffffff;
-  }
+  static int stableIdForPath(String path) => stablePathId(path);
 
   bool hasMultipleFormats(SongInfo song) {
     final normTitle = song.displayTitle.trim().toLowerCase();

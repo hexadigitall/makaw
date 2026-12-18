@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/image_file_info.dart';
 import '../../../../core/platform/platform_paths.dart';
+import '../../../../core/utils/stable_path_id.dart';
 export '../../domain/entities/image_file_info.dart';
 
 class ImageViewerService extends ChangeNotifier {
@@ -113,7 +115,7 @@ class ImageViewerService extends ChangeNotifier {
           try {
             final stat = entity.statSync();
             found.add(ImageFileInfo(
-              id: entity.path.hashCode,
+              id: stablePathId(entity.path),
               filePath: entity.path,
               fileName: entity.uri.pathSegments.last,
               folder: entity.parent.uri.pathSegments.last,
@@ -126,7 +128,28 @@ class ImageViewerService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Remaps persisted favorite ids from the legacy path-hashCode scheme
+  /// to stablePathId values once the catalog is known. Idempotent:
+  /// already-stable ids pass through, unrecognized ids are dropped.
+  void _normalizeFavoriteIds() {
+    if (_favoriteIds.isEmpty || _allImages.isEmpty) return;
+    final byStable = {for (final i in _allImages) i.id};
+    final byLegacyHash = {
+      for (final i in _allImages) i.filePath.hashCode: stablePathId(i.filePath),
+    };
+    final normalized = <int>[];
+    for (final id in _favoriteIds) {
+      final mapped = byStable.contains(id) ? id : byLegacyHash[id];
+      if (mapped != null && !normalized.contains(mapped)) normalized.add(mapped);
+    }
+    if (!listEquals(normalized, _favoriteIds)) {
+      _favoriteIds = normalized;
+      _saveFavorites();
+    }
+  }
+
   void _organize() {
+    _normalizeFavoriteIds();
     _folders = {};
     _byDate = {};
     for (final img in _allImages) {

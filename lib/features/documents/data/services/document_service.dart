@@ -8,6 +8,7 @@ import '../../domain/document_format_registry.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/storage/file_recents_service.dart';
+import '../../../../core/utils/stable_path_id.dart';
 import 'document_state_service.dart';
 export '../../domain/entities/document_file_info.dart';
 export '../../domain/document_format_registry.dart';
@@ -104,21 +105,29 @@ class DocumentService extends ChangeNotifier {
     await scanAllDocuments();
   }
 
+  int _scanGeneration = 0;
+
   /// Scans all document directories in a background isolate to avoid blocking UI.
   Future<void> scanAllDocuments() async {
+    // A newer scan supersedes an older in-flight one: without this guard a
+    // pre-delete scan finishing last would resurrect deleted documents.
+    final generation = ++_scanGeneration;
     _isScanning = true;
     notifyListeners();
     try {
       await _loadCustomDirs();
       final hasPermission = await _checkPermission();
       if (!hasPermission) {
-        _isScanning = false;
-        notifyListeners();
+        if (generation == _scanGeneration) {
+          _isScanning = false;
+          notifyListeners();
+        }
         return;
       }
       final result = await compute(_scanInBackground, _scanDirsForPlatform());
+      if (generation != _scanGeneration) return;
       _allDocuments = result.map((m) => DocumentFileInfo(
-        id: m['filePath'].hashCode,
+        id: stablePathId(m['filePath'] as String),
         filePath: m['filePath'] as String,
         fileName: m['fileName'] as String,
         folder: m['folder'] as String,
@@ -208,7 +217,28 @@ class DocumentService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Remaps persisted favorite ids from the legacy path-hashCode scheme
+  /// to stablePathId values once the catalog is known. Idempotent:
+  /// already-stable ids pass through, unrecognized ids are dropped.
+  void _normalizeFavoriteIds() {
+    if (_favoriteIds.isEmpty || _allDocuments.isEmpty) return;
+    final byStable = {for (final d in _allDocuments) d.id};
+    final byLegacyHash = {
+      for (final d in _allDocuments) d.filePath.hashCode: stablePathId(d.filePath),
+    };
+    final normalized = <int>[];
+    for (final id in _favoriteIds) {
+      final mapped = byStable.contains(id) ? id : byLegacyHash[id];
+      if (mapped != null && !normalized.contains(mapped)) normalized.add(mapped);
+    }
+    if (!listEquals(normalized, _favoriteIds)) {
+      _favoriteIds = normalized;
+      _saveFavorites();
+    }
+  }
+
   void _organize() {
+    _normalizeFavoriteIds();
     _byCategory = {};
     _byFamily = {};
     _folders = {};

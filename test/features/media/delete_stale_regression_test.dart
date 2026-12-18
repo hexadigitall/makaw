@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:makaw/core/utils/stable_path_id.dart';
+import 'package:makaw/features/media/data/services/image_viewer_service.dart';
+import 'package:makaw/features/media/data/services/video_player_service.dart';
 import 'package:makaw/features/music/data/services/music_player_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,6 +26,52 @@ void main() {
 
   MusicPlayerService makeService() =>
       MusicPlayerService()..debugSkipAudioPlayerPlayback = true;
+
+  test('shared stablePathId matches the music service identity function', () {
+    expect(
+      stablePathId('/music/alpha.mp3'),
+      MusicPlayerService.stableIdForPath('/music/alpha.mp3'),
+    );
+    expect(stablePathId('/a/b.mp4'), isNot(stablePathId('/a/c.mp4')));
+  });
+
+  test('video scan uses stable ids and normalizes legacy favorite ids',
+      () async {
+    final dir = makeSongDir(['clip_a.mp4', 'clip_b.mp4']);
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final pathA = '${dir.path}${Platform.pathSeparator}clip_a.mp4';
+    SharedPreferences.setMockInitialValues({
+      'video_favorites': jsonEncode([pathA.hashCode]),
+    });
+
+    final svc = VideoPlayerService();
+    await svc.loadFavorites();
+    await svc.scanAllVideos(force: true, scanRootsOverride: [dir.path]);
+
+    final a = svc.allVideos.firstWhere((v) => v.filePath == pathA);
+    expect(a.id, stablePathId(pathA));
+    expect(svc.favoriteIds, [stablePathId(pathA)]);
+    expect(svc.favorites.map((v) => v.filePath), [pathA]);
+  });
+
+  test('image scan uses stable ids and normalizes legacy favorite ids',
+      () async {
+    final dir = makeSongDir(['pic_a.jpg', 'pic_b.jpg']);
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final pathA = '${dir.path}${Platform.pathSeparator}pic_a.jpg';
+    SharedPreferences.setMockInitialValues({
+      'image_favorites': jsonEncode([pathA.hashCode]),
+    });
+
+    final svc = ImageViewerService();
+    await svc.loadFavorites();
+    await svc.scanAllImages(force: true, scanRootsOverride: [dir.path]);
+
+    final a = svc.allImages.firstWhere((i) => i.filePath == pathA);
+    expect(a.id, stablePathId(pathA));
+    expect(svc.favoriteIds, [stablePathId(pathA)]);
+    expect(svc.favorites.map((i) => i.filePath), [pathA]);
+  });
 
   test('stableIdForPath is deterministic and path-sensitive', () {
     final a = MusicPlayerService.stableIdForPath('/music/alpha.mp3');
