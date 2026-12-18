@@ -967,6 +967,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           const Spacer(),
           if (_selectedIds.isNotEmpty)
             IconButton(
+              tooltip: 'Delete selected',
               icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
               onPressed: () => _deleteSelected(songs),
             ),

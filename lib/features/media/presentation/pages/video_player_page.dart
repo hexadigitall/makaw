@@ -3088,6 +3088,12 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       );
       if (!mounted) return;
       _toast(res.summaryMessage);
+      if (res.succeeded > 0) {
+        // Refresh the shared library so the deleted video does not linger
+        // as a stale row when the player closes.
+        await _resumeService.scanAllVideos(force: true);
+      }
+      if (!mounted) return;
       (widget.onClose ?? () => Navigator.pop(context))();
     });
   }

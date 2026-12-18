@@ -28,8 +28,10 @@ class ImageViewerService extends ChangeNotifier {
   bool get hasCompletedScan => _hasCompletedScan;
   bool _catalogDirty = false;
   bool get isCatalogDirty => _catalogDirty;
+  int _catalogGeneration = 0;
   void markCatalogDirty() {
     _catalogDirty = true;
+    _catalogGeneration++;
   }
   Future<void>? _activeScan;
 
@@ -44,7 +46,14 @@ class ImageViewerService extends ChangeNotifier {
     bool force = false,
     List<String>? scanRootsOverride,
   }) {
-    if (_activeScan != null) return _activeScan!;
+    if (_activeScan != null) {
+      if (!force) return _activeScan!;
+      // A forced scan (e.g. right after a delete) must not be satisfied by
+      // the in-flight scan, which enumerated files before the change.
+      return _activeScan!.then(
+        (_) => scanAllImages(force: true, scanRootsOverride: scanRootsOverride),
+      );
+    }
     if (!force &&
         !_catalogDirty &&
         _hasCompletedScan &&
@@ -52,7 +61,7 @@ class ImageViewerService extends ChangeNotifier {
         DateTime.now().difference(_lastScanTime!) < defaultScanTtl) {
       return Future.value();
     }
-    _catalogDirty = false;
+    final generation = _catalogGeneration;
     final future = _performScanAllImages(
       force: force,
       scanRootsOverride: scanRootsOverride,
@@ -61,6 +70,10 @@ class ImageViewerService extends ChangeNotifier {
     return future.whenComplete(() {
       if (identical(_activeScan, future)) {
         _activeScan = null;
+      }
+      // Only clear dirty when nothing marked it during this scan.
+      if (_catalogGeneration == generation) {
+        _catalogDirty = false;
       }
     });
   }

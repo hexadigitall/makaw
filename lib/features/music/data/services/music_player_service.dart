@@ -485,10 +485,25 @@ class MusicPlayerService extends ChangeNotifier {
   bool get hasCompletedScan => _hasCompletedScan;
   bool _catalogDirty = false;
   bool get isCatalogDirty => _catalogDirty;
+  int _catalogGeneration = 0;
   void markCatalogDirty() {
     _catalogDirty = true;
+    _catalogGeneration++;
   }
   Future<void>? _activeScan;
+
+  /// Stable song identity derived from the file path (FNV-1a 32-bit).
+  /// Favorites and playlists persist song ids, so scan-assigned ids must
+  /// survive rescans; positional enumeration ids silently repointed them
+  /// at other songs whenever the library changed.
+  static int stableIdForPath(String path) {
+    var hash = 0x811c9dc5;
+    for (final byte in utf8.encode(path)) {
+      hash ^= byte;
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    return hash & 0x7fffffff;
+  }
 
   bool hasMultipleFormats(SongInfo song) {
     final normTitle = song.displayTitle.trim().toLowerCase();
@@ -634,7 +649,14 @@ class MusicPlayerService extends ChangeNotifier {
     bool force = false,
     List<String>? scanRootsOverride,
   }) {
-    if (_activeScan != null) return _activeScan!;
+    if (_activeScan != null) {
+      if (!force) return _activeScan!;
+      // A forced scan (e.g. right after a delete) must not be satisfied by
+      // the in-flight scan, which enumerated files before the change.
+      return _activeScan!.then(
+        (_) => scanAllSongs(force: true, scanRootsOverride: scanRootsOverride),
+      );
+    }
     if (!force &&
         !_catalogDirty &&
         _hasCompletedScan &&
@@ -642,7 +664,7 @@ class MusicPlayerService extends ChangeNotifier {
         DateTime.now().difference(_lastScanTime!) < defaultScanTtl) {
       return Future.value();
     }
-    _catalogDirty = false;
+    final generation = _catalogGeneration;
     final future = _performScanAllSongs(
       force: force,
       scanRootsOverride: scanRootsOverride,
@@ -652,13 +674,53 @@ class MusicPlayerService extends ChangeNotifier {
       if (identical(_activeScan, future)) {
         _activeScan = null;
       }
+      // Only clear dirty when nothing marked it during this scan.
+      if (_catalogGeneration == generation) {
+        _catalogDirty = false;
+      }
     });
+  }
+
+  /// Drops queue/favorite/playlist references to songs that vanished from
+  /// a scan because their files were deleted. Entries whose files still
+  /// exist (e.g. partial-root scans) are kept.
+  void _pruneStaleAfterScan(List<SongInfo> previousCatalog) {
+    if (previousCatalog.isEmpty) return;
+    final newPaths = _allSongs.map((s) => s.filePath).toSet();
+    final deleted = previousCatalog
+        .where(
+          (s) =>
+              !newPaths.contains(s.filePath) && !File(s.filePath).existsSync(),
+        )
+        .toList();
+    if (deleted.isEmpty) return;
+    final deletedPaths = deleted.map((s) => s.filePath).toSet();
+    final deletedIds = deleted.map((s) => s.id).toSet();
+    final currentPath = currentSong?.filePath;
+    final currentWasDeleted =
+        currentPath != null && deletedPaths.contains(currentPath);
+    _queue.removeWhere((s) => deletedPaths.contains(s.filePath));
+    _savedQueue?.removeWhere((s) => deletedPaths.contains(s.filePath));
+    if (currentWasDeleted) {
+      _currentIndex = -1;
+      _isPlaying = false;
+      unawaited(player.stop().then((_) {}, onError: (_) {}));
+    } else if (_currentIndex >= 0 && currentPath != null) {
+      _currentIndex = _queue.indexWhere((s) => s.filePath == currentPath);
+    }
+    _favoriteIds.removeWhere(deletedIds.contains);
+    for (final pl in _playlists) {
+      pl.songIds.removeWhere(deletedIds.contains);
+    }
+    unawaited(_saveFavorites());
+    unawaited(_savePlaylists());
   }
 
   Future<void> _performScanAllSongs({
     required bool force,
     List<String>? scanRootsOverride,
   }) async {
+    final previousCatalog = List<SongInfo>.from(_allSongs);
     final hadCachedSongs = _allSongs.isNotEmpty;
     _isScanning = true;
     _scanError = '';
@@ -671,7 +733,6 @@ class MusicPlayerService extends ChangeNotifier {
       final foundRaw = <MapEntry<int, String>>[];
       final seen = <String>{};
       final scannedModified = <String, DateTime?>{};
-      int idCounter = 1;
 
       for (final dirPath in dirs) {
         final dir = Directory(dirPath);
@@ -682,7 +743,7 @@ class MusicPlayerService extends ChangeNotifier {
             try {
               final stat = await entity.stat();
               if (_isValidAudioFile(p, stat.size) && seen.add(p)) {
-                foundRaw.add(MapEntry(idCounter++, p));
+                foundRaw.add(MapEntry(stableIdForPath(p), p));
                 scannedModified[p] = stat.modified;
               }
             } catch (_) {}
@@ -698,7 +759,7 @@ class MusicPlayerService extends ChangeNotifier {
               try {
                 final stat = await entity.stat();
                 if (_isValidAudioFile(entity.path, stat.size) && seen.add(entity.path)) {
-                  foundRaw.add(MapEntry(idCounter++, entity.path));
+                  foundRaw.add(MapEntry(stableIdForPath(entity.path), entity.path));
                   scannedModified[entity.path] = stat.modified;
                 }
               } catch (_) {}
@@ -793,6 +854,7 @@ class MusicPlayerService extends ChangeNotifier {
       _allSongs = deduped.values
           .where((s) => !_skipShortAudio || s.duration == 0 || s.duration >= 30000)
           .toList();
+      _pruneStaleAfterScan(previousCatalog);
       _knownModifiedByPath
         ..clear()
         ..addAll(scannedModified);
@@ -1284,10 +1346,52 @@ class MusicPlayerService extends ChangeNotifier {
     }
   }
 
+  /// Maps ids from the persisted song cache (`songList`: id -> filePath).
+  /// Pre-stable-id caches hold positional ids; post-upgrade caches hold
+  /// stable ids, for which remapping is the identity.
+  Future<Map<int, String>> _cachedIdToPath() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString('songList');
+      if (cached == null) return const {};
+      final decoded = jsonDecode(cached) as List<dynamic>;
+      return {
+        for (final e in decoded)
+          if (e is Map && e['id'] is num && e['filePath'] is String)
+            (e['id'] as num).toInt(): e['filePath'] as String,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  int? _stableIdForLegacy(int legacyId, Map<int, String> cache) {
+    final path = cache[legacyId];
+    return path == null ? null : stableIdForPath(path);
+  }
+
   Future<void> loadPlaylists() async {
     final prefs = await SharedPreferences.getInstance();
     final data = prefs.getString('music_playlists');
-    if (data != null) _playlists = (jsonDecode(data) as List).map((e) => Playlist.fromJson(e)).toList();
+    if (data != null) {
+      _playlists = (jsonDecode(data) as List).map((e) => Playlist.fromJson(e)).toList();
+      final cache = await _cachedIdToPath();
+      if (cache.isNotEmpty) {
+        var changed = false;
+        for (final pl in _playlists) {
+          final migrated = <int>[];
+          for (final id in pl.songIds) {
+            final stable = _stableIdForLegacy(id, cache);
+            if (stable != null && !migrated.contains(stable)) migrated.add(stable);
+          }
+          if (!listEquals(migrated, pl.songIds)) changed = true;
+          pl.songIds
+            ..clear()
+            ..addAll(migrated);
+        }
+        if (changed) await _savePlaylists();
+      }
+    }
   }
 
   Future<void> _savePlaylists() async {
@@ -1298,7 +1402,23 @@ class MusicPlayerService extends ChangeNotifier {
   Future<void> loadFavorites() async {
     final prefs = await SharedPreferences.getInstance();
     final data = prefs.getString('music_favorites');
-    if (data != null) _favoriteIds = (jsonDecode(data) as List).cast<int>();
+    if (data != null) {
+      final stored = (jsonDecode(data) as List).cast<int>();
+      final cache = await _cachedIdToPath();
+      if (cache.isNotEmpty) {
+        final migrated = <int>[];
+        for (final id in stored) {
+          final stable = _stableIdForLegacy(id, cache);
+          if (stable != null && !migrated.contains(stable)) migrated.add(stable);
+        }
+        _favoriteIds = migrated;
+        if (!listEquals(migrated, stored)) await _saveFavorites();
+      } else {
+        _favoriteIds = stored
+            .where((id) => _allSongs.any((s) => s.id == id))
+            .toList();
+      }
+    }
     await loadLyricsOffsets();
     await loadTagOverrides();
   }
