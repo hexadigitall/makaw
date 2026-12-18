@@ -1613,9 +1613,10 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       backgroundColor: const Color(0xFF141826),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
             if (widget.attachmentUri == null && Platform.isAndroid)
               ListTile(
                 leading: const Icon(Icons.picture_in_picture_alt_rounded, color: Color(0xFF38BDF8)),
@@ -1714,6 +1715,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
               onTap: () { Navigator.pop(ctx); _showVideoSettings(); },
             ),
           ],
+          ),
         ),
       ),
     );
