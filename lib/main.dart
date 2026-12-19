@@ -1005,6 +1005,87 @@ class MakawHome extends ConsumerStatefulWidget {
   ConsumerState<MakawHome> createState() => _MakawHomeState();
 }
 
+/// Host page for a platform-created popup window (`window.open`).
+///
+/// Mounted only for a blank window opened by a genuine button/control tap
+/// (OAuth-style flows navigate the blank popup to the provider after open).
+/// The page closes itself on the popup's `window.close()` and via its close
+/// button / system back, which also releases the child WebView transport.
+class _CreateWindowPopupPage extends StatefulWidget {
+  const _CreateWindowPopupPage({
+    required this.windowId,
+    required this.settings,
+  });
+
+  final int windowId;
+  final InAppWebViewSettings settings;
+
+  @override
+  State<_CreateWindowPopupPage> createState() => _CreateWindowPopupPageState();
+}
+
+class _CreateWindowPopupPageState extends State<_CreateWindowPopupPage> {
+  String _title = 'Sign-in window';
+
+  void _close() {
+    if (mounted && Navigator.canPop(context)) {
+      Navigator.pop(context);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: 'Close window',
+          onPressed: _close,
+        ),
+        title: Text(
+          _title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      body: InAppWebView(
+        windowId: widget.windowId,
+        initialSettings: widget.settings,
+        onCloseWindow: (_) => _close(),
+        // Nested auxiliary windows (SSO chains opening further windows)
+        // navigate this popup in place instead of dying on a dead tap.
+        onCreateWindow: (ctrl, request) async {
+          final url = request.request.url?.toString() ?? '';
+          if ((url.startsWith('http://') || url.startsWith('https://')) &&
+              !BrowserNavigationPolicy.isBlockedRedirect(url)) {
+            unawaited(ctrl.loadUrl(urlRequest: request.request));
+          }
+          return false;
+        },
+        shouldOverrideUrlLoading: (ctrl, navAction) async {
+          final url = navAction.request.url.toString();
+          final decision = BrowserNavigationPolicy.decideMainNavigation(
+            targetUrl: url,
+            currentUrl: null,
+            contentBlocked: false,
+            adBlocked: false,
+          );
+          if (decision.action == MainNavigationAction.cancel) {
+            return NavigationActionPolicy.CANCEL;
+          }
+          return NavigationActionPolicy.ALLOW;
+        },
+        onUpdateVisitedHistory: (_, url, _) {
+          final host = url?.host ?? '';
+          if (host.isNotEmpty && mounted) {
+            setState(() => _title = host);
+          }
+        },
+      ),
+    );
+  }
+}
+
 class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserver {
   static _MakawHomeState? instance;
   final List<String> _activeToolRoutes = [];
@@ -1084,6 +1165,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   bool _homeInitialized = false;
   bool _typeViewFromHome = false;
   DateTime? _lastPopupToast;
+  int? _activePopupWindowId;
   late final TextEditingController _urlController;
   late final TextEditingController _searchController;
 
@@ -8600,6 +8682,56 @@ TappableIcon(
               }
             }
             return false;
+          case CreateWindowActionKind.mountPopupWindow:
+            final windowId = request.windowId;
+            if (!inFront() || _activePopupWindowId != null || !mounted) {
+              debugPrint('MAKAW-POPUP deny (popup-busy) $targetUrl');
+              return false;
+            }
+            _activePopupWindowId = windowId;
+            debugPrint(
+                'MAKAW-POPUP mount (${decision.reason}) windowId=$windowId');
+            final popupSettings = InAppWebViewSettings(
+              userAgent: isDesktop ? _desktopUA : _stealthUA,
+              javaScriptEnabled: true,
+              javaScriptCanOpenWindowsAutomatically: true,
+              supportMultipleWindows: true,
+              transparentBackground: false,
+              mediaPlaybackRequiresUserGesture: false,
+              allowsInlineMediaPlayback: true,
+              cacheEnabled: !tab.incognito,
+              clearCache: tab.incognito,
+              clearSessionCache: tab.incognito,
+              thirdPartyCookiesEnabled: !tab.incognito,
+              cacheMode: tab.incognito
+                  ? CacheMode.LOAD_NO_CACHE
+                  : CacheMode.LOAD_DEFAULT,
+              domStorageEnabled: !tab.incognito,
+              databaseEnabled: !tab.incognito,
+              allowFileAccess: !tab.incognito,
+              hardwareAcceleration: true,
+              useHybridComposition: true,
+              offscreenPreRaster: false,
+              incognito: tab.incognito,
+            );
+            unawaited(
+              Navigator.of(context, rootNavigator: true)
+                  .push(
+                MaterialPageRoute<void>(
+                  fullscreenDialog: true,
+                  builder: (_) => _CreateWindowPopupPage(
+                    windowId: windowId,
+                    settings: popupSettings,
+                  ),
+                ),
+              )
+                  .then((_) {
+                if (_activePopupWindowId == windowId) {
+                  _activePopupWindowId = null;
+                }
+              }),
+            );
+            return true;
           case CreateWindowActionKind.openNewTab:
             if (inFront()) {
               debugPrint('MAKAW-POPUP openNewTab (${decision.reason}) $targetUrl');

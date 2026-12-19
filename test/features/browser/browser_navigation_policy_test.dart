@@ -356,20 +356,102 @@ void main() {
       expect(blankWithBlockedTap.action, CreateWindowActionKind.deny);
       expect(blankWithBlockedTap.reason, 'blocked-popup');
 
-      // A button/control tap must not be rejected just because an enclosing
-      // anchor left stale href metadata; Register/Apply popups are legitimate.
-      final controlPopup = BrowserNavigationPolicy.decideCreateWindow(
-        targetUrl: 'https://apply.example.org/register',
-        currentUrl: 'https://university.example.edu/admissions',
+      // OAuth buttons (agentrouter "Continue with GitHub") open a blank
+      // window from a <button> tap and navigate it to the provider right
+      // after, so there is no href to recover into the current tab. The
+      // real child popup window must mount or the tap dies silently.
+      final blankControlTap = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'about:blank',
+        currentUrl: 'https://agentrouter.org/login',
         inFront: true,
         hasGesture: true,
         contentBlocked: false,
         adBlocked: false,
-        lastTappedHref: 'https://university.example.edu/admissions',
+        lastTappedHref: null,
         lastTapWasLink: false,
         lastTapWasControl: true,
       );
-      expect(controlPopup.action, CreateWindowActionKind.loadInCurrentTab);
+      expect(blankControlTap.action, CreateWindowActionKind.mountPopupWindow);
+      expect(blankControlTap.reason, 'blank-window-control-tap');
+
+      // A control tap whose enclosing anchor href is a blocked redirect
+      // host stays denied: blocked evidence wins over control evidence.
+      final blankControlBlocked = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'about:blank',
+        currentUrl: 'https://news.example.org/',
+        inFront: true,
+        hasGesture: true,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: 'https://promo.isatissalaam.cyou/go',
+        lastTapWasLink: false,
+        lastTapWasControl: true,
+      );
+      expect(blankControlBlocked.action, CreateWindowActionKind.deny);
+      expect(blankControlBlocked.reason, 'blocked-popup');
+
+      // A link tap recorded without a navigable href (e.g. href="#") and no
+      // control evidence never mounts a popup.
+      final blankDeadLinkTap = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'about:blank',
+        currentUrl: 'https://news.example.org/',
+        inFront: true,
+        hasGesture: true,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: null,
+        lastTapWasLink: false,
+        lastTapWasControl: false,
+      );
+      expect(blankDeadLinkTap.action, CreateWindowActionKind.deny);
+      expect(blankDeadLinkTap.reason, 'blank-window');
+
+      // A button/control tap must not be rejected just because an enclosing
+      // anchor left stale href metadata; Register/Apply popups are legitimate
+      // auxiliary windows and mount as real popups so the opener survives.
+      final controlPopup = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'https://apply.portal-example.org/register',
+        currentUrl: 'https://admissions.university.edu/apply',
+        inFront: true,
+        hasGesture: true,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: 'https://admissions.university.edu/apply',
+        lastTapWasLink: false,
+        lastTapWasControl: true,
+      );
+      expect(controlPopup.action, CreateWindowActionKind.mountPopupWindow);
+      expect(controlPopup.reason, 'control-window-open');
+
+      // Direct-URL OAuth window.open from a control tap (no blank phase)
+      // mounts too, even to a trusted provider host.
+      final controlOauth = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'https://github.com/login/oauth/authorize?client_id=x',
+        currentUrl: 'https://agentrouter.org/login',
+        inFront: true,
+        hasGesture: true,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: null,
+        lastTapWasLink: false,
+        lastTapWasControl: true,
+      );
+      expect(controlOauth.action, CreateWindowActionKind.mountPopupWindow);
+      expect(controlOauth.reason, 'control-window-open');
+
+      // Download journeys stay in the current tab even from a control tap.
+      final controlDownload = BrowserNavigationPolicy.decideCreateWindow(
+        targetUrl: 'https://example.org/download/report.pdf',
+        currentUrl: 'https://example.org/page',
+        inFront: true,
+        hasGesture: true,
+        contentBlocked: false,
+        adBlocked: false,
+        lastTappedHref: null,
+        lastTapWasLink: false,
+        lastTapWasControl: true,
+      );
+      expect(controlDownload.action, CreateWindowActionKind.loadInCurrentTab);
 
       final noGesture = BrowserNavigationPolicy.decideCreateWindow(
         targetUrl: 'https://example.org/popup',
@@ -473,6 +555,13 @@ void main() {
         contains('popupBlockingEnabled: shieldForPage && _contentBlocker.blockPopups'),
       );
       expect(mainSrc, contains('blank-window-tap-target'));
+      final policySrc = File(
+        'lib/features/browser/application/browser_navigation_policy.dart',
+      ).readAsStringSync();
+      expect(policySrc, contains('blank-window-control-tap'));
+      expect(mainSrc, contains('mountPopupWindow'));
+      expect(mainSrc, contains('onCloseWindow'));
+      expect(mainSrc, contains('_CreateWindowPopupPage'));
       expect(mainSrc, contains('Future<void>.delayed('));
       expect(mainSrc, contains('lastTapWasControl'));
       expect(mainSrc, contains('lastTappedHrefBlocked'));

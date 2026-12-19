@@ -14,7 +14,19 @@ class MainNavigationDecision {
   const MainNavigationDecision(this.action, {this.fallbackUrl, this.reason = ''});
 }
 
-enum CreateWindowActionKind { deny, launchExternal, loadInCurrentTab, openNewTab }
+enum CreateWindowActionKind {
+  deny,
+  launchExternal,
+  loadInCurrentTab,
+  openNewTab,
+
+  /// Mount the real child `InAppWebView(windowId: ...)` for a blank window
+  /// opened by a genuine button/control tap (OAuth-style flows open
+  /// `about:blank` first and navigate the popup afterwards, so there is no
+  /// URL to recover into the current tab). The caller owns exactly one
+  /// mounted popup page and must return `true` only while it is mounted.
+  mountPopupWindow,
+}
 
 class CreateWindowDecision {
   final CreateWindowActionKind action;
@@ -408,6 +420,17 @@ class BrowserNavigationPolicy {
     // link and route it into the active tab instead of killing the action.
     if (trimmed.isEmpty || trimmed == 'about:blank') {
       if (!tappedIsHttp) {
+        // A genuine button/control tap (e.g. an OAuth "Continue with
+        // GitHub" button) opens a blank window first and navigates it to
+        // the provider afterwards, so there is no href to recover. Mount
+        // the real child popup window or the tap dies silently. Evidence-
+        // free blank windows (popunders) stay denied.
+        if (lastTapWasControl == true) {
+          return const CreateWindowDecision(
+            CreateWindowActionKind.mountPopupWindow,
+            reason: 'blank-window-control-tap',
+          );
+        }
         return const CreateWindowDecision(
           CreateWindowActionKind.deny,
           reason: 'blank-window',
@@ -434,14 +457,6 @@ class BrowserNavigationPolicy {
     if (isBlockedRedirect(trimmed) || contentBlocked || adBlocked) {
       return const CreateWindowDecision(CreateWindowActionKind.deny, reason: 'blocked-popup');
     }
-    if (!popupBlockingEnabled) {
-      return CreateWindowDecision(
-        CreateWindowActionKind.loadInCurrentTab,
-        reason: 'popup-blocking-disabled',
-        resolvedUrl: trimmed,
-      );
-    }
-
     final isJourney = shouldPerformDownload ||
         isDownloadJourneyUrl(trimmed, currentUrl: currentUrl);
     final sameSiteOrMirror = isSameSite(currentUrl, trimmed) ||
@@ -449,6 +464,26 @@ class BrowserNavigationPolicy {
     final trusted = isTrustedHost(trimmed);
     final matchesTapped = cleanTapped.isNotEmpty &&
         (cleanTapped == trimmed || isSameSite(cleanTapped, trimmed));
+    // A button/form-control tap that calls window.open(url) is an intentional
+    // auxiliary-window action (OAuth, payment, share): mount the real child
+    // popup so the opener page stays alive for closed-polling and
+    // postMessage callbacks. Link taps keep the load-in-current-tab routing
+    // below, and download journeys stay in-tab regardless of tap shape.
+    final isControlTap = lastTapWasControl == true && lastTapWasLink != true;
+
+    if (!popupBlockingEnabled) {
+      if (isControlTap && !isJourney) {
+        return const CreateWindowDecision(
+          CreateWindowActionKind.mountPopupWindow,
+          reason: 'control-window-open',
+        );
+      }
+      return CreateWindowDecision(
+        CreateWindowActionKind.loadInCurrentTab,
+        reason: 'popup-blocking-disabled',
+        resolvedUrl: trimmed,
+      );
+    }
 
     // Deny only a genuinely unrequested popup. A page-side tap (link, button,
     // form control, or scripted Register/Apply action) is real user intent even
@@ -470,6 +505,13 @@ class BrowserNavigationPolicy {
       return const CreateWindowDecision(
         CreateWindowActionKind.deny,
         reason: 'unmatched-popup-hijack',
+      );
+    }
+
+    if (isControlTap && !isJourney) {
+      return const CreateWindowDecision(
+        CreateWindowActionKind.mountPopupWindow,
+        reason: 'control-window-open',
       );
     }
 
