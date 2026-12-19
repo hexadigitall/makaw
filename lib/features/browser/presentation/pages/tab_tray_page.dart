@@ -202,7 +202,7 @@ class _TabTrayPageState extends State<TabTrayPage> {
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                   IconButton(
-                    tooltip: _showIncognito ? 'New private tab' : 'New tab',
+                    tooltip: _showIncognito ? 'New Incognito tab' : 'New tab',
                     icon: Icon(Icons.add_circle_outline, color: _showIncognito ? _kIncognitoPurple : kAccentTeal, size: 28),
                     onPressed: () {
                       Navigator.of(context).pop();

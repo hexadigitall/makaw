@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
-import 'package:share_plus/share_plus.dart';
 import '../../../../core/brand/makaw_brand.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/platform/android_media_access.dart';
+import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/widgets/responsive.dart';
 import '../../../../core/widgets/adaptive_container.dart';
@@ -366,7 +366,11 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
             tooltip: 'Share Selected',
             onPressed: _selectedPaths.isEmpty
                 ? null
-                : () => Share.shareXFiles(_selectedPaths.map((e) => XFile(e)).toList()),
+                : () => BatchShareService.showSheet(
+                      context,
+                      paths: _selectedPaths.toList(),
+                      zipPrefix: 'makaw_media',
+                    ),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),

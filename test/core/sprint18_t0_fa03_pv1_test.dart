@@ -292,6 +292,10 @@ void main() {
       final ghOnly = await svc.getForVerifiedHttpsOrigin('https://github.com/settings');
       expect(ghOnly, hasLength(1));
       expect(ghOnly.single.username, 'octocat');
+      expect(
+        svc.unlockedEntries.map((e) => e.username),
+        containsAll(<String>['octocat', 'tanuki']),
+      );
 
       final spoofed = await svc.getForVerifiedHttpsOrigin('https://github.com.evil.com/login');
       expect(spoofed, isEmpty);
@@ -304,6 +308,7 @@ void main() {
 
       // Re-lock clears cached plaintext secrets & rejects subsequent reads.
       svc.lock();
+      expect(svc.unlockedEntries, isEmpty);
       await expectLater(
         () => svc.getForVerifiedHttpsOrigin('https://github.com/login'),
         throwsA(isA<PasswordVaultLockedException>()),

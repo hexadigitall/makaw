@@ -149,14 +149,14 @@ void main() {
           .widget<MakawHomePortalPage>(find.byType(MakawHomePortalPage))
           .onToggleIncognito();
       await tester.pumpAndSettle();
-      expect(find.text('Private Browsing'), findsOneWidget);
+      expect(find.text('Incognito'), findsOneWidget);
       expect(find.byType(MakawHomePortalPage), findsNothing);
 
-      // 2. Tap header Back button on Private Browsing -> MUST reach real Makaw Home.
+      // 2. Tap header Back button on Incognito -> MUST reach real Makaw Home.
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.byType(MakawHomePortalPage), findsOneWidget);
-      expect(find.text('Private Browsing'), findsNothing);
+      expect(find.text('Incognito'), findsNothing);
       expect(systemCalls.where((c) => c == 'moveTaskToBack'), isEmpty);
 
       // 3. Re-enter Private Browsing -> trigger Android device Back -> MUST return to Makaw Home, NOT exit app.
@@ -164,12 +164,12 @@ void main() {
           .widget<MakawHomePortalPage>(find.byType(MakawHomePortalPage))
           .onToggleIncognito();
       await tester.pumpAndSettle();
-      expect(find.text('Private Browsing'), findsOneWidget);
+      expect(find.text('Incognito'), findsOneWidget);
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(MakawHomePortalPage), findsOneWidget);
-      expect(find.text('Private Browsing'), findsNothing);
+      expect(find.text('Incognito'), findsNothing);
       expect(systemCalls.where((c) => c == 'moveTaskToBack'), isEmpty);
 
       // 4. Tapping Web Browser on Makaw Home opens the REGULAR browser (never hijacked into Incognito).
@@ -178,7 +178,7 @@ void main() {
       await tester.tap(find.text('Compass'));
       await tester.pumpAndSettle();
       expect(find.byType(BrowserNewTabView), findsOneWidget);
-      expect(find.text('Private Browsing'), findsNothing);
+      expect(find.text('Incognito'), findsNothing);
 
       // Navigate regular tab to a page, open Downloads from menu, press Back -> returns to Browser tab!
       tester

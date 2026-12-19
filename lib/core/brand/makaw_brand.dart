@@ -44,6 +44,15 @@ class MakawBrand {
   static const String files = 'Files';
   static const String filesAlias = 'File Explorer';
 
+  /// Browser private mode. Kept distinct from [vault] (private storage) so the
+  /// two tools never share the same user-facing name.
+  static const String incognito = 'Incognito';
+  static const String incognitoAlias = 'Private Browsing';
+
+  /// App-private locked storage for sensitive media and downloads.
+  static const String vault = 'Vault';
+  static const String vaultAlias = 'Private Folder';
+
   static const String homeLabel = '$home ($homeAlias)';
   static const String mediaLabel = '$media ($mediaAlias)';
   static const String musicLabel = '$music ($musicAlias)';
@@ -55,6 +64,8 @@ class MakawBrand {
   static const String galleryLabel = '$gallery ($galleryAlias)';
   static const String photosLabel = '$gallery ($photosAlias)';
   static const String filesLabel = '$files ($filesAlias)';
+  static const String incognitoLabel = '$incognito ($incognitoAlias)';
+  static const String vaultLabel = '$vault ($vaultAlias)';
 
   static String dual(String brand, String alias) =>
       brand == alias ? brand : '$brand ($alias)';

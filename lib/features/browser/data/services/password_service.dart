@@ -78,6 +78,12 @@ class PasswordService {
 
   bool get isUnlocked => _unlocked;
   bool get isLocked => !_unlocked;
+
+  /// Credentials already loaded in memory while the vault is unlocked. Used
+  /// for local UI affordances such as omnibox saved-login completion; never
+  /// exposes passwords and returns empty while locked or before first load.
+  List<PasswordEntry> get unlockedEntries =>
+      _unlocked && _loaded ? List.unmodifiable(_cache) : const [];
   bool get hasActiveExternalPickerLease =>
       _pickerLeaseUntil != null && DateTime.now().isBefore(_pickerLeaseUntil!);
 
@@ -142,6 +148,7 @@ class PasswordService {
       if (!_constantTimeEquals(currentPin.trim(), stored)) return false;
       await _storage.write(key: pinStorageKey, value: cleanedNew);
       _unlocked = true;
+      if (!_loaded) await _loadAll();
       _notifyLockListeners();
       return true;
     });
@@ -164,6 +171,7 @@ class PasswordService {
       }
       await _storage.write(key: pinStorageKey, value: cleaned);
       _unlocked = true;
+      if (!_loaded) await _loadAll();
       _notifyLockListeners();
     });
   }
@@ -179,6 +187,7 @@ class PasswordService {
         return false;
       }
       _unlocked = true;
+      if (!_loaded) await _loadAll();
       _notifyLockListeners();
       return true;
     });

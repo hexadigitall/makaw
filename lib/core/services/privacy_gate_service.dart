@@ -83,7 +83,7 @@ class PrivacyGateService extends ChangeNotifier with WidgetsBindingObserver {
     try {
       if (!await _auth.canCheckBiometrics) return false;
       final ok = await _auth.authenticate(
-        localizedReason: 'Unlock private content',
+        localizedReason: 'Unlock Vault',
         options: const AuthenticationOptions(
           biometricOnly: true,
           stickyAuth: true,

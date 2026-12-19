@@ -597,7 +597,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 8),
             Text(
-              'Authenticate with your Makaw PIN to view private files.',
+              'Authenticate with your Makaw PIN to view Vault files.',
               textAlign: TextAlign.center,
               style: TextStyle(color: c.textMuted, fontSize: 13),
             ),
@@ -666,7 +666,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Private Vault',
+                  'Vault',
                   style: TextStyle(
                     color: c.textPrimary,
                     fontSize: 15,

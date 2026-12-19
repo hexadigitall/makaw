@@ -17,6 +17,7 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/platform/media_scanner.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/services/privacy_gate_service.dart';
 import '../../../../core/ui/privacy_gate_dialog.dart';
 import '../../application/media_extraction_service.dart';
@@ -4226,7 +4227,11 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               } else if (opt == 'series' && selected.isNotEmpty) {
                 _showSeriesOverrideDialog(selected);
               } else if (opt == 'share' && selected.isNotEmpty) {
-                Share.shareXFiles(selected.map((v) => XFile(v.filePath)).toList());
+                BatchShareService.showSheet(
+                  context,
+                  paths: selected.map((v) => v.filePath).toList(),
+                  zipPrefix: 'makaw_videos',
+                );
               } else if (opt == 'vault' && selected.isNotEmpty) {
                 unawaited(_moveVideosToVault(selected));
               }
@@ -4333,7 +4338,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               (label: 'Movies', cat: VideoCategory.movie),
               (label: 'Series', cat: VideoCategory.series),
               (label: 'Other', cat: VideoCategory.other),
-              (label: 'Private', cat: VideoCategory.privateVideo),
+              (label: 'Vault', cat: VideoCategory.privateVideo),
             ])
               ListTile(
                 dense: true,
@@ -4659,7 +4664,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Flagged private. Move to Vault to hide from Gallery, other apps and public libraries.',
+              'Flagged for Vault. Move to Vault to hide from Gallery, other apps and public libraries.',
               style: TextStyle(color: _c.textSecondary, fontSize: 11.5),
             ),
           ),
@@ -5652,7 +5657,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
               (label: 'Movies', cat: VideoCategory.movie),
               (label: 'Series', cat: VideoCategory.series),
               (label: 'Other', cat: VideoCategory.other),
-              (label: 'Private', cat: VideoCategory.privateVideo),
+              (label: 'Vault', cat: VideoCategory.privateVideo),
             ])
               ListTile(
                 dense: true,
@@ -5695,7 +5700,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           style: TextStyle(color: _c.textPrimary, fontSize: 15),
         ),
         content: Text(
-          'Move $count video${count == 1 ? '' : 's'} into Makaw\'s Private Vault? '
+          'Move $count video${count == 1 ? '' : 's'} into Makaw\'s Vault? '
           '${count == 1 ? 'It' : 'They'} will be hidden from Gallery, other apps and public libraries. '
           'Restore ${count == 1 ? 'it' : 'them'} anytime from the Vault.',
           style: TextStyle(color: _c.textSecondary, fontSize: 13),

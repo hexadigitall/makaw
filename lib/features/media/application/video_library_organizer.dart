@@ -484,7 +484,7 @@ class VideoLibraryOrganizer {
       privateVideos.sort((a, b) => naturalCompare(a.fileName, b.fileName));
       result.add(_buildFolder(
         id: 'smart:private',
-        title: 'Private',
+        title: 'Vault',
         kind: VideoFolderKind.privateFolder,
         videos: privateVideos,
         isWatched: isWatched,

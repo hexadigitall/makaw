@@ -8,6 +8,7 @@ import '../../../documents/data/services/file_action_service.dart';
 import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/brand/makaw_brand.dart';
+import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
@@ -272,7 +273,11 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
             tooltip: 'Share Selected',
             onPressed: selectedPaths.isEmpty
                 ? null
-                : () => Share.shareXFiles(selectedPaths.map((e) => XFile(e)).toList()),
+                : () => BatchShareService.showSheet(
+                      context,
+                      paths: selectedPaths,
+                      zipPrefix: 'makaw_photos',
+                    ),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),

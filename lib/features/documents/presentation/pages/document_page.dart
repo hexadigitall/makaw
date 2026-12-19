@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/brand/makaw_brand.dart';
+import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
@@ -472,7 +473,11 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                     tooltip: 'Share Selected',
                     onPressed: _selectedPaths.isEmpty
                         ? null
-                        : () => Share.shareXFiles(_selectedPaths.map((e) => XFile(e)).toList()),
+                        : () => BatchShareService.showSheet(
+                              context,
+                              paths: _selectedPaths.toList(),
+                              zipPrefix: 'makaw_docs',
+                            ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),

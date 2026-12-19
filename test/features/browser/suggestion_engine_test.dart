@@ -184,6 +184,78 @@ void main() {
       expect(SuggestionEngine.topNavigationSuggestion(results), isNull);
     });
 
+    test('saved logins annotate matching URLs and add credential-only rows', () {
+      final results = SuggestionEngine.rank(
+        query: 'git',
+        history: const [
+          {'url': 'https://github.com/login', 'title': 'Sign in to GitHub'},
+        ],
+        shortcuts: const [],
+        searchSuggestions: const ['git'],
+        savedLogins: const [
+          {'host': 'github.com', 'username': 'octocat'},
+          {'host': 'gitlab.com', 'username': 'tanuki'},
+        ],
+      );
+
+      final gh = results.firstWhere((s) => s.url.contains('github.com'));
+      expect(gh.savedUsername, 'octocat');
+      expect(gh.displaySubtitle, contains('Saved login'));
+      expect(
+        results.any((s) => s.source == SuggestionSource.credential),
+        isTrue,
+      );
+      final searchIndex =
+          results.indexWhere((s) => s.source == SuggestionSource.search);
+      expect(
+        results.indexWhere((s) => s.source == SuggestionSource.credential),
+        lessThan(searchIndex),
+      );
+    });
+
+    test('incognito never surfaces saved-login completion', () {
+      final results = SuggestionEngine.rank(
+        query: 'git',
+        history: const [],
+        shortcuts: const [],
+        searchSuggestions: const [],
+        savedLogins: const [
+          {'host': 'github.com', 'username': 'octocat'},
+        ],
+        isIncognito: true,
+      );
+
+      expect(
+        results.any(
+          (s) =>
+              s.source == SuggestionSource.credential ||
+              s.hasSavedLogin,
+        ),
+        isFalse,
+      );
+    });
+
+    test('inline completion returns full local URL for prefix queries', () {
+      final results = SuggestionEngine.rank(
+        query: 'you',
+        history: const [],
+        shortcuts: const [('YouTube', 'https://youtube.com')],
+        searchSuggestions: const ['youtube'],
+      );
+      expect(
+        SuggestionEngine.inlineCompletionFor('you', results),
+        'https://youtube.com',
+      );
+      expect(
+        SuggestionEngine.inlineCompletionFor('youtube.com', results),
+        isNull,
+      );
+      expect(
+        SuggestionEngine.inlineCompletionFor('two words', results),
+        isNull,
+      );
+    });
+
     test('display subtitle and navigation flags reflect source', () {
       final search = SuggestionItem(
         url: 'https://www.google.com/search?q=a',

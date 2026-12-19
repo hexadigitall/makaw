@@ -37,6 +37,10 @@ class BrowserNewTabView extends StatefulWidget {
   final void Function(RecentPageItem page)? onRemoveRecentPage;
   final VoidCallback? onClearRecentPages;
   final List<(String, String)> shortcuts;
+
+  /// Saved-login hosts (local, vault-unlocked only) used for omnibox
+  /// completion. Each map has `host` and `username`.
+  final List<Map<String, dynamic>> savedLogins;
   final int tabCount;
   final NewsFeedService? newsFeedService;
   final bool autofocus;
@@ -61,6 +65,7 @@ class BrowserNewTabView extends StatefulWidget {
     this.onRemoveRecentPage,
     this.onClearRecentPages,
     required this.shortcuts,
+    this.savedLogins = const [],
     required this.tabCount,
     this.newsFeedService,
     this.autofocus = false,
@@ -173,8 +178,20 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
       query: text,
       history: _historyMaps(),
       shortcuts: widget.shortcuts,
+      savedLogins: widget.savedLogins,
       searchSuggestions: webSuggestions,
     );
+  }
+
+  String? get _inlineCompletion {
+    if (!_focusNode.hasFocus || _state != NewTabState.typing) return null;
+    return SuggestionEngine.inlineCompletionFor(_controller.text, _suggestions);
+  }
+
+  void _acceptInlineCompletion(String completion) {
+    _controller.text = completion;
+    _controller.selection = TextSelection.collapsed(offset: completion.length);
+    _onTextChanged(completion);
   }
 
   void _onTextChanged(String value) {
@@ -331,6 +348,55 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                               color: c.textMuted,
                               fontSize: 13,
                             ),
+                            suffixIcon: _inlineCompletion == null
+                                ? null
+                                : Tooltip(
+                                    message:
+                                        'Complete to ${_inlineCompletion!}',
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(14),
+                                      onTap: () => _acceptInlineCompletion(
+                                        _inlineCompletion!,
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 6,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                maxWidth: 110,
+                                              ),
+                                              child: Text(
+                                                _inlineCompletion!
+                                                    .replaceFirst(
+                                                      RegExp(
+                                                        r'^https?://(www\.)?',
+                                                      ),
+                                                      '',
+                                                    ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: c.textMuted,
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 2),
+                                            Icon(
+                                              Icons.north_east_rounded,
+                                              size: 16,
+                                              color: c.textMuted,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                             border: InputBorder.none,
                           ),
                         ),
@@ -611,9 +677,11 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
             ? Icons.north_east_rounded
             : item.source == SuggestionSource.bookmark
                 ? Icons.bookmark_outline_rounded
-                : item.source == SuggestionSource.openTab
-                    ? Icons.tab_rounded
-                    : Icons.history_rounded;
+                : item.source == SuggestionSource.credential
+                    ? Icons.key_rounded
+                    : item.source == SuggestionSource.openTab
+                        ? Icons.tab_rounded
+                        : Icons.history_rounded;
     return ListTile(
       dense: true,
       leading: Icon(icon, color: c.textMuted, size: 20),

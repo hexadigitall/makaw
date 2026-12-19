@@ -425,7 +425,7 @@ Random AI preamble line
       await tester.tap(find.text('AI Sync'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Private Track Protected'), findsOneWidget);
+      expect(find.text('Vault Track Protected'), findsOneWidget);
       expect(fakeProvider.callCount, 0);
     });
   });

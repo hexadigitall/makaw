@@ -1438,14 +1438,14 @@ Future<bool> promptSaveWebImage(
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
             child: Text(
-              isPrivate ? 'Save Image Privately' : 'Save Image',
+              isPrivate ? 'Save Image to Vault' : 'Save Image',
               style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
             ),
           ),
           const Divider(color: Color(0xFF2D3748), height: 1),
           TextActionTile(
             icon: isPrivate ? Icons.lock_outline_rounded : Icons.download_rounded,
-            label: isPrivate ? 'Save privately' : 'Download to device',
+            label: isPrivate ? 'Save to Vault' : 'Download to device',
             color: isPrivate ? const Color(0xFFA78BFA) : const Color(0xFF38BDF8),
             onTap: () async {
               Navigator.pop(ctx);

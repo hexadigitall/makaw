@@ -161,7 +161,7 @@ void main() {
         durationMsByPath: durations,
       );
 
-      expect(smartFolders.map((f) => f.title), ['Movies', 'Silo', 'Other', 'Private']);
+      expect(smartFolders.map((f) => f.title), ['Movies', 'Silo', 'Other', 'Vault']);
       expect(smartFolders[0].kind, VideoFolderKind.movies);
       expect(smartFolders[0].videos, [movie, telegramMovie]);
 
@@ -387,7 +387,7 @@ void main() {
       expect(find.text('All'), findsOneWidget);
       expect(find.text('Movies'), findsOneWidget);
       expect(find.text('Other'), findsOneWidget);
-      expect(find.text('Private'), findsOneWidget);
+      expect(find.text('Vault'), findsOneWidget);
       expect(find.byTooltip('View mode: Details'), findsOneWidget);
 
       // Drill into Movies smart folder -> rich Details card rendered by default.

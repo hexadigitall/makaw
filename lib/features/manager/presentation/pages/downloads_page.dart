@@ -267,7 +267,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage>
                   children: [
                     Icon(Icons.lock_outline_rounded, size: 15),
                     SizedBox(width: 6),
-                    Text('Private'),
+                    Text('Vault'),
                   ],
                 ),
               ),

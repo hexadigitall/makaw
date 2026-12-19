@@ -247,11 +247,11 @@ void main() {
         await tester.pumpAndSettle();
 
         // Private tab is active and shows the privacy banner + private item.
-        expect(find.text('Private'), findsOneWidget);
+        expect(find.text('Vault'), findsOneWidget);
         expect(find.textContaining('Saved in app-private storage'), findsOneWidget);
         expect(find.text('secret.pdf'), findsOneWidget);
         expect(find.byTooltip('Export copy to device'), findsOneWidget);
-        expect(find.byTooltip('Delete private file'), findsOneWidget);
+        expect(find.byTooltip('Delete from Vault'), findsOneWidget);
         expect(find.byTooltip('Open location'), findsNothing);
 
         // Tapping item opens with isPrivate == true.

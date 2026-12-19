@@ -1,6 +1,16 @@
 import 'dart:math' as math;
 
+import '../../application/password_fill_policy.dart';
 import '../models/suggestion_item.dart';
+
+class _CredentialHint {
+  final String host;
+  final String username;
+
+  const _CredentialHint({required this.host, required this.username});
+
+  String get url => 'https://$host';
+}
 
 /// Browser omnibox ranking: local history/bookmarks/shortcuts and open tabs
 /// outrank remote Google search suggestions, and partial addresses complete to
@@ -35,6 +45,7 @@ class SuggestionEngine {
     required List<(String, String)> shortcuts,
     required List<String> searchSuggestions,
     List<Map<String, dynamic>> openTabs = const [],
+    List<Map<String, dynamic>> savedLogins = const [],
     bool isIncognito = false,
   }) {
     final rawQuery = query.trim();
@@ -43,6 +54,10 @@ class SuggestionEngine {
     final results = <SuggestionItem>[];
     final seenUrls = <String>{};
     final now = DateTime.now().millisecondsSinceEpoch;
+    final credentials = isIncognito
+        ? const <_CredentialHint>[]
+        : _parseCredentials(savedLogins);
+    String? savedUserFor(String url) => _savedUsernameFor(url, credentials);
 
     final shortcutEntries = _mergedShortcuts(shortcuts);
 
@@ -56,6 +71,7 @@ class SuggestionEngine {
           title: s.$1,
           source: SuggestionSource.bookmark,
           score: 100.0 - shortcutRank,
+          savedUsername: savedUserFor(url),
         ));
         shortcutRank++;
         if (shortcutRank >= 8) break;
@@ -74,6 +90,7 @@ class SuggestionEngine {
             visitCount: _asInt(h['visit_count'], 1),
             lastVisitTimestamp: _parseTime(h['time']),
             faviconUrl: h['favicon_url'] as String?,
+            savedUsername: savedUserFor(url),
           ));
           historyRank++;
           if (historyRank >= 6) break;
@@ -107,6 +124,7 @@ class SuggestionEngine {
           score: score,
           visitCount: visitCount,
           lastVisitTimestamp: _parseTime(h['time']),
+          savedUsername: savedUserFor(url),
         ));
       }
     }
@@ -129,6 +147,7 @@ class SuggestionEngine {
         title: label,
         source: SuggestionSource.bookmark,
         score: score,
+        savedUsername: savedUserFor(url),
       ));
     }
 
@@ -151,6 +170,30 @@ class SuggestionEngine {
         title: title,
         source: SuggestionSource.openTab,
         score: score,
+        savedUsername: savedUserFor(url),
+      ));
+    }
+
+    for (final cred in credentials) {
+      final label = cred.username.isEmpty ? cred.host : cred.username;
+      final score = _scoreItem(
+        lower,
+        queryNorm,
+        cred.host,
+        label,
+        isBookmark: false,
+      );
+      if (score <= 0) continue;
+      if (results.any((r) => PasswordFillPolicy.hostsRelated(r.url, cred.url))) {
+        continue;
+      }
+      if (!seenUrls.add(_normalizeUrlKey(cred.url))) continue;
+      results.add(SuggestionItem(
+        url: cred.url,
+        title: cred.host,
+        source: SuggestionSource.credential,
+        score: score + 55,
+        savedUsername: cred.username,
       ));
     }
 
@@ -244,6 +287,64 @@ class SuggestionEngine {
       if (item.source == SuggestionSource.search) break;
       if (item.source == SuggestionSource.navigate) return item;
       if (item.score >= 250) return item;
+    }
+    return null;
+  }
+
+  /// Returns the full local URL when the typed text is a prefix of the top
+  /// local navigation result, so the omnibox can offer an inline completion.
+  static String? inlineCompletionFor(String raw, List<SuggestionItem> items) {
+    final query = raw.trim();
+    if (query.isEmpty || query.contains(' ')) return null;
+    final queryNorm = _normalizeForMatch(query);
+    if (queryNorm.isEmpty) return null;
+    for (final item in items) {
+      if (item.source == SuggestionSource.search ||
+          item.source == SuggestionSource.navigate) {
+        continue;
+      }
+      final url = item.url.trim();
+      if (url.isEmpty) continue;
+      final urlNorm = _normalizeForMatch(url);
+      if (urlNorm == queryNorm) continue;
+      if (urlNorm.startsWith(queryNorm)) return url;
+    }
+    return null;
+  }
+
+  static List<_CredentialHint> _parseCredentials(
+    List<Map<String, dynamic>> raw,
+  ) {
+    final parsed = <_CredentialHint>[];
+    final seenHosts = <String>{};
+    for (final entry in raw) {
+      var host = (entry['host']?.toString() ?? '').trim().toLowerCase();
+      if (host.isEmpty) {
+        host = PasswordFillPolicy.normalizeStoredHost(
+              entry['url']?.toString() ?? '',
+            ) ??
+            '';
+      }
+      if (host.isEmpty) continue;
+      host = host.replaceFirst(RegExp(r'^www\.'), '');
+      if (!seenHosts.add(host)) continue;
+      parsed.add(_CredentialHint(
+        host: host,
+        username: entry['username']?.toString() ?? '',
+      ));
+    }
+    return parsed;
+  }
+
+  static String? _savedUsernameFor(
+    String url,
+    List<_CredentialHint> credentials,
+  ) {
+    if (credentials.isEmpty) return null;
+    for (final cred in credentials) {
+      if (PasswordFillPolicy.hostsRelated(url, cred.url)) {
+        return cred.username;
+      }
     }
     return null;
   }

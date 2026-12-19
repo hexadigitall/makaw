@@ -126,7 +126,7 @@ class DownloadsWidget extends ConsumerWidget {
                   Text('${active.length} active${totalSpeed > 0 ? '  •  ${_fmtSpeed(totalSpeed)}' : ''}',
                     style: TextStyle(fontSize: 12, color: c.textMuted))
                 else
-                  Text(isPrivate ? 'Private downloads' : 'All downloads',
+                  Text(isPrivate ? 'Vault downloads' : 'All downloads',
                     style: TextStyle(fontSize: 12, color: c.textMuted)),
               ],
             ),
@@ -337,7 +337,7 @@ class DownloadsWidget extends ConsumerWidget {
                 _smallBtn(context, Icons.drive_file_move_outlined, 'Export copy to device', () => onExportPrivate!(item)),
                 const SizedBox(width: 4),
               ],
-              _smallBtn(context, Icons.delete_outline_rounded, 'Delete private file', () async {
+              _smallBtn(context, Icons.delete_outline_rounded, 'Delete from Vault', () async {
                 await mgr.deletePrivateFile(item);
                 await ref.read(vaultServiceProvider)?.reconcile();
               }),

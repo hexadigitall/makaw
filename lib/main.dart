@@ -1103,6 +1103,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   String? _lastPasswordPromptHost;
   DateTime? _lastPasswordPromptAt;
   bool _passwordPromptOpen = false;
+  ({String host, String url, List<PasswordEntry> entries})? _autofillOffer;
 
   bool _desktopSite = false;
   final TextEditingController _findController = TextEditingController();
@@ -1765,7 +1766,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.visibility_off_rounded, color: Color(0xFFA78BFA)),
-                title: const Text('Open in Compass Incognito (Private)',
+                title: const Text('Open in Compass Incognito',
                     style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
                 onTap: () {
                   Navigator.pop(sheetCtx);
@@ -2493,6 +2494,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     tab.url = url;
     tab.title = url;
     tab.pushHistory(url);
+    _autofillOffer = null;
     if (tab.id == _activeBrowserTabId && _viewMode == ViewMode.browsing) _syncUrlController();
     _scheduleSaveSession();
   }
@@ -2509,6 +2511,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     _searchSuggestions = [];
     _searchSuggestionsQuery = '';
     _suggestions = [];
+    _autofillOffer = null;
     if (notify && mounted) {
       setState(() {});
     }
@@ -2785,18 +2788,18 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
             ? const Color(0xFF10B981)
             : (isPrivate ? const Color(0xFFA78BFA) : const Color(0xFFFB923C)));
     final badgeText = failed
-        ? (isPrivate ? 'PRIVATE DOWNLOAD FAILED' : 'DOWNLOAD FAILED')
+        ? (isPrivate ? 'VAULT DOWNLOAD FAILED' : 'DOWNLOAD FAILED')
         : (completed
-            ? (isPrivate ? 'PRIVATE DOWNLOAD COMPLETED' : 'DOWNLOAD COMPLETED')
-            : (isPrivate ? 'PRIVATE DOWNLOAD STARTED' : 'DOWNLOAD STARTED'));
+            ? (isPrivate ? 'VAULT DOWNLOAD COMPLETED' : 'DOWNLOAD COMPLETED')
+            : (isPrivate ? 'VAULT DOWNLOAD STARTED' : 'DOWNLOAD STARTED'));
     final subText = failed
         ? (item.error ?? 'Could not complete download')
         : (completed
             ? (isPrivate
-                ? '${item.sizeStr != '--' ? '${item.sizeStr}  \u2022  ' : ''}Saved privately'
+                ? '${item.sizeStr != '--' ? '${item.sizeStr}  \u2022  ' : ''}Saved to Vault'
                 : '${item.sizeStr != '--' ? '${item.sizeStr}  \u2022  ' : ''}Saved to ${filePath != null ? p.basename(p.dirname(filePath)) : 'Downloads'}')
             : (isPrivate
-                ? 'Saving to private storage'
+                ? 'Saving to Vault'
                 : 'Saving to ${filePath != null ? p.basename(p.dirname(filePath)) : 'Downloads'}'));
 
     IconData fileIcon = Icons.insert_drive_file_rounded;
@@ -4984,7 +4987,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                 ],
                 Expanded(
                   child: Text(
-                    _urlController.text.isNotEmpty ? _cleanDisplayUrl(_urlController.text) : (inc ? 'Search privately' : 'Search or enter address'),
+                    _urlController.text.isNotEmpty ? _cleanDisplayUrl(_urlController.text) : (inc ? 'Search Incognito' : 'Search or enter address'),
                     style: TextStyle(
                       color: _urlController.text.isNotEmpty ? urlTextColor : urlHintColor,
                       fontSize: 14,
@@ -5118,6 +5121,12 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     final inputBg = inc ? kIncognitoInput : Theme.of(context).cardColor;
     final textColor = inc ? Colors.white : Theme.of(context).colorScheme.onSurface;
     final hintColor = inc ? Colors.white38 : Theme.of(context).colorScheme.onSurface.withOpacity(0.6);
+    final inlineCompletion = !inc && _urlController.text.trim().isNotEmpty
+        ? SuggestionEngine.inlineCompletionFor(
+            _urlController.text,
+            _suggestions,
+          )
+        : null;
 
     return Container(
       color: headerBg,
@@ -5152,12 +5161,52 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                 autofocus: true,
                 style: TextStyle(color: textColor, fontSize: 16),
                 decoration: InputDecoration(
-                  hintText: inc ? 'Search privately' : 'Search or enter address',
+                  hintText: inc ? 'Search Incognito' : 'Search or enter address',
                   hintStyle: TextStyle(color: hintColor, fontSize: 16),
                   prefixIcon: inc ? Padding(
                     padding: EdgeInsets.only(left: 12, right: 4),
                     child: Icon(Icons.visibility_off, size: 18, color: kIncognitoAccent),
                   ) : null,
+                  suffixIcon: inlineCompletion == null
+                      ? null
+                      : Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Tooltip(
+                            message: 'Complete to $inlineCompletion',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () {
+                                _urlController.text = inlineCompletion;
+                                _urlController.selection = TextSelection.collapsed(
+                                  offset: inlineCompletion.length,
+                                );
+                                _onUrlChanged();
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 120),
+                                      child: Text(
+                                        _cleanDisplayUrl(inlineCompletion),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: hintColor,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Icon(Icons.north_east_rounded, size: 16, color: hintColor),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                   border: InputBorder.none,
                   isDense: true,
                   contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -6026,6 +6075,15 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       if (passwordService.isUnlocked) {
         final entries = await passwordService.getForVerifiedHttpsOrigin(url);
         if (entries.isEmpty) return;
+        if (!mounted) return;
+        _lastPasswordPromptHost = host;
+        _lastPasswordPromptAt = now;
+        // Unlocked vault: surface a one-tap fill chip over the page instead of
+        // interrupting typing with a modal sheet.
+        setState(() {
+          _autofillOffer = (host: host, url: url, entries: entries);
+        });
+        return;
       } else if (!fromPasswordField) {
         // Do not interrupt username typing with an unlock sheet; the password
         // field (or the explicit menu) remains the unlock trigger.
@@ -6039,6 +6097,80 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     } finally {
       _passwordPromptOpen = false;
     }
+  }
+
+  Future<void> _fillSavedLogin(PasswordEntry entry) async {
+    final offer = _autofillOffer;
+    final ctrl = _activeWebview;
+    if (offer == null || ctrl == null) return;
+    final currentHost =
+        PasswordFillPolicy.canonicalOriginHost(_activeTab.url);
+    if (currentHost == null || currentHost != offer.host) {
+      if (mounted) setState(() => _autofillOffer = null);
+      _showToast('Page changed; tap the login field again');
+      return;
+    }
+    if (mounted) setState(() => _autofillOffer = null);
+    final result = await ctrl.evaluateJavascript(
+      source: PasswordFillPolicy.buildUserInitiatedFillScript(
+        username: entry.username,
+        password: entry.password,
+      ),
+    );
+    _showToast(_passwordFillResultMessage(result, offer.host));
+  }
+
+  Widget _buildAutofillOfferChip(
+    ({String host, String url, List<PasswordEntry> entries}) offer,
+  ) {
+    final c = MakawColors.of(context);
+    return Material(
+      elevation: 6,
+      color: c.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        child: Row(
+          children: [
+            Icon(Icons.key_rounded, color: c.accent, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Saved login for ${offer.host}',
+                    style: TextStyle(
+                      color: c.textPrimary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  for (final entry in offer.entries)
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      label: Text(
+                        entry.username.isEmpty ? 'Fill' : entry.username,
+                        style: TextStyle(color: c.textPrimary, fontSize: 11.5),
+                      ),
+                      onPressed: () => _fillSavedLogin(entry),
+                    ),
+                ],
+              ),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.close_rounded, size: 18, color: c.textMuted),
+              tooltip: 'Dismiss saved login suggestion',
+              onPressed: () => setState(() => _autofillOffer = null),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // ─── Browser Content ──────────────────────────────────────────────────────
@@ -6236,6 +6368,7 @@ TappableIcon(
               ))
           .toList(),
       shortcuts: _shortcuts,
+      savedLogins: _savedLoginMaps(),
       tabCount: _currentModeTabCount,
       isDesktop: _usesDesktopBrowser,
     );
@@ -6358,6 +6491,18 @@ TappableIcon(
                 },
                 child: Icon(Icons.fullscreen_exit, color: Colors.white, size: 20),
               ),
+            ),
+          if (_autofillOffer != null &&
+              _viewMode == ViewMode.browsing &&
+              !_isIncognitoActive &&
+              !_isFullscreen &&
+              PasswordFillPolicy.canonicalOriginHost(_activeTab.url) ==
+                  _autofillOffer!.host)
+            Positioned(
+              top: 10,
+              left: 12,
+              right: 12,
+              child: _buildAutofillOfferChip(_autofillOffer!),
             ),
         ],
       ),
@@ -7011,7 +7156,7 @@ TappableIcon(
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
-                        'Private Browsing',
+                        MakawBrand.incognito,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
@@ -7043,7 +7188,7 @@ TappableIcon(
                     const SizedBox(width: 6),
                     IconButton(
                       icon: const Icon(Icons.add_rounded, color: Colors.white),
-                      tooltip: 'New private tab',
+                      tooltip: 'New Incognito tab',
                       onPressed: () => _createBrowserTab(incognito: true),
                     ),
                     IconButton(
@@ -7080,7 +7225,7 @@ TappableIcon(
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          'Files you download in Incognito are saved in app-private storage (Downloads \u2192 Private) and hidden from Perch (Home), Lounge (Media Library), and Search. Bookmarks you add are still saved on this device.',
+                          'Files you download in Incognito are saved in app-private storage (Downloads \u2192 Vault) and hidden from Perch (Home), Lounge (Media Library), and Search. Bookmarks you add are still saved on this device.',
                           style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 14, height: 1.5),
                         ),
                         const SizedBox(height: 24),
@@ -7682,6 +7827,22 @@ TappableIcon(
             },
       ];
 
+  List<Map<String, dynamic>> _savedLoginMaps() {
+    if (_isIncognitoActive) return const [];
+    return [
+      for (final e in passwordService.unlockedEntries)
+        {
+          'host':
+              PasswordFillPolicy.storedHostForEntry(
+                entryUrl: e.url,
+                entryDomain: e.domain,
+              ) ??
+              '',
+          'username': e.username,
+        },
+    ];
+  }
+
   List<SuggestionItem> _rankSuggestions(String text) {
     return SuggestionEngine.rank(
       query: text,
@@ -7691,6 +7852,7 @@ TappableIcon(
           ? _searchSuggestions
           : const [],
       openTabs: _openTabsForSuggestions(),
+      savedLogins: _savedLoginMaps(),
       isIncognito: _isIncognitoActive,
     );
   }
@@ -7790,6 +7952,7 @@ TappableIcon(
     final navigateSuggestions = _suggestions.where((s) => s.source == SuggestionSource.navigate).toList();
     final historySuggestions = _suggestions.where((s) => s.source == SuggestionSource.history).toList();
     final bookmarkSuggestions = _suggestions.where((s) => s.source == SuggestionSource.bookmark).toList();
+    final credentialSuggestions = _suggestions.where((s) => s.source == SuggestionSource.credential).toList();
     final searchSuggestions = _suggestions.where((s) => s.source == SuggestionSource.search).toList();
     final tabSuggestions = _suggestions.where((s) => s.source == SuggestionSource.openTab).toList();
 
@@ -7797,6 +7960,7 @@ TappableIcon(
       if (navigateSuggestions.isNotEmpty) (label: 'Open', items: navigateSuggestions),
       if (historySuggestions.isNotEmpty) (label: 'History', items: historySuggestions),
       if (bookmarkSuggestions.isNotEmpty) (label: 'Shortcuts', items: bookmarkSuggestions),
+      if (credentialSuggestions.isNotEmpty) (label: 'Saved Logins', items: credentialSuggestions),
       if (tabSuggestions.isNotEmpty) (label: 'Open Tabs', items: tabSuggestions),
       if (searchSuggestions.isNotEmpty) (label: 'Search', items: searchSuggestions),
     ];
@@ -7837,10 +8001,13 @@ TappableIcon(
             ? Icons.north_east_rounded
             : item.source == SuggestionSource.bookmark
                 ? Icons.bookmark
-                : item.source == SuggestionSource.openTab
-                    ? Icons.tab
-                    : Icons.history;
-    final iconColor = item.source == SuggestionSource.bookmark
+                : item.source == SuggestionSource.credential
+                    ? Icons.key_rounded
+                    : item.source == SuggestionSource.openTab
+                        ? Icons.tab
+                        : Icons.history;
+    final iconColor = item.source == SuggestionSource.bookmark ||
+            item.source == SuggestionSource.credential
         ? kAccentTeal
         : item.source == SuggestionSource.search
             ? subColor
@@ -9690,7 +9857,7 @@ TappableIcon(
     );
   }
 
-  void _showAIChat({String? pageTitle, String? pageUrl}) {
+  void _showAIChat({String? pageTitle, String? pageUrl, String? pageContext}) {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => AiChatPage(
         apiKey: _aiApiKey,
@@ -9699,6 +9866,7 @@ TappableIcon(
         onOpenFile: _openFile,
         pageTitle: pageTitle,
         pageUrl: pageUrl,
+        pageContext: pageContext,
       ),
     ));
   }
@@ -9717,12 +9885,49 @@ TappableIcon(
         uri.path.startsWith('/sorry');
   }
 
-  void _showBrowserAiMode() {
+  Future<String> _extractActivePageContext() async {
+    final ctrl = _activeWebview;
+    if (ctrl == null) return '';
+    try {
+      final raw = await ctrl.evaluateJavascript(source: r'''
+(function () {
+  try {
+    var body = document.body;
+    if (!body) return '';
+    var clone = body.cloneNode(true);
+    var junk = clone.querySelectorAll('script,style,noscript,svg,canvas,nav,footer,header,form,button,aside,iframe');
+    for (var i = 0; i < junk.length; i++) junk[i].remove();
+    var text = (clone.innerText || clone.textContent || '').replace(/\s+/g, ' ').trim();
+    return text.slice(0, 12000);
+  } catch (e) { return ''; }
+})();
+''');
+      var text = raw?.toString().trim() ?? '';
+      if (text.length >= 2 &&
+          text.startsWith('"') &&
+          text.endsWith('"')) {
+        try {
+          final decoded = jsonDecode(text);
+          if (decoded is String) text = decoded.trim();
+        } catch (_) {}
+      }
+      return text;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> _showBrowserAiMode() async {
     final tab = _activeTab;
     final url = tab.url;
+    final pageContext = url.startsWith('http')
+        ? await _extractActivePageContext()
+        : '';
+    if (!mounted) return;
     _showAIChat(
       pageTitle: tab.title.isEmpty ? null : tab.title,
       pageUrl: url.isEmpty || url == 'about:blank' ? null : url,
+      pageContext: pageContext.isEmpty ? null : pageContext,
     );
   }
 
@@ -9770,7 +9975,7 @@ TappableIcon(
               ),
               const SizedBox(width: 8),
               Text(
-                source.incognito ? 'Private Media Detector' : 'Media Detector',
+                source.incognito ? 'Incognito Media Detector' : 'Media Detector',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: c.textPrimary),
               ),
               Spacer(),

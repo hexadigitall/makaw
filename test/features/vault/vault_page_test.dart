@@ -205,7 +205,7 @@ void main() {
     service = _FakeVaultService(publicDownloads.path, const []);
     await pumpVault(tester);
     await tester.pumpAndSettle();
-    expect(find.text('Private Vault'), findsOneWidget);
+    expect(find.text('Vault'), findsWidgets);
     expect(find.text('Your Vault is empty'), findsOneWidget);
     expect(find.text('All (0)'), findsOneWidget);
     expect(find.text('Cinema (0)'), findsOneWidget);

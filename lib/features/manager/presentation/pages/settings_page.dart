@@ -349,8 +349,8 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             _tile(
               colors,
               icon: Icons.visibility_off_outlined,
-              title: 'Hide Private video folder',
-              subtitle: 'Conceal the Private folder in Cinema (Video Library)',
+              title: 'Hide Vault folder',
+              subtitle: 'Conceal the Vault folder in Cinema (Video Library)',
               trailing: Switch(
                 value: _hidePrivateVideoFolder,
                 activeColor: colors.accent,

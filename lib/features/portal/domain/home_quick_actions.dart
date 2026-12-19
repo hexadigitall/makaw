@@ -153,11 +153,11 @@ class HomeQuickActionsStore {
     ),
     HomeQuickActionId.incognito: HomeQuickActionSpec(
       id: HomeQuickActionId.incognito,
-      label: 'Private',
+      label: 'Incognito',
       icon: Icons.visibility_off_outlined,
       darkColor: Color(0xFFC084FC),
       lightColor: Color(0xFF9333EA),
-      description: 'Open private browsing tab',
+      description: 'Open an Incognito (private browsing) tab',
     ),
   };
 

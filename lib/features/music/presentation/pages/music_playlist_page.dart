@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../data/services/music_player_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
+import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/services/global_player_state.dart';
 import '../../../../core/theme/makaw_theme.dart';
 
@@ -117,9 +118,15 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
       if (sel.isNotEmpty) _addToPlaylistSheet(sel.map((s) => s.id).toList());
       _exitSelectMode();
     } else if (v == 'share') {
-      final paths = sel.map((s) => XFile(s.filePath)).toList();
-      if (paths.isNotEmpty) Share.shareXFiles(paths);
+      final paths = sel.map((s) => s.filePath).toList();
       _exitSelectMode();
+      if (paths.isNotEmpty) {
+        BatchShareService.showSheet(
+          context,
+          paths: paths,
+          zipPrefix: 'makaw_music',
+        );
+      }
     } else if (v == 'delete') {
       if (sel.isEmpty) return;
       showDialog(

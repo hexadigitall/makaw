@@ -492,7 +492,7 @@ class _LyricsCreatorPageState extends State<LyricsCreatorPage> with SingleTicker
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Private Track Protected',
+                'Vault Track Protected',
                 style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
               ),
             ),

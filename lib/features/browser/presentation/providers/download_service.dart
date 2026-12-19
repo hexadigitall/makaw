@@ -650,7 +650,7 @@ class DownloadService extends ChangeNotifier {
         if (onComplete == null && item.state == DownloadState.completed) {
           _showNotification(
             item.isPrivate
-                ? 'Saved privately: ${item.filename}'
+                ? 'Saved to Vault: ${item.filename}'
                 : 'Downloaded: ${item.filename}',
           );
         }

@@ -38,7 +38,7 @@ Future<bool> showPrivacyGate(BuildContext context) async {
             children: [
               Icon(Icons.lock_rounded, color: c.accent, size: 20),
               const SizedBox(width: 8),
-              Text('Private content locked',
+              Text('Vault locked',
                   style: TextStyle(color: c.textPrimary, fontSize: 16)),
             ],
           ),
@@ -74,7 +74,7 @@ Future<bool> showPrivacyGate(BuildContext context) async {
                   ],
                 )
               : Text(
-                  'Set a PIN in Passwords first, then private content stays protected here too.',
+                  'Set a PIN in Passwords first, then Vault content stays protected here too.',
                   style: TextStyle(color: c.textMuted, fontSize: 13),
                 ),
           actions: [

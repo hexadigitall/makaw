@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../core/platform/platform_paths.dart';
+import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/utils/natural_sort.dart';
@@ -641,12 +642,14 @@ class _FoldersPageState extends State<FoldersPage> {
               } else if (v == 'zip' && _selectedPaths.isNotEmpty) {
                 _compressDialog(_selectedPaths.toList());
               } else if (v == 'share' && _selectedPaths.isNotEmpty) {
-                final files = _selectedPaths.where((path) => File(path).existsSync()).map((path) => XFile(path)).toList();
-                if (files.isEmpty) {
-                  _toast('Select files (not folders) to share');
-                } else {
-                  Share.shareXFiles(files);
-                }
+                BatchShareService.showSheet(
+                  context,
+                  paths: _selectedPaths.toList(),
+                  zipPrefix: 'makaw_files',
+                );
+              } else if (v == 'copy_paths' && _selectedPaths.isNotEmpty) {
+                BatchShareService.copyPaths(_selectedPaths.toList());
+                _toast('Copied ${_selectedPaths.length} path${_selectedPaths.length == 1 ? '' : 's'}');
               } else if (v == 'duplicate' && _selectedPaths.isNotEmpty) {
                 _duplicatePaths(_selectedPaths.toList());
               }
@@ -656,7 +659,8 @@ class _FoldersPageState extends State<FoldersPage> {
               if (_selectedPaths.isNotEmpty) ...[
                 PopupMenuItem(value: 'duplicate', child: Text('Duplicate', style: TextStyle(color: _c.textPrimary))),
                 PopupMenuItem(value: 'zip', child: Text('Compress to .zip', style: TextStyle(color: _c.textPrimary))),
-                PopupMenuItem(value: 'share', child: Text('Share files', style: TextStyle(color: _c.textPrimary))),
+                PopupMenuItem(value: 'share', child: Text('Share files…', style: TextStyle(color: _c.textPrimary))),
+                PopupMenuItem(value: 'copy_paths', child: Text('Copy file paths', style: TextStyle(color: _c.textPrimary))),
               ],
             ],
           ),

@@ -1,6 +1,10 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/features/ai/presentation/pages/ai_chat_page.dart';
 import 'package:makaw/features/browser/data/services/ad_blocker_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('AiAttachment model', () {
@@ -88,6 +92,100 @@ void main() {
       expect(decoded.messages.length, 2);
       expect(decoded.messages.first.text, 'Hello!');
       expect(decoded.messages.last.text, 'Hi! How can I help?');
+    });
+  });
+
+  group('AiChatPage entry behavior', () {
+    testWidgets('starts a fresh chat on entry while preserving history', (
+      tester,
+    ) async {
+      final old = AiChatSession(
+        id: 'old-session',
+        title: 'Old conversation',
+        messages: [
+          AiChatMessage(id: 'm1', role: 'user', text: 'Previous question'),
+          AiChatMessage(id: 'm2', role: 'model', text: 'Previous answer'),
+        ],
+      );
+      SharedPreferences.setMockInitialValues({
+        'makaw_ai_chat_sessions_v2': jsonEncode([old.toJson()]),
+      });
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: AiChatPage(
+            apiKey: 'AIzaSyFakeKeyForTest',
+            initialModel: 'gemini-3.8-flash',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Previous answer'), findsNothing);
+      expect(find.textContaining('New Chat'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Chat History'));
+      await tester.pumpAndSettle();
+      expect(find.text('Old conversation'), findsOneWidget);
+    });
+
+    testWidgets('shows extracted page snapshot context and summarize action', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: AiChatPage(
+            apiKey: 'AIzaSyFakeKeyForTest',
+            initialModel: 'gemini-3.8-flash',
+            pageTitle: 'Example Docs',
+            pageUrl: 'https://example.com/docs',
+            pageContext: 'Example body text',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('page snapshot (17 chars)'),
+        findsOneWidget,
+      );
+      expect(find.text('Summarize this page'), findsOneWidget);
+    });
+
+    testWidgets('shows jump-to-latest after scrolling away from bottom', (
+      tester,
+    ) async {
+      final session = AiChatSession(
+        id: 'long-session',
+        title: 'Long chat',
+        messages: [
+          for (var i = 0; i < 30; i++)
+            AiChatMessage(
+              id: 'm$i',
+              role: i.isEven ? 'user' : 'model',
+              text: 'Message $i: ${'lorem ipsum dolor sit amet ' * 4}',
+            ),
+        ],
+      );
+      SharedPreferences.setMockInitialValues({
+        'makaw_ai_chat_sessions_v2': jsonEncode([session.toJson()]),
+      });
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: AiChatPage(
+            apiKey: 'AIzaSyFakeKeyForTest',
+            initialModel: 'gemini-3.8-flash',
+            startFreshChat: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Jump to latest'), findsNothing);
+      await tester.drag(find.byType(ListView).first, const Offset(0, 500));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Jump to latest'), findsOneWidget);
     });
   });
 

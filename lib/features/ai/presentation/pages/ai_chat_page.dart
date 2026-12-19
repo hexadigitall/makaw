@@ -168,6 +168,15 @@ class AiChatPage extends StatefulWidget {
   final String? pageTitle;
   final String? pageUrl;
 
+  /// Page text extracted from the live tab. When present, it is sent to the
+  /// model instead of re-fetching the URL over the network (which fails for
+  /// authenticated and JavaScript-rendered pages).
+  final String? pageContext;
+
+  /// Start every entry with a clean conversation while keeping previous chats
+  /// in history. Set to `false` to reopen the most recent session instead.
+  final bool startFreshChat;
+
   const AiChatPage({
     super.key,
     required this.apiKey,
@@ -176,6 +185,8 @@ class AiChatPage extends StatefulWidget {
     this.onOpenFile,
     this.pageTitle,
     this.pageUrl,
+    this.pageContext,
+    this.startFreshChat = true,
   });
 
   static String cleanApiKey(String raw) {
@@ -212,6 +223,10 @@ class _AiChatPageState extends State<AiChatPage> {
   bool _loading = false;
   bool _lastFailed = false;
   String _lastQuestion = '';
+  bool _stickToBottom = true;
+  bool _showJumpToLatest = false;
+  bool _scrollScheduled = false;
+  bool _autoScrolling = false;
 
   String _activeModel = 'gemini-3.8-flash';
   static const List<String> _candidateModels = [
@@ -250,10 +265,27 @@ class _AiChatPageState extends State<AiChatPage> {
     if (widget.initialModel != null && widget.initialModel!.trim().isNotEmpty) {
       _activeModel = widget.initialModel!.trim();
     }
+    _scrollCtrl.addListener(_onScrollChanged);
     _initTts();
     _loadSessions().then((_) {
       _ensureSession();
+      _scrollToEnd(force: true);
     });
+  }
+
+  void _onScrollChanged() {
+    if (!_scrollCtrl.hasClients || _autoScrolling) return;
+    final pos = _scrollCtrl.position;
+    final nearBottom = pos.maxScrollExtent - pos.pixels <= 72;
+    if (nearBottom == _stickToBottom) return;
+    _stickToBottom = nearBottom;
+    if (!nearBottom) {
+      if (!_showJumpToLatest && _currentSession.messages.isNotEmpty) {
+        setState(() => _showJumpToLatest = true);
+      }
+    } else if (_showJumpToLatest) {
+      setState(() => _showJumpToLatest = false);
+    }
   }
 
   Future<void> _initTts() async {
@@ -295,6 +327,7 @@ class _AiChatPageState extends State<AiChatPage> {
 
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_onScrollChanged);
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     _httpClient?.close();
@@ -316,15 +349,27 @@ class _AiChatPageState extends State<AiChatPage> {
       }
     } catch (_) {}
 
-    if (_sessions.isEmpty) {
+    _sessions.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    if (widget.startFreshChat) {
+      // Each entry starts a clean conversation; empty drafts from earlier
+      // entries are discarded so history does not fill with blank chats.
+      _sessions.removeWhere(
+        (s) => s.messages.isEmpty && s.title == 'New Chat',
+      );
+      final fresh = AiChatSession(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        title: 'New Chat',
+      );
+      _sessions.insert(0, fresh);
+      _currentSessionId = fresh.id;
+    } else if (_sessions.isEmpty) {
       final initial = AiChatSession(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
         title: 'New Chat',
       );
       _sessions.add(initial);
       _currentSessionId = initial.id;
     } else {
-      _sessions.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       _currentSessionId = _sessions.first.id;
     }
     if (mounted) setState(() {});
@@ -354,6 +399,7 @@ class _AiChatPageState extends State<AiChatPage> {
     if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
       Navigator.of(context).pop(); // close drawer
     }
+    _scrollToEnd(force: true);
   }
 
   void _switchChat(String sessionId) {
@@ -372,7 +418,7 @@ class _AiChatPageState extends State<AiChatPage> {
     if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
       Navigator.of(context).pop();
     }
-    _scrollToEnd();
+    _scrollToEnd(force: true);
   }
 
   Future<void> _deleteChat(String sessionId) async {
@@ -468,15 +514,47 @@ class _AiChatPageState extends State<AiChatPage> {
     }
   }
 
-  void _scrollToEnd() {
-    if (!_scrollCtrl.hasClients) return;
+  void _scrollToEnd({bool force = false}) {
+    if (force) {
+      _stickToBottom = true;
+      _showJumpToLatest = false;
+    }
+    if (!_stickToBottom) {
+      if (!_showJumpToLatest && mounted) {
+        setState(() => _showJumpToLatest = true);
+      }
+      return;
+    }
+    if (_scrollScheduled) return;
+    _scrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollCtrl.hasClients) return;
-      _scrollCtrl.animateTo(
-        _scrollCtrl.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-      );
+      _scrollScheduled = false;
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      if (!_stickToBottom) return;
+      final target = _scrollCtrl.position.maxScrollExtent;
+      if ((target - _scrollCtrl.position.pixels).abs() < 16) return;
+      _scrollCtrl.jumpTo(target);
+    });
+  }
+
+  void _jumpToLatest() {
+    _stickToBottom = true;
+    if (_showJumpToLatest) {
+      setState(() => _showJumpToLatest = false);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final target = _scrollCtrl.position.maxScrollExtent;
+      _autoScrolling = true;
+      try {
+        await _scrollCtrl.animateTo(
+          target,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      } finally {
+        _autoScrolling = false;
+      }
     });
   }
 
@@ -867,12 +945,23 @@ class _AiChatPageState extends State<AiChatPage> {
       _lastFailed = false;
       _lastQuestion = userMsg.text;
     });
-    _scrollToEnd();
+    _scrollToEnd(force: true);
     await _saveSessions();
 
-    // Prepare prompt bundle with context and attachments
+    // Prepare prompt bundle with context and attachments. Prefer the real
+    // text extracted from the open browser tab; only fall back to an HTTP
+    // fetch when no live snapshot was supplied.
     final promptBuffer = StringBuffer();
-    if ((widget.pageUrl ?? '').isNotEmpty) {
+    final liveContext = (widget.pageContext ?? '').trim();
+    if (liveContext.isNotEmpty) {
+      promptBuffer.writeln('Browser Context Title: ${widget.pageTitle ?? ""}');
+      if ((widget.pageUrl ?? '').isNotEmpty) {
+        promptBuffer.writeln('Page URL: ${widget.pageUrl}');
+      }
+      promptBuffer.writeln('Page content (extracted from the open tab):');
+      promptBuffer.writeln(liveContext);
+      promptBuffer.writeln();
+    } else if ((widget.pageUrl ?? '').isNotEmpty) {
       promptBuffer.writeln('Browser Context Title: ${widget.pageTitle ?? ""}');
       promptBuffer.writeln(await _fetchUrlContext(widget.pageUrl!));
       promptBuffer.writeln();
@@ -1415,8 +1504,14 @@ ${msg.text}
                 children: [
                   const Icon(Icons.chat_bubble_outline_rounded, color: _accent, size: 22),
                   const SizedBox(width: 8),
-                  const Text('Chat History', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                  const Spacer(),
+                  const Expanded(
+                    child: Text(
+                      'Chat History',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                  ),
                   IconButton(
                     icon: const Icon(Icons.add_rounded, color: _accent),
                     tooltip: 'New Chat',
@@ -1500,6 +1595,11 @@ ${msg.text}
     );
   }
 
+  String _contextBadgeSuffix() {
+    final chars = (widget.pageContext ?? '').trim().length;
+    return chars > 0 ? ' · page snapshot (${chars} chars)' : '';
+  }
+
   Widget _buildEmptyState() {
     return Center(
       child: Column(
@@ -1516,7 +1616,8 @@ ${msg.text}
             'Powered by Gemini • $_activeModel',
             style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5), fontSize: 12),
           ),
-          if ((widget.pageUrl ?? '').isNotEmpty) ...[
+          if ((widget.pageUrl ?? '').isNotEmpty ||
+              (widget.pageContext ?? '').trim().isNotEmpty) ...[
             const SizedBox(height: 20),
             FilledButton.tonalIcon(
               onPressed: () => _send('Summarize this page'),
@@ -1618,7 +1719,8 @@ ${msg.text}
         },
         child: Column(
           children: [
-            if ((widget.pageUrl ?? '').isNotEmpty)
+            if ((widget.pageUrl ?? '').isNotEmpty ||
+                (widget.pageContext ?? '').trim().isNotEmpty)
               Container(
                 margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1632,7 +1734,9 @@ ${msg.text}
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Context: ${Uri.tryParse(widget.pageUrl!)?.host ?? widget.pageUrl}',
+                        widget.pageUrl != null && widget.pageUrl!.isNotEmpty
+                            ? 'Context: ${Uri.tryParse(widget.pageUrl!)?.host ?? widget.pageUrl}${_contextBadgeSuffix()}'
+                            : 'Context: ${widget.pageTitle ?? 'Open page'}${_contextBadgeSuffix()}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: _accent, fontSize: 12),
@@ -1642,15 +1746,34 @@ ${msg.text}
                 ),
               ),
             Expanded(
-              child: SelectionArea(
-                child: messages.isEmpty
-                    ? _buildEmptyState()
-                    : ListView.builder(
-                        controller: _scrollCtrl,
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-                        itemCount: messages.length,
-                        itemBuilder: (_, i) => _buildBubble(messages[i]),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: SelectionArea(
+                      child: messages.isEmpty
+                          ? _buildEmptyState()
+                          : ListView.builder(
+                              controller: _scrollCtrl,
+                              padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                              itemCount: messages.length,
+                              itemBuilder: (_, i) => _buildBubble(messages[i]),
+                            ),
+                    ),
+                  ),
+                  if (_showJumpToLatest && messages.isNotEmpty)
+                    Positioned(
+                      right: 12,
+                      bottom: 12,
+                      child: FloatingActionButton.small(
+                        heroTag: null,
+                        backgroundColor: _accent,
+                        foregroundColor: Colors.white,
+                        tooltip: 'Jump to latest',
+                        onPressed: _jumpToLatest,
+                        child: const Icon(Icons.arrow_downward_rounded),
                       ),
+                    ),
+                ],
               ),
             ),
             if (_loading && messages.isNotEmpty)

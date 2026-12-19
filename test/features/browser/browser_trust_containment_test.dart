@@ -354,7 +354,7 @@ void main() {
       regular.params.onLongPressHitTestResult!(_controller(regular), hit);
       await tester.pumpAndSettle();
       expect(find.text('Download to device'), findsOneWidget);
-      expect(find.text('Save privately'), findsNothing);
+      expect(find.text('Save to Vault'), findsNothing);
       tester.state<NavigatorState>(find.byType(Navigator).first).pop();
       await tester.pumpAndSettle();
 
@@ -362,12 +362,12 @@ void main() {
       private.params.onLongPressHitTestResult!(_controller(private), hit);
       await tester.pumpAndSettle();
       expect(find.text('Download to device'), findsNothing);
-      expect(find.text('Save privately'), findsOneWidget);
+      expect(find.text('Save to Vault'), findsOneWidget);
 
       final privateHistory = File(
         p.join(sandbox.path, '.makaw_private_downloads', '.private_downloads.json'),
       );
-      await tester.tap(find.text('Save privately'));
+      await tester.tap(find.text('Save to Vault'));
       for (var i = 0; i < 40 && (!privateHistory.existsSync() || queue.privateDownloads.isEmpty); i++) {
         await tester.pump(const Duration(milliseconds: 25));
         await tester.runAsync(

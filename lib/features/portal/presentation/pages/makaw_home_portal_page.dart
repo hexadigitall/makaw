@@ -597,7 +597,8 @@ class MakawHomePortalPage extends StatelessWidget {
         onTap: () => onOpenEcosystem('files'),
       ),
       LauncherItem(
-        title: 'Private',
+        title: MakawBrand.vault,
+        semanticLabel: MakawBrand.vaultLabel,
         icon: Icons.lock_rounded,
         accentColor: isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED),
         onTap: onOpenPrivateFolder ?? () => onOpenEcosystem('media'),
