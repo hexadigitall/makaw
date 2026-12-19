@@ -13,6 +13,7 @@ import 'package:highlight/languages/xml.dart';
 import 'package:highlight/highlight_core.dart';
 import 'package:xterm/xterm.dart';
 
+import '../../../../core/brand/makaw_brand.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 
 import '../../application/studio_workspace_index.dart';
@@ -436,7 +437,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
     try {
       final path = await MakawFolderPicker.pickDirectory(
         context,
-        title: 'Open Folder in Code Studio',
+        title: 'Open Folder in Anvil (Studio)',
         initialPath: _project.directory.path,
       );
       if (path == null || path.isEmpty) return;
@@ -814,12 +815,24 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
               tooltip: 'Project files',
               onPressed: () => _scaffoldKey.currentState?.openDrawer(),
             ),
-          const Expanded(
-            child: Text(
-              'Code Studio',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: const [
+                Text(
+                  MakawBrand.studio,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  'Studio',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Colors.white54, fontSize: 10.5, fontWeight: FontWeight.w500),
+                ),
+              ],
             ),
           ),
           if (!isDesktop) ...[
@@ -880,7 +893,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                   _showLeftPanel = !_showLeftPanel;
                   _persistSettings();
                 })),
-            ('Toggle Terminal', Icons.terminal, () => setState(() {
+            ('Toggle Shell (Terminal)', Icons.terminal, () => setState(() {
                   _showDesktopTerminal = !_showDesktopTerminal;
                   _persistSettings();
                 })),
@@ -890,14 +903,14 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                 })),
             ('Command Palette…', Icons.search, () => _showCommandPalette(goToFile: false)),
           ]),
-          _menuButton('Terminal', [
-            ('New Terminal', Icons.terminal, _openNewTerminal),
+          _menuButton('Shell (Terminal)', [
+            ('New Shell (Terminal)', Icons.terminal, _openNewTerminal),
             if (Platform.isWindows)
               ('Git Bash', Icons.terminal, _openGitBashTerminal),
             if (Platform.isWindows)
               ('WSL Shell…', Icons.terminal, _openWslShellDialog),
             ('Restart Shell', Icons.restart_alt, _restartTerminal),
-            ('Clear Terminal', Icons.delete_outline, _terminalEngine.clearDisplay),
+            ('Clear Shell', Icons.delete_outline, _terminalEngine.clearDisplay),
             ('Interrupt (Ctrl+C)', Icons.stop, _terminalEngine.interrupt),
           ]),
           _menuButton('Integrations', [
@@ -1798,7 +1811,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
           _buildActivityItem(Icons.folder_outlined, 'Explorer', _leftPanelMode == _LeftPanelMode.explorer, () => _toggleExplorer()),
           _buildActivityItem(Icons.search, 'Search', false, () => _showCommandPalette(goToFile: true)),
           _buildActivityItem(Icons.source_outlined, 'Source Control', _leftPanelMode == _LeftPanelMode.sourceControl, () => setState(() => _leftPanelMode = _LeftPanelMode.sourceControl)),
-          _buildActivityItem(Icons.terminal, 'Terminal', _showDesktopTerminal, () => setState(() => _showDesktopTerminal = !_showDesktopTerminal)),
+          _buildActivityItem(Icons.terminal, 'Shell (Terminal)', _showDesktopTerminal, () => setState(() => _showDesktopTerminal = !_showDesktopTerminal)),
           _buildActivityItem(Icons.visibility, 'Live Preview', _showDesktopPreview, () => setState(() => _showDesktopPreview = !_showDesktopPreview)),
           _buildActivityItem(Icons.cloud_outlined, 'GitHub / Clone', false, _showGitHubCloneDialog),
           const Spacer(),
@@ -1971,7 +1984,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                 ('New Folder', Icons.create_new_folder_outlined, () { Navigator.pop(ctx); _handleCrudAction('new_folder', null); }),
                 ('Save', Icons.save_outlined, () { Navigator.pop(ctx); _saveActiveFile(); }),
                 ('Close Editor', Icons.close, () { Navigator.pop(ctx); _closeActiveTab(); }),
-                ('Toggle Terminal', Icons.terminal, () { Navigator.pop(ctx); setState(() => _showDesktopTerminal = !_showDesktopTerminal); }),
+                ('Toggle Shell (Terminal)', Icons.terminal, () { Navigator.pop(ctx); setState(() => _showDesktopTerminal = !_showDesktopTerminal); }),
                 ('Toggle Live Preview', Icons.visibility, () { Navigator.pop(ctx); setState(() => _showDesktopPreview = !_showDesktopPreview); }),
                 ('Source Control', Icons.source_outlined, () { Navigator.pop(ctx); setState(() => _leftPanelMode = _LeftPanelMode.sourceControl); }),
                 ('Explorer', Icons.folder_outlined, () { Navigator.pop(ctx); setState(() => _leftPanelMode = _LeftPanelMode.explorer); }),
@@ -2109,24 +2122,39 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
           _buildMobileNavIcon(MobileIdeView.editor, Icons.code, 'Editor'),
-          _buildMobileNavIcon(MobileIdeView.terminal, Icons.terminal, 'Terminal'),
+          _buildMobileNavIcon(MobileIdeView.terminal, Icons.terminal, 'Shell',
+              semanticLabel: MakawBrand.shellLabel),
           _buildMobileNavIcon(MobileIdeView.preview, Icons.visibility, 'Preview'),
         ],
       ),
     );
   }
 
-  Widget _buildMobileNavIcon(MobileIdeView view, IconData icon, String label) {
+  Widget _buildMobileNavIcon(
+    MobileIdeView view,
+    IconData icon,
+    String label, {
+    String? semanticLabel,
+  }) {
     final isActive = _currentMobileView == view;
-    return InkWell(
-      onTap: () => setState(() => _currentMobileView = view),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, color: isActive ? const Color(0xFF8B5CF6) : Colors.white54, size: 24),
-          const SizedBox(height: 4),
-          Text(label, style: TextStyle(color: isActive ? Colors.white : Colors.white54, fontSize: 10, fontWeight: FontWeight.bold)),
-        ],
+    final accessibleLabel = semanticLabel ?? label;
+    return Semantics(
+      button: true,
+      selected: isActive,
+      label: accessibleLabel,
+      child: Tooltip(
+        message: accessibleLabel,
+        child: InkWell(
+          onTap: () => setState(() => _currentMobileView = view),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: isActive ? const Color(0xFF8B5CF6) : Colors.white54, size: 24),
+              const SizedBox(height: 4),
+              Text(label, style: TextStyle(color: isActive ? Colors.white : Colors.white54, fontSize: 10, fontWeight: FontWeight.bold)),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2531,7 +2559,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
               children: [
                 Expanded(
                   child: Text(
-                    '${_terminalEngine.shellName} · ${_project.name}',
+                    '${MakawBrand.shell} · ${_terminalEngine.shellName} · ${_project.name}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Color(0xFF60A5FA), fontSize: 11, fontWeight: FontWeight.bold),
@@ -2553,7 +2581,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                           ('Move to Bottom', Icons.south, () => _setPanePlacement('Terminal', true)),
                           ('Move to Side', Icons.east, () => _setPanePlacement('Terminal', false)),
                           const _PaneDivider(),
-                          ('New Terminal', Icons.terminal, _openNewTerminal),
+                          ('New Shell (Terminal)', Icons.terminal, _openNewTerminal),
                           if (Platform.isWindows)
                             ('Git Bash', Icons.terminal, _openGitBashTerminal),
                           ('Restart Shell', Icons.restart_alt, _restartTerminal),

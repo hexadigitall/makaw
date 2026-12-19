@@ -1,10 +1,10 @@
 /// Domain models for Makaw's Private Vault — the single app-private store for
 /// Incognito downloads and media moved out of the public libraries.
 enum VaultCategory {
-  video('video', 'Videos'),
-  photo('photo', 'Photos'),
-  music('music', 'Music'),
-  document('document', 'Documents'),
+  video('video', 'Cinema'),
+  photo('photo', 'Iris'),
+  music('music', 'Echo'),
+  document('document', 'Folio'),
   other('other', 'Other');
 
   const VaultCategory(this.id, this.label);
@@ -24,7 +24,7 @@ enum VaultCategory {
 /// How an entry entered the Vault.
 enum VaultSource {
   incognitoDownload('incognito_download', 'Incognito download'),
-  videoMove('video_move', 'Moved from Video'),
+  videoMove('video_move', 'Moved from Cinema (Video)'),
   migrated('migrated', 'Migrated private file'),
   added('added', 'Added to Vault');
 

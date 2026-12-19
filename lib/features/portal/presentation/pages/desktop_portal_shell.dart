@@ -157,9 +157,12 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
 
   Widget _buildCollapsedItem(MakawColors c, MakawSystem e) {
     return Tooltip(
-      message: e.name,
+      message: e.dualLabel,
       waitDuration: const Duration(milliseconds: 400),
-      child: Padding(
+      child: Semantics(
+        button: true,
+        label: e.dualLabel,
+        child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
@@ -175,6 +178,7 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -182,28 +186,45 @@ class _DesktopPortalShellState extends State<DesktopPortalShell> {
   Widget _buildExpandedItem(MakawColors c, MakawSystem e) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => widget.onOpenEcosystem(e.id),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Icon(e.icon, color: c.textMuted, size: 20),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  e.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: c.textSecondary, fontSize: 13.5, fontWeight: FontWeight.w500),
+      child: Semantics(
+        button: true,
+        label: e.dualLabel,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => widget.onOpenEcosystem(e.id),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Icon(e.icon, color: c.textMuted, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        e.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: c.textSecondary, fontSize: 13.5, fontWeight: FontWeight.w600),
+                      ),
+                      if (e.alias != e.name)
+                        Text(
+                          e.alias,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: c.textSubtle, fontSize: 10.5),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              Icon(Icons.chevron_right, color: c.textSubtle, size: 18),
-            ],
+                Icon(Icons.chevron_right, color: c.textSubtle, size: 18),
+              ],
+            ),
           ),
         ),
       ),

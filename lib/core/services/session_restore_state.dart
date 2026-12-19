@@ -10,12 +10,12 @@ enum StartupBehavior {
   resumeLastWorkspace(
     'resume_last',
     'Resume last workspace',
-    'Reopen your last active workspace (Browser, Media, Documents, Studio, or Terminal). Incognito & Vault are never restored.',
+    'Reopen your last active workspace (Compass, Lounge, Folio, Anvil, or Shell). Incognito & Vault are never restored.',
   ),
   startAtHome(
     'start_at_home',
-    'Start at Makaw Home',
-    'Always open on the Makaw Home dashboard.',
+    'Start at Perch (Home)',
+    'Always open on the Perch (Home) dashboard.',
   );
 
   final String storageValue;

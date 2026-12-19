@@ -268,7 +268,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           ]),
           const SizedBox(height: 20),
 
-          _sectionTitle(colors, 'Browser & Privacy'),
+          _sectionTitle(colors, 'Compass (Browser) & Privacy'),
           _buildCard(colors, [
             if (widget.onOpenPasswords != null) ...[
               _tile(
@@ -318,7 +318,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           ]),
           const SizedBox(height: 20),
 
-          _sectionTitle(colors, 'Media & AI'),
+          _sectionTitle(colors, 'Lounge (Media) & AI'),
           _buildCard(colors, [
             _tile(
               colors,
@@ -350,7 +350,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               colors,
               icon: Icons.visibility_off_outlined,
               title: 'Hide Private video folder',
-              subtitle: 'Conceal the Private folder in Video Library',
+              subtitle: 'Conceal the Private folder in Cinema (Video Library)',
               trailing: Switch(
                 value: _hidePrivateVideoFolder,
                 activeColor: colors.accent,

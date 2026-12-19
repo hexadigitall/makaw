@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../../../app/providers/service_providers.dart';
+import '../../../../core/brand/makaw_brand.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
@@ -523,14 +524,25 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           : Row(
               children: [
                 Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Documents',
-                      maxLines: 1,
-                      style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.w700),
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          MakawBrand.documents,
+                          maxLines: 1,
+                          style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      Text(
+                        'Documents',
+                        maxLines: 1,
+                        style: TextStyle(color: _c.textMuted, fontSize: 10.5, fontWeight: FontWeight.w500),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -551,7 +563,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         if (!isDesktop)
           IconButton(
             icon: Icon(_showSearch ? Icons.close_rounded : Icons.search_rounded, color: _c.textPrimary),
-            tooltip: _showSearch ? 'Close Search' : 'Search Documents',
+            tooltip: _showSearch ? 'Close Search' : 'Search Folio (Documents)',
             onPressed: () {
               setState(() {
                 _showSearch = !_showSearch;
@@ -589,7 +601,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         ),
         IconButton(
           icon: const Icon(Icons.build_circle_outlined, color: _kAccent),
-          tooltip: 'Document Tools & Folders',
+          tooltip: 'Folio (Documents) Tools & Folders',
           onPressed: _openToolsSheet,
         ),
       ],
@@ -1648,7 +1660,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Document Tools & Library', style: TextStyle(color: sc.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
+                Text('Folio (Documents) Tools & Library', style: TextStyle(color: sc.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 12),
                 ListTile(
                   leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),

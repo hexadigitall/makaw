@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../../../core/brand/makaw_brand.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
@@ -23,8 +24,8 @@ enum SearchResultKind { tool, media, document, folder, file, history, web }
 enum SearchScope {
   all('All'),
   tools('Tools'),
-  media('Media'),
-  docs('Docs'),
+  media(MakawBrand.media),
+  docs(MakawBrand.documents),
   files('Files'),
   history('History');
 
@@ -98,24 +99,25 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
   final List<_FsEntry> _indexed = [];
 
   static const List<_ToolDef> _tools = [
-    _ToolDef('Code Studio', 'Write, run & debug projects', Icons.code_rounded, Color(0xFF818CF8), 'studio'),
-    _ToolDef('Projects', 'Manage your workspace projects', Icons.folder_rounded, Color(0xFFFBBF24), 'projects'),
-    _ToolDef('Git', 'Version control & repositories', Icons.account_tree_rounded, Color(0xFFF472B6), 'git'),
-    _ToolDef('Snippets', 'Reusable code & text snippets', Icons.content_paste_rounded, Color(0xFF34D399), 'snippets'),
-    _ToolDef('Terminal', 'Command-line shell', Icons.terminal_rounded, Color(0xFF22D3EE), 'terminal'),
-    _ToolDef('Documents', 'View & browse documents', Icons.edit_document, Color(0xFFFBBF24), 'documents'),
-    _ToolDef('File Explorer', 'Browse files on device', Icons.folder_open_rounded, Color(0xFF34D399), 'files'),
-    _ToolDef('Trash', 'Recover recently trashed items', Icons.delete_outline_rounded, Color(0xFFF87171), 'trash'),
-    _ToolDef('Media Hub', 'Photos, audio & video', Icons.video_collection_outlined, Color(0xFFF87171), 'media'),
-    _ToolDef('Video Player', 'Watch movies, series & clips', Icons.smart_display_rounded, Color(0xFFF87171), 'player'),
-    _ToolDef('Music Player', 'Play your audio library', Icons.music_note_rounded, Color(0xFFF472B6), 'music'),
-    _ToolDef('Images', 'Browse image gallery', Icons.image_rounded, Color(0xFF38BDF8), 'images'),
-    _ToolDef('Media Sniffer', 'Discover media on network', Icons.wifi_tethering_rounded, Color(0xFF22D3EE), 'sniffer'),
-    _ToolDef('Downloads', 'View downloaded files', Icons.download_rounded, Color(0xFFFB923C), 'downloads'),
-    _ToolDef('Cloud Sync', 'Sync across devices', Icons.cloud_rounded, Color(0xFF60A5FA), 'cloud'),
-    _ToolDef('History', 'Browse browsing history', Icons.history_rounded, Color(0xFF94A3B8), 'history'),
-    _ToolDef('Browser', 'Open the web browser', Icons.language_rounded, Color(0xFF00A7C2), 'browser'),
-    _ToolDef('Settings', 'App-wide preferences', Icons.settings_rounded, Color(0xFF94A3B8), 'settings'),
+    _ToolDef(MakawBrand.home, 'Home — dashboard, Continue & Recent', Icons.dashboard_rounded, Color(0xFF34D399), 'home', 'Home Perch'),
+    _ToolDef(MakawBrand.studio, 'Studio — write, run & debug projects', Icons.code_rounded, Color(0xFF818CF8), 'studio', 'Code Studio Studio Anvil'),
+    _ToolDef('Projects', 'Manage your workspace projects', Icons.folder_rounded, Color(0xFFFBBF24), 'projects', 'Anvil Projects'),
+    _ToolDef('Git', 'Version control & repositories', Icons.account_tree_rounded, Color(0xFFF472B6), 'git', 'Anvil Git'),
+    _ToolDef('Snippets', 'Reusable code & text snippets', Icons.content_paste_rounded, Color(0xFF34D399), 'snippets', 'Anvil Snippets'),
+    _ToolDef(MakawBrand.shell, 'Terminal — command-line shell & SSH', Icons.terminal_rounded, Color(0xFF22D3EE), 'terminal', 'Terminal Shell Anvil'),
+    _ToolDef(MakawBrand.documents, 'Documents — browse Folio library', Icons.edit_document, Color(0xFFFBBF24), 'documents', 'Documents Folio Docs Sheets Slides TeX PDF Shelf Jot'),
+    _ToolDef(MakawBrand.files, 'File Explorer — browse files on device', Icons.folder_open_rounded, Color(0xFF34D399), 'files', 'File Explorer Files'),
+    _ToolDef('Trash', 'Recover recently trashed items', Icons.delete_outline_rounded, Color(0xFFF87171), 'trash', 'Trash'),
+    _ToolDef(MakawBrand.media, 'Media — Lounge: Echo, Cinema & Iris', Icons.video_collection_outlined, Color(0xFFF87171), 'media', 'Media Hub Media Lounge'),
+    _ToolDef(MakawBrand.video, 'Video player — watch movies, series & clips', Icons.smart_display_rounded, Color(0xFFF87171), 'player', 'Video Player Video Cinema'),
+    _ToolDef(MakawBrand.music, 'Music player — play your audio library', Icons.music_note_rounded, Color(0xFFF472B6), 'music', 'Music Player Music Echo'),
+    _ToolDef(MakawBrand.gallery, 'Gallery — browse photos', Icons.image_rounded, Color(0xFF38BDF8), 'images', 'Images Gallery Photos Iris'),
+    _ToolDef('Media Sniffer', 'Discover media on network', Icons.wifi_tethering_rounded, Color(0xFF22D3EE), 'sniffer', 'Compass Media Sniffer'),
+    _ToolDef('Downloads', 'View downloaded files', Icons.download_rounded, Color(0xFFFB923C), 'downloads', 'Compass Downloads'),
+    _ToolDef('Cloud Sync', 'Sync across devices', Icons.cloud_rounded, Color(0xFF60A5FA), 'cloud', 'Cloud Sync'),
+    _ToolDef('History', 'Browse Compass browsing history', Icons.history_rounded, Color(0xFF94A3B8), 'history', 'Browser History Compass'),
+    _ToolDef(MakawBrand.browser, 'Browser — open the web browser', Icons.language_rounded, Color(0xFF00A7C2), 'browser', 'Browser Web Browser Compass'),
+    _ToolDef('Settings', 'App-wide preferences', Icons.settings_rounded, Color(0xFF94A3B8), 'settings', 'Settings'),
   ];
 
   @override
@@ -220,6 +222,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
                 q.isEmpty ||
                 t.title.toLowerCase().contains(q) ||
                 t.desc.toLowerCase().contains(q) ||
+                t.aliases.toLowerCase().contains(q) ||
                 t.view.contains(q))
             .map((t) => UniversalSearchResult(
                   kind: SearchResultKind.tool,
@@ -417,7 +420,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
                 style: TextStyle(color: c.textPrimary, fontSize: 15.5),
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'Search tools, media, docs, files & history...',
+                  hintText: 'Search tools, Lounge, Folio, files & history...',
                   hintStyle: TextStyle(color: c.textSubtle, fontSize: 14),
                   border: InputBorder.none,
                   isDense: true,
@@ -494,11 +497,11 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
           ...tools.map(_buildResultTile),
         ],
         if (media.isNotEmpty) ...[
-          _buildSectionLabel('Media'),
+          _buildSectionLabel(MakawBrand.media),
           ...media.map(_buildResultTile),
         ],
         if (docs.isNotEmpty) ...[
-          _buildSectionLabel('Documents'),
+          _buildSectionLabel(MakawBrand.documents),
           ...docs.map(_buildResultTile),
         ],
         if (folders.isNotEmpty) ...[
@@ -510,7 +513,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
           ...files.map(_buildResultTile),
         ],
         if (history.isNotEmpty) ...[
-          _buildSectionLabel('Browser History'),
+          _buildSectionLabel('Compass History'),
           ...history.map(_buildResultTile),
         ],
         const SizedBox(height: 12),
@@ -555,7 +558,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Text(
-              'Type to search tools, music, videos, documents, local files & history.',
+              'Type to search tools, Echo, Cinema, Folio, local files & history.',
               style: TextStyle(color: c.textSubtle, fontSize: 13),
             ),
           ),
@@ -666,8 +669,8 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
                       const SizedBox(height: 2),
                       Text(
                         hasLocalMatches
-                            ? 'Open explicit web results in Browser'
-                            : 'No local matches — open Google results in the browser',
+                            ? 'Open explicit web results in Compass (Browser)'
+                            : 'No local matches — open Google results in Compass (Browser)',
                         style: TextStyle(color: c.textSubtle, fontSize: 12),
                       ),
                     ],
@@ -689,7 +692,8 @@ class _ToolDef {
   final IconData icon;
   final Color accent;
   final String view;
-  const _ToolDef(this.title, this.desc, this.icon, this.accent, this.view);
+  final String aliases;
+  const _ToolDef(this.title, this.desc, this.icon, this.accent, this.view, [this.aliases = '']);
 }
 
 class _FsEntry {

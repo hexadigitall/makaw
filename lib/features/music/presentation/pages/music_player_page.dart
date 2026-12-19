@@ -9,6 +9,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
+import '../../../../core/brand/makaw_brand.dart';
 import '../../data/services/music_player_service.dart';
 import '../../application/audio_tag_editor_service.dart';
 import '../../application/music_smart_mixes.dart';
@@ -505,14 +506,28 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  'Makaw Music',
-                  style: TextStyle(
-                    color: _c.textPrimary,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      MakawBrand.music,
+                      style: TextStyle(
+                        color: _c.textPrimary,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    Text(
+                      'Makaw Music',
+                      style: TextStyle(
+                        color: _c.textMuted,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               if (isLandscape)
@@ -558,7 +573,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 },
                 itemBuilder: (_) => [
                   PopupMenuItem(value: 'scan', child: ListTile(title: Text('Refresh Library', style: TextStyle(color: _c.textPrimary, fontSize: 13)), leading: Icon(Icons.refresh_rounded, color: _c.accent))),
-                  PopupMenuItem(value: 'settings', child: ListTile(title: Text('Music Settings', style: TextStyle(color: _c.textPrimary, fontSize: 13)), leading: Icon(Icons.settings_rounded, color: _c.accent))),
+                  PopupMenuItem(value: 'settings', child: ListTile(title: Text('Echo (Music) Settings', style: TextStyle(color: _c.textPrimary, fontSize: 13)), leading: Icon(Icons.settings_rounded, color: _c.accent))),
                 ],
               ),
             ],
@@ -3379,7 +3394,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 ),
               ),
               SliverToBoxAdapter(
-                child: _settingsTile(Icons.info_outline_rounded, 'About Makaw Music', () => _showAbout(ctx)),
+                child: _settingsTile(Icons.info_outline_rounded, 'About Echo (Music)', () => _showAbout(ctx)),
               ),
               const SliverToBoxAdapter(child: SizedBox(height: 36)),
             ],
@@ -3622,7 +3637,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
         final dc = MakawColors.of(dCtx);
         return AlertDialog(
           backgroundColor: dc.popupBg,
-          title: Text('Makaw Music', style: TextStyle(color: dc.textPrimary, fontSize: 16)),
+          title: Text('Echo (Music)', style: TextStyle(color: dc.textPrimary, fontSize: 16)),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Version 1.0', style: TextStyle(color: dc.textMuted, fontSize: 13)),
             const SizedBox(height: 8),

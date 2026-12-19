@@ -318,7 +318,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
             style: TextStyle(color: c.textPrimary, fontSize: 16),
           ),
           content: Text(
-            'Move $count file${count == 1 ? '' : 's'} out of the Vault to device storage? They will leave Vault and appear in Files, Gallery and other apps.',
+            'Move $count file${count == 1 ? '' : 's'} out of the Vault to device storage? They will leave Vault and appear in Files, Iris (Gallery) and other apps.',
             style: TextStyle(color: c.textSecondary, fontSize: 13),
           ),
           actions: [
@@ -680,7 +680,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Stored in app-private storage. Hidden from Home, Media Library, Gallery and Search.',
+                  'Stored in app-private storage. Hidden from Perch (Home), Lounge (Media Library), Iris (Gallery) and Search.',
                   style: TextStyle(color: c.textMuted, fontSize: 11, height: 1.3),
                 ),
               ],
@@ -811,7 +811,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
         ? 'Your Vault is empty'
         : 'Nothing in this view';
     final message = allEmpty
-        ? 'Files downloaded in Incognito and videos you move to the Vault stay here, hidden from Gallery, Home, Media Library and Search.'
+        ? 'Files downloaded in Incognito and videos you move to the Vault stay here, hidden from Iris (Gallery), Perch (Home), Lounge (Media Library) and Search.'
         : 'Try another category or clear the search.';
     return RefreshIndicator(
       color: accent,

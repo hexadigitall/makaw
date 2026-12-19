@@ -47,15 +47,15 @@ class StudioCommandRegistry {
       ),
       IdeCommand(
         id: 'terminal.new',
-        label: 'New Terminal',
-        category: 'Terminal',
+        label: 'New Shell (Terminal)',
+        category: 'Shell (Terminal)',
         shortcut: '',
         icon: Icons.terminal,
         action: openTerminal,
       ),
       IdeCommand(
         id: 'view.terminal',
-        label: 'Toggle Terminal Panel',
+        label: 'Toggle Shell (Terminal) Panel',
         category: 'View',
         shortcut: 'Ctrl+J',
         icon: Icons.terminal,
@@ -87,7 +87,7 @@ class StudioCommandRegistry {
       ),
       IdeCommand(
         id: 'studio.hub',
-        label: 'Back to Code Studio Hub',
+        label: 'Back to Anvil (Studio) Hub',
         category: 'Studio',
         shortcut: '',
         icon: Icons.widgets_outlined,

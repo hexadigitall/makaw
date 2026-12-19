@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
+import '../../../../core/brand/makaw_brand.dart';
 import '../../../../core/platform/session_paths.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/platform/media_scanner.dart';
@@ -877,7 +878,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
             // During a track switch this scaffold shows while the new
             // controller initializes; widget.title is the FIRST video's
             // name, so derive from the current playlist entry instead.
-            _currentTitle().isNotEmpty ? _currentTitle() : 'Video',
+            _currentTitle().isNotEmpty ? _currentTitle() : MakawBrand.video,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(color: Colors.white, fontSize: 16),
@@ -3975,14 +3976,14 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     final isSearch = _page == 'search';
     final openFolder = isHome && _homeTab == 'videos' ? _resolveOpenFolder() : null;
     String title;
-    if (isSearch) title = 'Search Videos';
+    if (isSearch) title = 'Search Cinema';
     else if (isBrowse) title = 'Browse';
     else if (_page == 'playlists_page') title = 'Playlists';
     else if (_page == 'more') title = 'More';
     else if (_page == 'settings') title = 'Settings';
     else if (_page == 'history') title = 'History';
     else if (openFolder != null) title = openFolder.title;
-    else title = 'Makaw Video';
+    else title = MakawBrand.videoLabel;
 
     return AppBar(
       backgroundColor: _kDark,
@@ -4124,7 +4125,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             icon: Icon(Icons.search, color: _c.textPrimary, size: 21),
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             padding: EdgeInsets.zero,
-            tooltip: 'Search videos',
+            tooltip: 'Search Cinema (Videos)',
             onPressed: () => setState(() { _page = 'search'; _searchCtrl.clear(); _searchQuery = ''; }),
           ),
           PopupMenuButton<String>(
@@ -6447,8 +6448,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
-          _navItem(Icons.videocam, 'Video', _page == 'home'),
-          _navItem(Icons.music_note, 'My Music', false, onTap: widget.onOpenMusic ?? () {}),
+          _navItem(Icons.videocam, MakawBrand.video, _page == 'home'),
+          _navItem(Icons.music_note, MakawBrand.music, false, onTap: widget.onOpenMusic ?? () {}),
           _navItem(Icons.explore, 'Browse', false, onTap: () => setState(() => _page = 'browse')),
           _navItem(Icons.playlist_play, 'Playlists', false, onTap: () => setState(() => _page = 'playlists_page')),
           _navItem(Icons.more_horiz, 'More', false, onTap: () => setState(() => _page = 'more')),

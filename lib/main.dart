@@ -27,6 +27,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'core/brand/makaw_brand.dart';
 import 'core/platform/file_exclusion_filter.dart';
 import 'core/platform/platform_paths.dart';
 import 'core/platform/media_scanner.dart';
@@ -1129,6 +1130,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   }
 
   void _switchToView(String view) {
+    if (view == 'home') {
+      _goToMakawHome();
+      return;
+    }
     if (view == 'browser') {
       _openBrowserTab();
       return;
@@ -1748,7 +1753,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.open_in_browser_rounded, color: Color(0xFF38BDF8)),
-                title: const Text('Open in Browser (Regular)',
+                title: const Text('Open in Compass (Regular)',
                     style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
                 onTap: () {
                   Navigator.pop(sheetCtx);
@@ -1760,7 +1765,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.visibility_off_rounded, color: Color(0xFFA78BFA)),
-                title: const Text('Open in Incognito (Private)',
+                title: const Text('Open in Compass Incognito (Private)',
                     style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
                 onTap: () {
                   Navigator.pop(sheetCtx);
@@ -4172,7 +4177,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
   /// Floating Makaw logo that always returns to the Makaw Home / Root Portal.
   Widget _buildMakawHomeFloatButton() {
     return Tooltip(
-      message: 'Makaw Home',
+      message: MakawBrand.homeLabel,
       child: InkWell(
         borderRadius: BorderRadius.circular(28),
         onTap: _goToMakawHome,
@@ -5099,7 +5104,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         IconButton(
           icon: Icon(Icons.home_outlined, size: 20),
           color: iconColor,
-          tooltip: 'Makaw Home',
+          tooltip: MakawBrand.homeLabel,
           onPressed: _goToMakawHome,
         ),
       ],
@@ -5130,7 +5135,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
             itemBuilder: (_) => [
               PopupMenuItem(value: 'tabs', child: ListTile(leading: Icon(Icons.tab, color: iconColor), title: Text('Tabs', style: TextStyle(color: textColor)), dense: true)),
               PopupMenuItem(value: 'camera', child: ListTile(leading: Icon(Icons.camera_alt, color: iconColor), title: Text('Camera', style: TextStyle(color: textColor)), dense: true)),
-              PopupMenuItem(value: 'gallery', child: ListTile(leading: Icon(Icons.photo_library, color: iconColor), title: Text('Gallery', style: TextStyle(color: textColor)), dense: true)),
+              PopupMenuItem(value: 'gallery', child: ListTile(leading: Icon(Icons.photo_library, color: iconColor), title: Text(MakawBrand.galleryLabel, style: TextStyle(color: textColor)), dense: true)),
               PopupMenuItem(value: 'files', child: ListTile(leading: Icon(Icons.folder, color: iconColor), title: Text('Files', style: TextStyle(color: textColor)), dense: true)),
             ],
           ),
@@ -5248,7 +5253,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   children: [
                     _ellipsisItem(Icons.tab, 'New Tab', () { Navigator.of(ctx).pop(); Future.microtask(() => _createBrowserTab(incognito: _isIncognitoActive)); }),
                     _ellipsisItem(Icons.visibility_off, 'New Incognito', () { Navigator.of(ctx).pop(); Future.microtask(() => _createBrowserTab(incognito: true)); }),
-                    _ellipsisItem(Icons.home_rounded, 'Makaw Home', () { Navigator.of(ctx).pop(); Future.microtask(_goToMakawHome); }),
+                    _ellipsisItem(Icons.home_rounded, MakawBrand.homeLabel, () { Navigator.of(ctx).pop(); Future.microtask(_goToMakawHome); }),
                     _ellipsisItem(Icons.auto_awesome, 'Ask AI about this page', () { Navigator.of(ctx).pop(); Future.microtask(_showBrowserAiMode); }),
                     _ellipsisItem(Icons.history, 'History', () { Navigator.of(ctx).pop(); _switchToView('history'); }),
                     _ellipsisItem(Icons.delete_sweep, 'Delete Browsing Data', () {
@@ -6648,7 +6653,7 @@ TappableIcon(
             accent: const Color(0xFF38BDF8),
             onTap: () => _navigateInCurrentTab(url),
             onDismiss: () => _dismissHomeActivityItemById(id),
-            secondaryActionLabel: 'View browser history',
+            secondaryActionLabel: 'View Compass (Browser) history',
             secondaryActionIcon: Icons.history_rounded,
             onSecondaryAction: () => _switchToView('history'),
           );
@@ -6825,7 +6830,7 @@ TappableIcon(
       final item = HomeActivityItem(
         id: id,
         title: title.isEmpty ? url : title,
-        subtitle: 'Browser · ${_homeAgo(entry['time']?.toString())}',
+        subtitle: 'Compass (Browser) · ${_homeAgo(entry['time']?.toString())}',
         icon: Icons.public_rounded,
         accent: const Color(0xFF38BDF8),
         onTap: () => _navigateInCurrentTab(url),
@@ -7075,7 +7080,7 @@ TappableIcon(
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          'Files you download in Incognito are saved in app-private storage (Downloads \u2192 Private) and hidden from Home, Media Library, and Search. Bookmarks you add are still saved on this device.',
+                          'Files you download in Incognito are saved in app-private storage (Downloads \u2192 Private) and hidden from Perch (Home), Lounge (Media Library), and Search. Bookmarks you add are still saved on this device.',
                           style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 14, height: 1.5),
                         ),
                         const SizedBox(height: 24),
@@ -7298,7 +7303,7 @@ TappableIcon(
           return AlertDialog(
             backgroundColor: cs.surface,
             title: Text(
-              'Browser Settings',
+              'Compass (Browser) Settings',
               style: TextStyle(color: cs.onSurface, fontSize: 18, fontWeight: FontWeight.w700),
             ),
             content: SingleChildScrollView(
@@ -9794,7 +9799,7 @@ TappableIcon(
                       SizedBox(height: 12),
                       Text('No media detected', style: TextStyle(color: Colors.grey)),
                       SizedBox(height: 8),
-                      Text('Browse sites with video/audio in the Browser tab', style: TextStyle(color: Colors.grey, fontSize: 12)),
+                      Text('Browse sites with video/audio in the Compass (Browser) tab', style: TextStyle(color: Colors.grey, fontSize: 12)),
                     ],
                   ),
                 )
@@ -9955,7 +9960,7 @@ TappableIcon(
                 SizedBox(height: 12),
                 Text('No saved projects', style: TextStyle(color: Colors.grey)),
                 SizedBox(height: 8),
-                Text('Write code in Studio and tap Save', style: TextStyle(color: Colors.grey, fontSize: 12)),
+                  Text('Write code in Anvil (Studio) and tap Save', style: TextStyle(color: Colors.grey, fontSize: 12)),
               ],
             ),
           )

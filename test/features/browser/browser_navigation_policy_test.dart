@@ -140,9 +140,9 @@ Future<_NavView> _openBrowserAt(WidgetTester tester, String initialUrl) async {
   await tester.pumpAndSettle();
   await tester.pump(const Duration(seconds: 3));
   await tester.pumpAndSettle();
-  await tester.ensureVisible(find.text('Web Browser'));
+  await tester.ensureVisible(find.text('Compass'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Web Browser'));
+  await tester.tap(find.text('Compass'));
   await tester.pumpAndSettle();
   tester
       .widget<BrowserNewTabView>(find.byType(BrowserNewTabView))

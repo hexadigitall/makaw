@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
+import '../../../../core/brand/makaw_brand.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/platform/android_media_access.dart';
 import '../../../../core/theme/makaw_theme.dart';
@@ -239,12 +240,24 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
               child: const Icon(Icons.video_collection_outlined, color: _accent, size: 18),
             ),
             const SizedBox(width: 10),
-            const Expanded(
-              child: Text(
-                'Media Library',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.bold, fontSize: 18),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    MakawBrand.media,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.bold, fontSize: 18),
+                  ),
+                  Text(
+                    'Media Library',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: c.textMuted, fontSize: 10.5, fontWeight: FontWeight.w500),
+                  ),
+                ],
               ),
             ),
           ],
@@ -687,7 +700,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                     controller: _searchController,
                     style: TextStyle(color: c.textPrimary, fontSize: 14),
                     decoration: InputDecoration(
-                      hintText: 'Search songs, videos, or photos...',
+                      hintText: 'Search Echo, Cinema, or Iris...',
                       hintStyle: TextStyle(color: c.textSubtle, fontSize: 14),
                       border: InputBorder.none,
                       isDense: true,
@@ -714,11 +727,14 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
               children: [
                 _buildCategoryPill('All Media', MediaCategory.all, Icons.dashboard_outlined),
                 const SizedBox(width: 8),
-                _buildCategoryPill('Music', MediaCategory.music, Icons.music_note_rounded),
+                _buildCategoryPill(MakawBrand.music, MediaCategory.music, Icons.music_note_rounded,
+                    semanticLabel: MakawBrand.musicLabel),
                 const SizedBox(width: 8),
-                _buildCategoryPill('Videos', MediaCategory.video, Icons.play_circle_outline_rounded),
+                _buildCategoryPill(MakawBrand.video, MediaCategory.video, Icons.play_circle_outline_rounded,
+                    semanticLabel: MakawBrand.videoLabel),
                 const SizedBox(width: 8),
-                _buildCategoryPill('Photos', MediaCategory.photos, Icons.photo_library_outlined),
+                _buildCategoryPill(MakawBrand.gallery, MediaCategory.photos, Icons.photo_library_outlined,
+                    semanticLabel: MakawBrand.photosLabel),
                 const SizedBox(width: 8),
                 _buildCategoryPill('Needs Attention', MediaCategory.needsAttention, Icons.flag_outlined),
               ],
@@ -729,10 +745,23 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     );
   }
 
-  Widget _buildCategoryPill(String label, MediaCategory category, IconData icon) {
+  Widget _buildCategoryPill(
+    String label,
+    MediaCategory category,
+    IconData icon, {
+    String? semanticLabel,
+  }) {
     final c = MakawColors.of(context);
     final isSelected = _selectedCategory == category;
-    return InkWell(
+    final accessibleLabel = semanticLabel ?? label;
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: accessibleLabel,
+      child: Tooltip(
+        message: accessibleLabel,
+        waitDuration: const Duration(milliseconds: 500),
+        child: InkWell(
       onTap: () => setState(() => _selectedCategory = category),
       borderRadius: BorderRadius.circular(20),
       child: AnimatedContainer(
@@ -759,6 +788,8 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
               ),
             ),
           ],
+        ),
+      ),
         ),
       ),
     );
@@ -811,9 +842,9 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       children: [
         if (videos.isNotEmpty) ...[
           _buildSectionHeader(
-            'Videos (${videos.length})',
+            '${MakawBrand.video} (${videos.length})',
             widget.onOpenVideoPlayer ?? () => setState(() => _selectedCategory = MediaCategory.video),
-            actionLabel: 'Video Tool',
+            actionLabel: MakawBrand.videoLabel,
             actionIcon: Icons.smart_display_rounded,
           ),
           const SizedBox(height: 8),
@@ -830,9 +861,9 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         ],
         if (songs.isNotEmpty) ...[
           _buildSectionHeader(
-            'Music (${songs.length})',
+            '${MakawBrand.music} (${songs.length})',
             widget.onOpenMusicPlayer ?? () => setState(() => _selectedCategory = MediaCategory.music),
-            actionLabel: 'Music Tool',
+            actionLabel: MakawBrand.musicLabel,
             actionIcon: Icons.library_music_rounded,
           ),
           const SizedBox(height: 8),
@@ -840,7 +871,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           const SizedBox(height: 24),
         ],
         if (images.isNotEmpty) ...[
-          _buildSectionHeader('Photos (${images.length})', () => setState(() => _selectedCategory = MediaCategory.photos)),
+          _buildSectionHeader('${MakawBrand.gallery} (${images.length})', () => setState(() => _selectedCategory = MediaCategory.photos)),
           const SizedBox(height: 8),
           SizedBox(
             height: 110,
@@ -932,7 +963,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Open Makaw Music Tool',
+                          'Open Echo (Music) Tool',
                           style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 2),
@@ -1140,7 +1171,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Open Makaw Video Tool',
+                            'Open Cinema (Video) Tool',
                             style: TextStyle(color: c.textPrimary, fontSize: 14, fontWeight: FontWeight.bold),
                           ),
                           const SizedBox(height: 2),

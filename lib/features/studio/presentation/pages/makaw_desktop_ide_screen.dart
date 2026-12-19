@@ -374,7 +374,7 @@ class _MakawDesktopIdeScreenState extends State<MakawDesktopIdeScreen> {
             onTap: widget.onBackToStudioHub,
             borderRadius: BorderRadius.circular(4),
             child: const Tooltip(
-              message: 'Back to Code Studio Hub',
+              message: 'Back to Anvil (Studio) Hub',
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 child: Row(
@@ -400,7 +400,7 @@ class _MakawDesktopIdeScreenState extends State<MakawDesktopIdeScreen> {
           _buildMenuItem('File', _showFileMenu),
           _buildMenuItem('Edit', _showEditMenu),
           _buildMenuItem('Run', _runBuild),
-          _buildMenuItem('Terminal',
+          _buildMenuItem('Shell (Terminal)',
               () => setState(() => _isBottomPanelVisible = !_isBottomPanelVisible)),
           const Spacer(),
           GestureDetector(
@@ -444,7 +444,7 @@ class _MakawDesktopIdeScreenState extends State<MakawDesktopIdeScreen> {
           IconButton(
             icon: Icon(_isBottomPanelVisible ? Icons.vertical_align_bottom : Icons.maximize,
                 size: 16, color: Colors.white54),
-            tooltip: 'Toggle Terminal Panel',
+            tooltip: 'Toggle Shell (Terminal) Panel',
             onPressed: () => setState(() => _isBottomPanelVisible = !_isBottomPanelVisible),
           ),
         ],
@@ -478,7 +478,7 @@ class _MakawDesktopIdeScreenState extends State<MakawDesktopIdeScreen> {
         const PopupMenuDivider(height: 4),
         PopupMenuItem(height: 30, child: const Text('Save (Ctrl+S)', style: TextStyle(color: Colors.white, fontSize: 12)), onTap: () => _saveCurrentFile()),
         const PopupMenuDivider(height: 4),
-        PopupMenuItem(height: 30, child: const Text('Back to Code Studio Hub', style: TextStyle(color: Colors.white, fontSize: 12)), onTap: widget.onBackToStudioHub),
+        PopupMenuItem(height: 30, child: const Text('Back to Anvil (Studio) Hub', style: TextStyle(color: Colors.white, fontSize: 12)), onTap: widget.onBackToStudioHub),
       ],
     );
   }
@@ -499,7 +499,7 @@ class _MakawDesktopIdeScreenState extends State<MakawDesktopIdeScreen> {
   Future<void> _openFolderPicker() async {
     final dir = await MakawFolderPicker.pickDirectory(
       context,
-      title: 'Open Folder in Code Studio',
+      title: 'Open Folder in Anvil (Studio)',
       initialPath: widget.project.directory.path,
     );
     if (dir == null || !mounted) return;
@@ -911,7 +911,7 @@ class _MakawDesktopIdeScreenState extends State<MakawDesktopIdeScreen> {
               children: [
                 _buildPanelTab('PROBLEMS', 'problems'),
                 _buildPanelTab('OUTPUT', 'output'),
-                _buildPanelTab('TERMINAL', 'terminal'),
+                _buildPanelTab('SHELL', 'terminal'),
                 const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.add, size: 14, color: Colors.white54),

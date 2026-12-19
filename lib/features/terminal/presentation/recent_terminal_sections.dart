@@ -135,7 +135,7 @@ class _RecentTerminalSessionsSectionState
                 children: [
                   Icon(Icons.add, color: Color(0xFF22D3EE), size: 18),
                   SizedBox(width: 6),
-                  Text('New Terminal Session',
+                  Text('New Shell (Terminal) Session',
                       style: TextStyle(
                           color: Color(0xFF22D3EE),
                           fontSize: 13,

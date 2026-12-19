@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:xterm/xterm.dart';
 
 import '../../../app/providers/service_providers.dart';
+import '../../../core/brand/makaw_brand.dart';
 import '../../../core/services/terminal_sessions_store.dart';
 import '../../../core/ui/in_app_browser_sheet.dart';
 import '../../../core/ui/makaw_toast.dart';
@@ -445,7 +446,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    const Text('Terminal Appearance',
+                    const Text('Shell (Terminal) Appearance',
                         style: TextStyle(
                             color: Colors.white,
                             fontSize: 15.5,
@@ -578,7 +579,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
     Clipboard.setData(ClipboardData(text: text.trimRight()));
     MakawToast.success(
       context,
-      sel != null ? 'Selection copied' : 'Terminal buffer copied',
+      sel != null ? 'Selection copied' : 'Shell buffer copied',
     );
   }
 
@@ -667,7 +668,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
-                      active?.name ?? 'Terminal',
+                      active?.name ?? MakawBrand.shell,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white,
@@ -771,7 +772,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
       bool isWide) {
     if (_loadFailed) {
       return _sessionState(
-          'Could not load terminal sessions.', 'Try Again', _loadSessions);
+          'Could not load Shell (Terminal) sessions.', 'Try Again', _loadSessions);
     }
     if (!_mgr.initialized) {
       return const Center(
@@ -779,7 +780,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
     }
     if (active == null) {
       return _sessionState(
-          'No terminal sessions', 'New Session', _openNewShellPicker);
+          'No Shell (Terminal) sessions', 'New Session', _openNewShellPicker);
     }
     return Column(
       children: [
@@ -1032,7 +1033,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
               autofocus: true,
               style: const TextStyle(color: Colors.white, fontSize: 13),
               decoration: const InputDecoration(
-                hintText: 'Find in terminal output…',
+                hintText: 'Find in Shell (Terminal) output…',
                 hintStyle: TextStyle(color: Colors.white38, fontSize: 12),
                 isDense: true,
                 border: InputBorder.none,
@@ -1077,7 +1078,7 @@ class _TerminalSessionsPageState extends ConsumerState<TerminalSessionsPage> {
   }) {
     if (kIsWeb) {
       return const Center(
-        child: Text('Terminal PTY is not available on web',
+          child: Text('Shell (Terminal) PTY is not available on web',
             style: TextStyle(color: Colors.white54)),
       );
     }

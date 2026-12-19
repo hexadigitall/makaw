@@ -89,7 +89,7 @@ class DownloadsWidget extends ConsumerWidget {
           SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Saved in app-private storage. Hidden from Makaw Home, Media Library, and Search.',
+              'Saved in app-private storage. Hidden from Perch (Home), Lounge (Media Library), and Search.',
               style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5, height: 1.35),
             ),
           ),

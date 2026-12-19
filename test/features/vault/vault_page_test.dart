@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -208,10 +208,10 @@ void main() {
     expect(find.text('Private Vault'), findsOneWidget);
     expect(find.text('Your Vault is empty'), findsOneWidget);
     expect(find.text('All (0)'), findsOneWidget);
-    expect(find.text('Videos (0)'), findsOneWidget);
-    expect(find.text('Photos (0)'), findsOneWidget);
-    expect(find.text('Music (0)'), findsOneWidget);
-    expect(find.text('Documents (0)'), findsOneWidget);
+    expect(find.text('Cinema (0)'), findsOneWidget);
+    expect(find.text('Iris (0)'), findsOneWidget);
+    expect(find.text('Echo (0)'), findsOneWidget);
+    expect(find.text('Folio (0)'), findsOneWidget);
     expect(find.text('Other (0)'), findsOneWidget);
     await unmount(tester);
   });
@@ -225,16 +225,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('All (5)'), findsOneWidget);
-    expect(find.text('Videos (1)'), findsOneWidget);
-    expect(find.text('Photos (1)'), findsOneWidget);
-    expect(find.text('Music (1)'), findsOneWidget);
-    expect(find.text('Documents (1)'), findsOneWidget);
+    expect(find.text('Cinema (1)'), findsOneWidget);
+    expect(find.text('Iris (1)'), findsOneWidget);
+    expect(find.text('Echo (1)'), findsOneWidget);
+    expect(find.text('Folio (1)'), findsOneWidget);
     expect(find.text('Other (1)'), findsOneWidget);
     for (final name in ['movie.mp4', 'photo.png', 'song.mp3', 'doc.pdf', 'pack.zip']) {
       expect(find.text(name), findsOneWidget);
     }
 
-    await tester.tap(find.text('Videos (1)'));
+    await tester.tap(find.text('Cinema (1)'));
     await tester.pumpAndSettle();
     expect(find.text('movie.mp4'), findsOneWidget);
     expect(find.text('photo.png'), findsNothing);

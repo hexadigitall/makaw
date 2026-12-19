@@ -144,7 +144,7 @@ class _TrashPageState extends State<TrashPage> {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'Items moved to Trash from File Explorer, Media Library, or Video Tool can be restored here.',
+                                'Items moved to Trash from File Explorer, Lounge (Media Library), or Cinema (Video) can be restored here.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: c.textMuted, fontSize: 13),
                               ),

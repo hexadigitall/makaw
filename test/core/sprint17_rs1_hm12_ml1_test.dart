@@ -114,14 +114,14 @@ void main() {
 
       await tester.tap(find.text('Startup behavior'));
       await tester.pumpAndSettle();
-      expect(find.text('Start at Makaw Home'), findsOneWidget);
+      expect(find.text('Start at Perch (Home)'), findsOneWidget);
 
-      await tester.tap(find.text('Start at Makaw Home'));
+      await tester.tap(find.text('Start at Perch (Home)'));
       await tester.pumpAndSettle();
 
       expect(latest, StartupBehavior.startAtHome);
       expect(await SessionRestoreService.loadStartupBehavior(), StartupBehavior.startAtHome);
-      expect(find.text('Start at Makaw Home'), findsOneWidget);
+      expect(find.text('Start at Perch (Home)'), findsOneWidget);
     });
   });
 
@@ -203,8 +203,8 @@ void main() {
 
       expect(find.text('New Tab'), findsOneWidget);
       expect(find.text('Search'), findsOneWidget);
-      expect(find.text('Music'), findsOneWidget);
-      expect(find.text('Video'), findsOneWidget);
+      expect(find.text('Echo'), findsOneWidget);
+      expect(find.text('Cinema'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // Tap View browser history shortcut on Continue tile.
@@ -217,7 +217,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Customize Quick Actions'), findsOneWidget);
 
-      final videoTile = find.widgetWithText(ListTile, 'Open Makaw Video library');
+      final videoTile = find.widgetWithText(ListTile, 'Open Cinema (Video) library');
       final unpinVideo = find.descendant(of: videoTile, matching: find.byTooltip('Unpin'));
       await tester.tap(unpinVideo);
       await tester.pumpAndSettle();

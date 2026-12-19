@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/brand/makaw_brand.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/widgets/responsive.dart';
 import '../../../../core/widgets/adaptive_container.dart';
@@ -424,7 +425,7 @@ class MakawHomePortalPage extends StatelessWidget {
                     ],
                   ),
                   Text(
-                    'Pin ${HomeQuickActionsStore.minPinned} to ${HomeQuickActionsStore.maxPinned} actions on Makaw Home (${draft.length}/${HomeQuickActionsStore.maxPinned} pinned).',
+                    'Pin ${HomeQuickActionsStore.minPinned} to ${HomeQuickActionsStore.maxPinned} actions on ${MakawBrand.homeLabel} (${draft.length}/${HomeQuickActionsStore.maxPinned} pinned).',
                     style: TextStyle(color: c.textMuted, fontSize: 12),
                   ),
                   const SizedBox(height: 12),
@@ -554,37 +555,43 @@ class MakawHomePortalPage extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return [
       LauncherItem(
-        title: 'Code Studio',
+        title: MakawBrand.studio,
+        semanticLabel: MakawBrand.studioLabel,
         icon: Icons.code_rounded,
         accentColor: isDark ? const Color(0xFF818CF8) : const Color(0xFF4F46E5),
         onTap: () => onOpenEcosystem('code_studio'),
       ),
       LauncherItem(
-        title: 'Terminal',
+        title: MakawBrand.shell,
+        semanticLabel: MakawBrand.shellLabel,
         icon: Icons.terminal_rounded,
         accentColor: isDark ? const Color(0xFF22D3EE) : const Color(0xFF0891B2),
         onTap: () => onOpenEcosystem('terminal'),
       ),
       LauncherItem(
-        title: 'Documents',
+        title: MakawBrand.documents,
+        semanticLabel: MakawBrand.documentsLabel,
         icon: Icons.edit_document,
         accentColor: isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
         onTap: () => onOpenEcosystem('documents'),
       ),
       LauncherItem(
-        title: 'Media Hub',
+        title: MakawBrand.media,
+        semanticLabel: MakawBrand.mediaLabel,
         icon: Icons.video_collection_outlined,
         accentColor: isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
         onTap: () => onOpenEcosystem('media'),
       ),
       LauncherItem(
-        title: 'Web Browser',
+        title: MakawBrand.browser,
+        semanticLabel: MakawBrand.browserLabel,
         icon: Icons.language_rounded,
         accentColor: isDark ? const Color(0xFF00A7C2) : const Color(0xFF0284C7),
         onTap: () => onOpenEcosystem('browser'),
       ),
       LauncherItem(
-        title: 'Files',
+        title: MakawBrand.files,
+        semanticLabel: MakawBrand.filesLabel,
         icon: Icons.folder_outlined,
         accentColor: isDark ? const Color(0xFF34D399) : const Color(0xFF059669),
         onTap: () => onOpenEcosystem('files'),
@@ -617,37 +624,46 @@ class MakawHomePortalPage extends StatelessWidget {
     double tileSize,
     double iconSize,
   ) {
-    return InkWell(
-      onTap: item.onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: tileSize,
-            height: tileSize,
-            decoration: BoxDecoration(
-              color: palette.surfaceHigh,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(item.icon, color: item.accentColor, size: iconSize),
-          ),
-          const SizedBox(height: 6),
-          Flexible(
-            child: Text(
-              item.title,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: palette.textSecondary,
-                fontSize: Responsive.isDesktop(context) ? 12 : 11,
-                fontWeight: FontWeight.w500,
+    final label = item.semanticLabel ?? item.title;
+    return Semantics(
+      button: true,
+      label: label,
+      child: Tooltip(
+        message: label,
+        waitDuration: const Duration(milliseconds: 500),
+        child: InkWell(
+          onTap: item.onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: tileSize,
+                height: tileSize,
+                decoration: BoxDecoration(
+                  color: palette.surfaceHigh,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(item.icon, color: item.accentColor, size: iconSize),
               ),
-            ),
+              const SizedBox(height: 6),
+              Flexible(
+                child: Text(
+                  item.title,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: Responsive.isDesktop(context) ? 12 : 11,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

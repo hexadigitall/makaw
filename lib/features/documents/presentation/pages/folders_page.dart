@@ -357,11 +357,28 @@ class _FoldersPageState extends State<FoldersPage> {
     return AppBar(
       backgroundColor: _kDark,
       elevation: 0,
-      title: Text(
-        _isHome ? 'File Explorer' : _displayName(_currentPath),
-        style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: _isHome
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Files',
+                  style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  'File Explorer',
+                  style: TextStyle(color: _c.textMuted, fontSize: 10.5, fontWeight: FontWeight.w500),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            )
+          : Text(
+              _displayName(_currentPath),
+              style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
+              overflow: TextOverflow.ellipsis,
+            ),
       leading: IconButton(
         icon: Icon(Icons.arrow_back_rounded, color: _c.textPrimary),
         onPressed: _back,

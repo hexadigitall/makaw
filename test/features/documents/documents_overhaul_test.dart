@@ -151,7 +151,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(find.text('Documents'), findsOneWidget);
-      expect(find.text('Books'), findsOneWidget);
+      expect(find.text('Shelf'), findsOneWidget);
       expect(find.text('Sheets'), findsOneWidget);
       expect(find.text('Slides'), findsOneWidget);
       expect(find.text('Spec_One.pdf'), findsOneWidget);

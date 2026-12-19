@@ -203,7 +203,7 @@ void main() {
       expect(firstController.fullText, _firstDraft);
 
       if (system) {
-        await _tap(tester, find.text('Terminal'));
+        await _tap(tester, find.text('Shell'));
         expect(find.byType(TerminalView), findsOneWidget);
         await _tap(tester, find.byTooltip('Project files'));
         expect(find.text('EXPLORER'), findsOneWidget);

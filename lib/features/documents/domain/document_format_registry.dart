@@ -7,11 +7,11 @@
 library;
 
 enum DocumentFamily {
-  booksComics('books', 'Books & Comics', 'Books'),
+  booksComics('books', 'Shelf & Comics', 'Shelf'),
   docsNotes('docs', 'Docs & Notes', 'Docs'),
   sheetsData('sheets', 'Sheets & Data', 'Sheets'),
-  slides('slides', 'Presentations', 'Slides'),
-  markupTech('markup', 'Markup & Tech', 'Markup'),
+  slides('slides', 'Slides', 'Slides'),
+  markupTech('markup', 'TeX & Markup', 'TeX'),
   mailPim('pim', 'Mail & PIM', 'Mail & PIM'),
   vectorCad('vector', 'Vector & CAD', 'Vector');
 

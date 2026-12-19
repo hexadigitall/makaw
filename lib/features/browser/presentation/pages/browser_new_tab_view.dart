@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../../core/brand/makaw_brand.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../data/models/suggestion_item.dart';
 import '../../data/services/browser_search_service.dart';
@@ -277,7 +278,7 @@ class _BrowserNewTabViewState extends State<BrowserNewTabView>
                 child: Row(
                   children: [
                     IconButton(
-                      tooltip: idle ? 'Makaw Home' : 'Back',
+                      tooltip: idle ? MakawBrand.homeLabel : 'Back',
                       icon: Icon(
                         idle ? Icons.home_rounded : Icons.close,
                         color: c.textSecondary,

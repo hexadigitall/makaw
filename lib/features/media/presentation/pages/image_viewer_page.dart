@@ -7,6 +7,7 @@ import '../../data/services/image_viewer_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
 import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../../app/providers/service_providers.dart';
+import '../../../../core/brand/makaw_brand.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
@@ -70,12 +71,21 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
     String title;
     if (isFav) title = 'Favourites';
     else if (_selectedFolder != null) title = _selectedFolder!;
-    else title = 'Makaw Photos';
+    else title = MakawBrand.gallery;
 
     return AppBar(
       backgroundColor: _kDark,
       foregroundColor: _c.textPrimary,
-      title: Text(title, style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
+      title: isFav || _selectedFolder != null
+          ? Text(title, style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.bold))
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title, style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
+                Text('Makaw Photos', style: TextStyle(color: _c.textMuted, fontSize: 10.5, fontWeight: FontWeight.w500)),
+              ],
+            ),
       leading: IconButton(
         icon: Icon(Icons.arrow_back, color: _c.textPrimary),
         tooltip: 'Back',
@@ -294,9 +304,9 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
             children: [
-              _tabBtn('Photos', _page == 'photos'),
+              _tabBtn(MakawBrand.gallery, 'photos', _page == 'photos'),
               const SizedBox(width: 12),
-              _tabBtn('Folders', _page == 'folders'),
+              _tabBtn('Folders', 'folders', _page == 'folders'),
             ],
           ),
         ),
@@ -313,9 +323,9 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
     );
   }
 
-  Widget _tabBtn(String label, bool active) {
+  Widget _tabBtn(String label, String page, bool active) {
     return GestureDetector(
-      onTap: () => setState(() => _page = label.toLowerCase()),
+      onTap: () => setState(() => _page = page),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         decoration: BoxDecoration(

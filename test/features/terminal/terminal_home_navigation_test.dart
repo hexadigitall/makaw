@@ -122,7 +122,7 @@ void main() {
           find.byType(DesktopPortalShell, skipOffstage: false),
           findsNothing,
         );
-        expect(find.text('No terminal sessions'), findsOneWidget);
+        expect(find.text('No Shell (Terminal) sessions'), findsOneWidget);
         expect(
           find.widgetWithText(FilledButton, 'New Session'),
           findsOneWidget,

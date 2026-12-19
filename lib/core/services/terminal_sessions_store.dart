@@ -77,7 +77,7 @@ class TerminalSessionMeta {
         DateTime.tryParse((j['updatedAt'] as String?) ?? '') ?? created;
     return TerminalSessionMeta(
       id: j['id'] as int,
-      name: (j['name'] as String?) ?? 'Terminal',
+        name: (j['name'] as String?) ?? 'Shell',
       targetType: (j['targetType'] as String?) ?? 'local',
       shellId: (j['shellId'] as String?) ?? '',
       cwd: (j['cwd'] as String?) ?? '',

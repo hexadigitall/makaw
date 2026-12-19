@@ -173,9 +173,9 @@ void main() {
       expect(systemCalls.where((c) => c == 'moveTaskToBack'), isEmpty);
 
       // 4. Tapping Web Browser on Makaw Home opens the REGULAR browser (never hijacked into Incognito).
-      await tester.ensureVisible(find.text('Web Browser'));
+      await tester.ensureVisible(find.text('Compass'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Web Browser'));
+      await tester.tap(find.text('Compass'));
       await tester.pumpAndSettle();
       expect(find.byType(BrowserNewTabView), findsOneWidget);
       expect(find.text('Private Browsing'), findsNothing);
