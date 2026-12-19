@@ -65,6 +65,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   final Set<String> _selectedPaths = {};
   String _searchQuery = '';
   _DocSort _sortBy = _DocSort.recent;
+  bool _sortReversed = false;
   DocumentFileInfo? _inspectedDoc;
   DocumentService? _boundService;
   final TextEditingController _searchCtrl = TextEditingController();
@@ -203,6 +204,35 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     return counts;
   }
 
+  bool get _sortDefaultAscending =>
+      _sortBy == _DocSort.name || _sortBy == _DocSort.ext;
+
+  bool get _sortAscending => _sortReversed
+      ? !_sortDefaultAscending
+      : _sortDefaultAscending;
+
+  int _compareDocs(DocumentFileInfo a, DocumentFileInfo b) {
+    switch (_sortBy) {
+      case _DocSort.name:
+        return naturalCompare(a.fileName, b.fileName);
+      case _DocSort.size:
+        return b.fileSize.compareTo(a.fileSize);
+      case _DocSort.ext:
+        final cmp = DocumentFormatRegistry.normalizeExtension(a.fileName)
+            .compareTo(DocumentFormatRegistry.normalizeExtension(b.fileName));
+        return cmp != 0 ? cmp : naturalCompare(a.fileName, b.fileName);
+      case _DocSort.progress:
+        final pa = DocumentStateService.peekState(a.filePath)?.normalizedProgress ?? 0.0;
+        final pb = DocumentStateService.peekState(b.filePath)?.normalizedProgress ?? 0.0;
+        final cmp = pb.compareTo(pa);
+        return cmp != 0 ? cmp : naturalCompare(a.fileName, b.fileName);
+      case _DocSort.recent:
+        final la = DocumentStateService.peekState(a.filePath)?.lastRead ?? a.dateTime ?? DateTime(1970);
+        final lb = DocumentStateService.peekState(b.filePath)?.lastRead ?? b.dateTime ?? DateTime(1970);
+        return lb.compareTo(la);
+    }
+  }
+
   List<DocumentFileInfo> _applyExtAndSort(List<DocumentFileInfo> docs) {
     var result = docs;
     if (_activeExtChip != null) {
@@ -211,25 +241,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           .toList();
     }
     result.sort((a, b) {
-      switch (_sortBy) {
-        case _DocSort.name:
-          return naturalCompare(a.fileName, b.fileName);
-        case _DocSort.size:
-          return b.fileSize.compareTo(a.fileSize);
-        case _DocSort.ext:
-          final cmp = DocumentFormatRegistry.normalizeExtension(a.fileName)
-              .compareTo(DocumentFormatRegistry.normalizeExtension(b.fileName));
-          return cmp != 0 ? cmp : naturalCompare(a.fileName, b.fileName);
-        case _DocSort.progress:
-          final pa = DocumentStateService.peekState(a.filePath)?.normalizedProgress ?? 0.0;
-          final pb = DocumentStateService.peekState(b.filePath)?.normalizedProgress ?? 0.0;
-          final cmp = pb.compareTo(pa);
-          return cmp != 0 ? cmp : naturalCompare(a.fileName, b.fileName);
-        case _DocSort.recent:
-          final la = DocumentStateService.peekState(a.filePath)?.lastRead ?? a.dateTime ?? DateTime(1970);
-          final lb = DocumentStateService.peekState(b.filePath)?.lastRead ?? b.dateTime ?? DateTime(1970);
-          return lb.compareTo(la);
-      }
+      final cmp = _compareDocs(a, b);
+      return _sortReversed ? -cmp : cmp;
     });
     return result;
   }
@@ -272,6 +285,22 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     final res = move
         ? await FileActionService.moveItems(paths, dest)
         : await FileActionService.copyItems(paths, dest);
+    if (!mounted) return;
+    setState(() {
+      _selectMode = false;
+      _selectedPaths.clear();
+    });
+    if (res.hasFailures) {
+      MakawToast.error(context, res.summaryMessage);
+    } else {
+      MakawToast.success(context, res.summaryMessage);
+    }
+    await _service.scanAllDocuments();
+  }
+
+  Future<void> _duplicateDocuments(List<String> paths) async {
+    if (paths.isEmpty) return;
+    final res = await FileActionService.duplicateItems(paths);
     if (!mounted) return;
     setState(() {
       _selectMode = false;
@@ -372,72 +401,87 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
               style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w700),
             ),
           ),
-          IconButton(
-            icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
-            tooltip: 'Select All',
-            onPressed: () => setState(() => _selectedPaths.addAll(scope.map((d) => d.filePath))),
-          ),
-          IconButton(
-            icon: Icon(Icons.copy_rounded, color: _c.textSecondary, size: 20),
-            tooltip: 'Copy Selected',
-            onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: false),
-          ),
-          IconButton(
-            icon: Icon(Icons.drive_file_move_outline, color: _c.textSecondary, size: 20),
-            tooltip: 'Move Selected',
-            onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: true),
-          ),
-          IconButton(
-            icon: const Icon(Icons.star_rounded, color: Colors.amber, size: 20),
-            tooltip: 'Pin Selected',
-            onPressed: _selectedPaths.isEmpty
-                ? null
-                : () async {
-                    for (final d in selectedDocs) {
-                      await DocumentStateService.saveProgress(d.filePath, title: d.fileName, isPinned: true);
-                    }
-                    if (mounted) {
-                      setState(() {
-                        _selectMode = false;
-                        _selectedPaths.clear();
-                      });
-                    }
-                  },
-          ),
-          IconButton(
-            icon: const Icon(Icons.folder_zip_outlined, color: Color(0xFFFB923C), size: 20),
-            tooltip: 'Archive Selected as ZIP',
-            onPressed: _selectedPaths.isEmpty
-                ? null
-                : () async {
-                    final outZip = p.join(
-                      PlatformPaths.defaultDownloadsHint(),
-                      'makaw_docs_${DateTime.now().millisecondsSinceEpoch}.zip',
-                    );
-                    final res = await ArchiveService.createZip(sourcePaths: _selectedPaths.toList(), outputZipPath: outZip);
-                    if (!mounted) return;
-                    setState(() {
-                      _selectMode = false;
-                      _selectedPaths.clear();
-                    });
-                    if (res.success) {
-                      MakawToast.success(context, 'ZIP saved: ${p.basename(outZip)}');
-                    } else {
-                      MakawToast.error(context, res.message);
-                    }
-                  },
-          ),
-          IconButton(
-            icon: const Icon(Icons.share_rounded, color: Color(0xFF38BDF8), size: 20),
-            tooltip: 'Share Selected',
-            onPressed: _selectedPaths.isEmpty
-                ? null
-                : () => Share.shareXFiles(_selectedPaths.map((e) => XFile(e)).toList()),
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
-            tooltip: 'Delete Selected',
-            onPressed: _selectedPaths.isEmpty ? null : () => _deleteDocuments(_selectedPaths.toList()),
+          Flexible(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
+                    tooltip: 'Select All',
+                    onPressed: () => setState(() => _selectedPaths.addAll(scope.map((d) => d.filePath))),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.copy_rounded, color: _c.textSecondary, size: 20),
+                    tooltip: 'Copy Selected',
+                    onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: false),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.drive_file_move_outline, color: _c.textSecondary, size: 20),
+                    tooltip: 'Move Selected',
+                    onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: true),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.copy_all_rounded, color: _c.textSecondary, size: 20),
+                    tooltip: 'Duplicate Selected',
+                    onPressed: _selectedPaths.isEmpty ? null : () => _duplicateDocuments(_selectedPaths.toList()),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.star_rounded, color: Colors.amber, size: 20),
+                    tooltip: 'Pin Selected',
+                    onPressed: _selectedPaths.isEmpty
+                        ? null
+                        : () async {
+                            for (final d in selectedDocs) {
+                              await DocumentStateService.saveProgress(d.filePath, title: d.fileName, isPinned: true);
+                            }
+                            if (mounted) {
+                              setState(() {
+                                _selectMode = false;
+                                _selectedPaths.clear();
+                              });
+                            }
+                          },
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.folder_zip_outlined, color: Color(0xFFFB923C), size: 20),
+                    tooltip: 'Archive Selected as ZIP',
+                    onPressed: _selectedPaths.isEmpty
+                        ? null
+                        : () async {
+                            final outZip = p.join(
+                              PlatformPaths.defaultDownloadsHint(),
+                              'makaw_docs_${DateTime.now().millisecondsSinceEpoch}.zip',
+                            );
+                            final res = await ArchiveService.createZip(sourcePaths: _selectedPaths.toList(), outputZipPath: outZip);
+                            if (!mounted) return;
+                            setState(() {
+                              _selectMode = false;
+                              _selectedPaths.clear();
+                            });
+                            if (res.success) {
+                              MakawToast.success(context, 'ZIP saved: ${p.basename(outZip)}');
+                            } else {
+                              MakawToast.error(context, res.message);
+                            }
+                          },
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.share_rounded, color: Color(0xFF38BDF8), size: 20),
+                    tooltip: 'Share Selected',
+                    onPressed: _selectedPaths.isEmpty
+                        ? null
+                        : () => Share.shareXFiles(_selectedPaths.map((e) => XFile(e)).toList()),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
+                    tooltip: 'Delete Selected',
+                    onPressed: _selectedPaths.isEmpty ? null : () => _deleteDocuments(_selectedPaths.toList()),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -593,6 +637,14 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
               _sortItem(_DocSort.ext, 'File Format'),
             ],
           ),
+          IconButton(
+            icon: Icon(
+              _sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+              color: _c.textPrimary,
+            ),
+            tooltip: _sortAscending ? 'Sort Descending' : 'Sort Ascending',
+            onPressed: () => setState(() => _sortReversed = !_sortReversed),
+          ),
         ],
         IconButton(
           icon: Icon(Icons.delete_outline_rounded, color: _c.textPrimary),
@@ -657,6 +709,27 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             ),
           ),
           const SizedBox(width: 6),
+          Tooltip(
+            message: _sortAscending ? 'Sort Descending' : 'Sort Ascending',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(() => _sortReversed = !_sortReversed),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                decoration: BoxDecoration(
+                  color: _kCard,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _kBorder),
+                ),
+                child: Icon(
+                  _sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+                  color: _kAccent,
+                  size: 15,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
           InkWell(
             borderRadius: BorderRadius.circular(14),
             onTap: () => setState(() => _gridMode = !_gridMode),
@@ -690,7 +763,14 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         children: [
           Icon(active ? Icons.check_circle_rounded : Icons.circle_outlined, color: active ? _kAccent : _kMuted, size: 17),
           const SizedBox(width: 8),
-          Text(label, style: TextStyle(color: active ? _c.textPrimary : _c.textSecondary, fontSize: 13)),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: active ? _c.textPrimary : _c.textSecondary, fontSize: 13),
+            ),
+          ),
         ],
       ),
     );
@@ -1488,12 +1568,62 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   }
 
   Widget _buildFolderContents() {
-    final docs = _applyExtAndSort(_service.folders[_selectedFolder] ?? const []);
-    if (docs.isEmpty) return Center(child: Text('Folder is empty', style: TextStyle(color: _kMuted)));
-    return ListView.builder(
-      padding: const EdgeInsets.all(12),
-      itemCount: docs.length,
-      itemBuilder: (_, i) => _buildDocRow(docs[i]),
+    final folder = _selectedFolder!;
+    final docs = _applyExtAndSort(_service.folders[folder] ?? const []);
+    return Column(
+      children: [
+        _buildFolderBreadcrumb(folder),
+        Expanded(
+          child: docs.isEmpty
+              ? Center(child: Text('Folder is empty', style: TextStyle(color: _kMuted)))
+              : ListView.builder(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: docs.length,
+                  itemBuilder: (_, i) => _buildDocRow(docs[i]),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFolderBreadcrumb(String folderPath) {
+    final label = DocumentService.folderDisplayName(folderPath);
+    return Container(
+      height: 36,
+      width: double.infinity,
+      color: _c.surfaceAlt,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => setState(() => _selectedFolder = null),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.home_rounded, size: 15, color: _kAccent),
+                  const SizedBox(width: 4),
+                  Text(
+                    MakawBrand.documents,
+                    style: TextStyle(color: _c.textMuted, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, size: 15, color: _c.textSubtle),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: _c.textPrimary, fontSize: 12, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1586,6 +1716,9 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         case 'move':
           await _copyOrMoveDocuments([doc.filePath], move: true);
           break;
+        case 'duplicate':
+          await _duplicateDocuments([doc.filePath]);
+          break;
         case 'delete':
           await _deleteDocuments([doc.filePath]);
           break;
@@ -1642,6 +1775,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       PopupMenuItem(value: 'reveal', child: Text('Show in File Explorer', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'copy', child: Text('Copy to…', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'move', child: Text('Move to…', style: TextStyle(color: _c.textPrimary))),
+    PopupMenuItem(value: 'duplicate', child: Text('Duplicate', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'share', child: Text('Share File', style: TextStyle(color: _c.textPrimary))),
     const PopupMenuItem(value: 'delete', child: Text('Delete / Move to Trash', style: TextStyle(color: Colors.redAccent))),
   ];

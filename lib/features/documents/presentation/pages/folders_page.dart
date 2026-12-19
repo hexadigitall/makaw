@@ -64,7 +64,8 @@ class _FoldersPageState extends State<FoldersPage> {
   int _searchTicket = 0;
 
   // Sort & Multi-select state
-  String _sortBy = 'name'; // name | name_desc | date | size | type
+  String _sortBy = 'name'; // name | date | size | type
+  bool _sortAscending = true;
   bool _selectMode = false;
   final Set<String> _selectedPaths = {};
 
@@ -249,20 +250,24 @@ class _FoldersPageState extends State<FoldersPage> {
   void _applySort(List<DeviceEntry> list) {
     list.sort((a, b) {
       if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
+      int cmp;
       switch (_sortBy) {
-        case 'name_desc':
-          return naturalCompare(b.name, a.name);
         case 'date':
-          return b.modified.compareTo(a.modified);
+          cmp = a.modified.compareTo(b.modified);
+          break;
         case 'size':
-          return b.size.compareTo(a.size);
+          cmp = a.size.compareTo(b.size);
+          break;
         case 'type':
-          final ec = a.ext.compareTo(b.ext);
-          return ec != 0 ? ec : naturalCompare(a.name, b.name);
+          cmp = a.ext.compareTo(b.ext);
+          if (cmp == 0) cmp = naturalCompare(a.name, b.name);
+          break;
         case 'name':
         default:
-          return naturalCompare(a.name, b.name);
+          cmp = naturalCompare(a.name, b.name);
+          break;
       }
+      return _sortAscending ? cmp : -cmp;
     });
   }
 
@@ -401,17 +406,33 @@ class _FoldersPageState extends State<FoldersPage> {
             tooltip: 'Sort',
             onSelected: (v) {
               setState(() {
-                _sortBy = v;
+                if (_sortBy != v) {
+                  _sortBy = v;
+                  _sortAscending = v == 'name' || v == 'type';
+                }
                 _applySort(_entries);
               });
             },
             itemBuilder: (_) => [
-              _sortOption('name', 'Name (A-Z)'),
-              _sortOption('name_desc', 'Name (Z-A)'),
-              _sortOption('date', 'Newest Modified'),
-              _sortOption('size', 'Largest Size'),
+              _sortOption('name', 'Name'),
+              _sortOption('date', 'Date Modified'),
+              _sortOption('size', 'Size'),
               _sortOption('type', 'File Type'),
             ],
+          ),
+          IconButton(
+            icon: Icon(
+              _sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+              color: _c.textSecondary,
+              size: 22,
+            ),
+            tooltip: _sortAscending ? 'Sort Descending' : 'Sort Ascending',
+            onPressed: () {
+              setState(() {
+                _sortAscending = !_sortAscending;
+                _applySort(_entries);
+              });
+            },
           ),
         ],
         IconButton(
@@ -450,7 +471,14 @@ class _FoldersPageState extends State<FoldersPage> {
             color: selected ? _kAccent : _c.textSubtle,
           ),
           const SizedBox(width: 8),
-          Text(label, style: TextStyle(color: selected ? _kAccent : _c.textPrimary, fontSize: 13)),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: selected ? _kAccent : _c.textPrimary, fontSize: 13),
+            ),
+          ),
         ],
       ),
     );
@@ -591,6 +619,12 @@ class _FoldersPageState extends State<FoldersPage> {
             onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMovePaths(_selectedPaths.toList(), move: false),
           ),
           IconButton(
+            icon: const Icon(Icons.copy_all_rounded, color: Colors.cyanAccent, size: 19),
+            tooltip: 'Duplicate',
+            visualDensity: VisualDensity.compact,
+            onPressed: _selectedPaths.isEmpty ? null : () => _duplicatePaths(_selectedPaths.toList()),
+          ),
+          IconButton(
             icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 21),
             tooltip: 'Delete',
             visualDensity: VisualDensity.compact,
@@ -613,11 +647,14 @@ class _FoldersPageState extends State<FoldersPage> {
                 } else {
                   Share.shareXFiles(files);
                 }
+              } else if (v == 'duplicate' && _selectedPaths.isNotEmpty) {
+                _duplicatePaths(_selectedPaths.toList());
               }
             },
             itemBuilder: (_) => [
               PopupMenuItem(value: 'select_all', child: Text('Select All', style: TextStyle(color: _c.textPrimary))),
               if (_selectedPaths.isNotEmpty) ...[
+                PopupMenuItem(value: 'duplicate', child: Text('Duplicate', style: TextStyle(color: _c.textPrimary))),
                 PopupMenuItem(value: 'zip', child: Text('Compress to .zip', style: TextStyle(color: _c.textPrimary))),
                 PopupMenuItem(value: 'share', child: Text('Share files', style: TextStyle(color: _c.textPrimary))),
               ],
@@ -1089,6 +1126,7 @@ class _FoldersPageState extends State<FoldersPage> {
                     else if (v == 'extract_here') _extractArchive(e.path, createSubfolder: false);
                     else if (v == 'copy') _copyOrMovePaths([e.path], move: false);
                     else if (v == 'move') _copyOrMovePaths([e.path], move: true);
+                    else if (v == 'duplicate') _duplicatePaths([e.path]);
                     else if (v == 'zip') _compressDialog([e.path]);
                     else if (v == 'targz') _compressDialog([e.path], format: 'tar.gz');
                     else if (v == 'rename') _renameDialog(e);
@@ -1104,6 +1142,7 @@ class _FoldersPageState extends State<FoldersPage> {
                     ],
                     PopupMenuItem(value: 'copy', child: Text('Copy to…', style: TextStyle(color: _c.textPrimary))),
                     PopupMenuItem(value: 'move', child: Text('Move to…', style: TextStyle(color: _c.textPrimary))),
+                    PopupMenuItem(value: 'duplicate', child: Text('Duplicate', style: TextStyle(color: Colors.cyanAccent))),
                     PopupMenuItem(value: 'zip', child: Text('Compress (.zip)', style: TextStyle(color: _c.accent))),
                     PopupMenuItem(value: 'targz', child: Text('Compress (.tar.gz)', style: TextStyle(color: _c.textPrimary))),
                     PopupMenuItem(value: 'rename', child: Text('Rename', style: TextStyle(color: _c.textPrimary))),
@@ -1445,6 +1484,19 @@ class _FoldersPageState extends State<FoldersPage> {
         _toast('Rename failed: $e');
       }
     }
+  }
+
+  Future<void> _duplicatePaths(List<String> paths) async {
+    if (paths.isEmpty) return;
+    final res = await FileActionService.duplicateItems(paths);
+    if (!mounted) return;
+    setState(() {
+      _selectMode = false;
+      _selectedPaths.clear();
+    });
+    if (!_isHome) _load(_currentPath);
+    if (_searchMode) _triggerSearch(_searchCtrl.text);
+    _toast(res.summaryMessage);
   }
 
   Future<void> _copyOrMovePaths(List<String> paths, {required bool move}) async {

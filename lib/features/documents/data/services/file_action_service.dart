@@ -86,6 +86,47 @@ class FileActionService {
     return FileBatchResult(action: FileActionKind.copy, results: results);
   }
 
+  /// Creates a collision-safe in-place copy of each source item.
+  ///
+  /// Files duplicate into their own parent folder; directories copy
+  /// recursively beside the original. Existing names are never overwritten.
+  static Future<FileBatchResult> duplicateItems(List<String> sources) async {
+    final results = <FileActionItemResult>[];
+    for (final sourcePath in sources) {
+      final isDir = Directory(sourcePath).existsSync();
+      final isFile = !isDir && File(sourcePath).existsSync();
+      if (!isDir && !isFile) {
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          success: false,
+          error: 'Source item not found',
+        ));
+        continue;
+      }
+      final parentDir = p.dirname(sourcePath);
+      final destPath = resolveNonCollidingPath(parentDir, p.basename(sourcePath));
+      try {
+        if (isDir) {
+          await _copyDirectoryRecursive(Directory(sourcePath), Directory(destPath));
+        } else {
+          await File(sourcePath).copy(destPath);
+        }
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          destinationPath: destPath,
+          success: true,
+        ));
+      } catch (e) {
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          success: false,
+          error: '$e',
+        ));
+      }
+    }
+    return FileBatchResult(action: FileActionKind.duplicate, results: results);
+  }
+
   static Future<FileBatchResult> moveItems(
     List<String> sources,
     String destinationDir,

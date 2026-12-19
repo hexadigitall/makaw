@@ -4,6 +4,7 @@ enum FileActionKind {
   restoreFromTrash('Restored from Trash'),
   deletePermanently('Permanently deleted'),
   copy('Copied'),
+  duplicate('Duplicated'),
   move('Moved'),
   rename('Renamed');
 
