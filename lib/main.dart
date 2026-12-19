@@ -1104,6 +1104,13 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   DateTime? _lastPasswordPromptAt;
   bool _passwordPromptOpen = false;
   ({String host, String url, List<PasswordEntry> entries})? _autofillOffer;
+  // Chrome-style save/update bar. Typed credentials live only in this
+  // in-memory offer (never persisted until the user taps Save) and expire.
+  ({String host, String url, String username, String password, SaveLoginOfferKind kind})?
+      _saveLoginOffer;
+  Timer? _saveLoginOfferTimer;
+  String? _lastLoginSubmitHost;
+  DateTime? _lastLoginSubmitAt;
 
   bool _desktopSite = false;
   final TextEditingController _findController = TextEditingController();
@@ -1467,10 +1474,10 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Do NOT save on `inactive`: Windows fires it during startup, before the
     // saved screen has been restored, which would overwrite it with defaults.
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
-      passwordService.lockOnBackground();
-    }
+    // Passwords session intentionally survives backgrounding (Chrome keeps
+    // autofill available while the browser process lives; entries remain
+    // Keystore-encrypted at rest). The PV3 privacy gate still locks on
+    // background via its own observer. Explicit lock() applies on detach.
     if (state == AppLifecycleState.paused) {
       _saveSession();
     }
@@ -1499,6 +1506,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     };
     WidgetsBinding.instance.addObserver(this);
     privacyGateService.start();
+    unawaited(_openPasswordSessionIfNoPin());
     _urlController = TextEditingController();
     _searchController = TextEditingController();
     _urlController.addListener(_onUrlChanged);
@@ -2495,6 +2503,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     tab.title = url;
     tab.pushHistory(url);
     _autofillOffer = null;
+    _clearSaveLoginOffer();
     if (tab.id == _activeBrowserTabId && _viewMode == ViewMode.browsing) _syncUrlController();
     _scheduleSaveSession();
   }
@@ -2512,6 +2521,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
     _searchSuggestionsQuery = '';
     _suggestions = [];
     _autofillOffer = null;
+    _clearSaveLoginOffer();
     if (notify && mounted) {
       setState(() {});
     }
@@ -5783,17 +5793,22 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     final isIncognito = _isIncognitoActive;
     final eligible = PasswordFillPolicy.isEligibleHttpsOrigin(url);
     final host = PasswordFillPolicy.canonicalOriginHost(url);
-    final hasPin = await passwordService.hasPin();
     var neverSave = eligible ? await passwordService.isNeverSaveOrigin(url) : false;
-    var entries = (eligible && passwordService.isUnlocked)
-        ? await passwordService.getForVerifiedHttpsOrigin(url)
-        : <PasswordEntry>[];
+    var entries = <PasswordEntry>[];
+    if (eligible) {
+      try {
+        entries = await passwordService.getForVerifiedHttpsOrigin(url);
+      } catch (_) {
+        entries = const [];
+      }
+    }
 
     if (!mounted) return;
     final pinCtrl = TextEditingController();
     final userCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     var showSaveForm = false;
+    var showPinFallback = false;
     String? errorMsg;
 
     await showModalBottomSheet<void>(
@@ -5821,7 +5836,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            host != null ? 'Passwords for $host' : 'Origin Password Vault',
+                            host != null ? 'Passwords for $host' : 'Passwords',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
@@ -5834,7 +5849,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                               MaterialPageRoute<void>(builder: (_) => const PasswordsPage()),
                             );
                           },
-                          child: const Text('Vault'),
+                          child: const Text('Manage'),
                         ),
                       ],
                     ),
@@ -5845,34 +5860,38 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                         style: TextStyle(color: c.textMuted, fontSize: 13),
                       ),
                     ] else if (passwordService.isLocked) ...[
-                      if (!hasPin) ...[
-                        Text(
-                          'Set a Master PIN in Password Vault before storing or filling logins.',
-                          style: TextStyle(color: c.textMuted, fontSize: 13),
-                        ),
-                        const SizedBox(height: 10),
-                        FilledButton(
-                          onPressed: () {
-                            Navigator.of(ctx).pop();
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(builder: (_) => const PasswordsPage()),
-                            );
-                          },
-                          child: const Text('Open Password Vault'),
-                        ),
-                      ] else ...[
-                        Text(
-                          'Enter Master PIN to view saved credentials for $host.',
-                          style: TextStyle(color: c.textMuted, fontSize: 13),
-                        ),
-                        const SizedBox(height: 8),
+                      Text(
+                        'Unlock passwords to autofill on $host.',
+                        style: TextStyle(color: c.textMuted, fontSize: 13),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          if (!await _ensurePasswordSession()) {
+                            setSheetState(() => errorMsg = 'Unlock cancelled');
+                            return;
+                          }
+                          final loaded = await passwordService.getForVerifiedHttpsOrigin(url);
+                          setSheetState(() {
+                            errorMsg = null;
+                            entries = loaded;
+                          });
+                        },
+                        icon: const Icon(Icons.fingerprint_rounded),
+                        label: const Text('Unlock with fingerprint'),
+                      ),
+                      TextButton(
+                        onPressed: () => setSheetState(() => showPinFallback = !showPinFallback),
+                        child: const Text('Use PIN instead'),
+                      ),
+                      if (showPinFallback) ...[
                         TextField(
                           controller: pinCtrl,
                           obscureText: true,
                           keyboardType: TextInputType.number,
                           style: TextStyle(color: c.textPrimary),
                           decoration: InputDecoration(
-                            labelText: 'Master PIN',
+                            labelText: 'PIN',
                             errorText: errorMsg,
                             border: const OutlineInputBorder(),
                           ),
@@ -6049,12 +6068,41 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     passCtrl.dispose();
   }
 
-  /// Shows saved credentials (or an unlock prompt) when the user focuses a
-  /// login field on a verified HTTPS page. Username-only focus only prompts
-  /// when the vault is already unlocked with matching entries; password-field
-  /// focus may prompt for unlock. The per-host throttle is short and is only
-  /// recorded when a sheet is actually shown, so dismissing the sheet does not
-  /// suppress the next deliberate tap for minutes. Never runs in Incognito.
+  /// Opens the passwords session without ever showing a modal: already open
+  /// -> true; no app PIN configured -> silent open (device lock guards the
+  /// Keystore-encrypted store); PIN configured -> one system
+  /// biometric/device-credential prompt. Never used for the PV3 gate.
+  Future<bool> _ensurePasswordSession() async {
+    if (passwordService.isUnlocked) return true;
+    try {
+      if (!await passwordService.hasPin()) {
+        await passwordService.openSession();
+        return true;
+      }
+    } catch (_) {
+      return false;
+    }
+    final ok = await privacyGateService.authenticateWithDevice(
+      reason: 'Unlock passwords to autofill',
+    );
+    if (!ok) return false;
+    await passwordService.openSession();
+    return true;
+  }
+
+  Future<void> _openPasswordSessionIfNoPin() async {
+    try {
+      if (passwordService.isUnlocked) return;
+      if (!await passwordService.hasPin()) {
+        await passwordService.openSession();
+      }
+    } catch (_) {}
+  }
+
+  /// Shows the non-modal autofill chip when the user focuses a login field
+  /// on a verified HTTPS page. Locked-with-PIN shows an "Unlock" chip whose
+  /// tap runs the system fingerprint prompt — a modal sheet is never pushed
+  /// over typing. Never runs in Incognito.
   Future<void> _maybePromptPasswordAutofill(
     String url, {
     bool fromPasswordField = true,
@@ -6071,32 +6119,205 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     }
     _passwordPromptOpen = true;
     try {
-      if (!await passwordService.hasPin()) return;
+      List<PasswordEntry> entries = const [];
+      var locked = false;
       if (passwordService.isUnlocked) {
-        final entries = await passwordService.getForVerifiedHttpsOrigin(url);
-        if (entries.isEmpty) return;
-        if (!mounted) return;
-        _lastPasswordPromptHost = host;
-        _lastPasswordPromptAt = now;
-        // Unlocked vault: surface a one-tap fill chip over the page instead of
-        // interrupting typing with a modal sheet.
-        setState(() {
-          _autofillOffer = (host: host, url: url, entries: entries);
-        });
-        return;
-      } else if (!fromPasswordField) {
-        // Do not interrupt username typing with an unlock sheet; the password
-        // field (or the explicit menu) remains the unlock trigger.
-        return;
+        entries = await passwordService.getForVerifiedHttpsOrigin(url);
+      } else if (!await passwordService.hasPin()) {
+        await passwordService.openSession();
+        entries = await passwordService.getForVerifiedHttpsOrigin(url);
+      } else {
+        // PIN configured and locked: offer unlock via chip, never a sheet.
+        locked = true;
       }
       if (!mounted) return;
+      if (!locked && entries.isEmpty) return;
       _lastPasswordPromptHost = host;
       _lastPasswordPromptAt = now;
-      await _showOriginPasswordSheet(originUrl: url);
+      setState(() {
+        _autofillOffer = (host: host, url: url, entries: entries);
+      });
     } catch (_) {
     } finally {
       _passwordPromptOpen = false;
     }
+  }
+
+  /// Chip tap for the locked state: system fingerprint/device prompt, then
+  /// the same chip re-renders with the tappable saved pairs.
+  Future<void> _unlockPasswordsThenOffer() async {
+    final offer = _autofillOffer;
+    if (offer == null || _passwordPromptOpen) return;
+    _passwordPromptOpen = true;
+    try {
+      if (!await _ensurePasswordSession()) {
+        _showToast('Unlock cancelled');
+        return;
+      }
+      final entries =
+          await passwordService.getForVerifiedHttpsOrigin(offer.url);
+      if (!mounted) return;
+      if (entries.isEmpty) {
+        setState(() => _autofillOffer = null);
+        _showToast('No saved login for ${offer.host}');
+        return;
+      }
+      setState(() {
+        _autofillOffer = (host: offer.host, url: offer.url, entries: entries);
+      });
+    } catch (_) {
+    } finally {
+      _passwordPromptOpen = false;
+    }
+  }
+
+  void _clearSaveLoginOffer() {
+    _saveLoginOfferTimer?.cancel();
+    _saveLoginOfferTimer = null;
+    _saveLoginOffer = null;
+  }
+
+  /// Chrome-style save/update offer after a login form submit. The typed
+  /// pair is read once from the submitted page, kept only in memory, and
+  /// persisted solely when the user taps Save/Update on the non-modal bar.
+  Future<void> _maybeOfferSaveLogin(
+    String url,
+    InAppWebViewController ctrl,
+  ) async {
+    if (!mounted || _isIncognitoActive) return;
+    if (!PasswordFillPolicy.isEligibleHttpsOrigin(url)) return;
+    final host = PasswordFillPolicy.canonicalOriginHost(url);
+    if (host == null || host.isEmpty) return;
+    final now = DateTime.now();
+    if (_lastLoginSubmitHost == host &&
+        _lastLoginSubmitAt != null &&
+        now.difference(_lastLoginSubmitAt!) < const Duration(seconds: 5)) {
+      return;
+    }
+    _lastLoginSubmitHost = host;
+    _lastLoginSubmitAt = now;
+    try {
+      if (await passwordService.isNeverSaveOrigin(url)) return;
+      final result = await ctrl.evaluateJavascript(
+        source: PasswordFillPolicy.buildReadCurrentLoginScript(),
+      );
+      final map = _asStringMap(result);
+      final username = map?['username']?.toString().trim() ?? '';
+      final password = map?['password']?.toString() ?? '';
+      if (username.isEmpty || password.isEmpty) return;
+      String? savedForUser;
+      if (passwordService.isUnlocked) {
+        final entries = await passwordService.getForVerifiedHttpsOrigin(url);
+        for (final e in entries) {
+          if (e.username != username) continue;
+          if (savedForUser == null ||
+              PasswordFillPolicy.matchesExactOrigin(
+                entryUrl: e.url,
+                entryDomain: e.domain,
+                pageUrl: url,
+              )) {
+            savedForUser = e.password;
+          }
+        }
+      }
+      final kind = PasswordFillPolicy.decideSaveOffer(
+        neverSave: false,
+        username: username,
+        password: password,
+        savedPasswordForUsername: savedForUser,
+      );
+      if (kind == SaveLoginOfferKind.none) return;
+      if (!mounted) return;
+      _clearSaveLoginOffer();
+      setState(() {
+        _saveLoginOffer = (
+          host: host,
+          url: url,
+          username: username,
+          password: password,
+          kind: kind,
+        );
+      });
+      _saveLoginOfferTimer = Timer(const Duration(seconds: 60), () {
+        if (mounted) setState(() => _saveLoginOffer = null);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveLoginFromOffer() async {
+    final offer = _saveLoginOffer;
+    if (offer == null) return;
+    if (!await _ensurePasswordSession()) {
+      _showToast('Unlock cancelled');
+      return;
+    }
+    try {
+      await passwordService.save(offer.url, offer.username, offer.password);
+      if (!mounted) return;
+      setState(_clearSaveLoginOffer);
+      _showToast(
+        offer.kind == SaveLoginOfferKind.update
+            ? 'Password updated for ${offer.host}'
+            : 'Login saved for ${offer.host}',
+      );
+    } catch (_) {
+      _showToast('Could not save login');
+    }
+  }
+
+  Widget _buildSaveLoginBar(
+    ({String host, String url, String username, String password, SaveLoginOfferKind kind})
+        offer,
+  ) {
+    final c = MakawColors.of(context);
+    final isUpdate = offer.kind == SaveLoginOfferKind.update;
+    return Material(
+      elevation: 6,
+      color: c.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        child: Row(
+          children: [
+            Icon(Icons.key_rounded, color: c.accent, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isUpdate
+                    ? 'Update saved password for ${offer.host}?'
+                    : 'Save login for ${offer.host}?',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: c.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: _saveLoginFromOffer,
+              child: Text(isUpdate ? 'Update' : 'Save'),
+            ),
+            TextButton(
+              onPressed: () async {
+                await passwordService.addNeverSaveOrigin(offer.url);
+                if (!mounted) return;
+                setState(_clearSaveLoginOffer);
+                _showToast('Never save for ${offer.host}');
+              },
+              child: const Text('Never'),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.close_rounded, size: 18, color: c.textMuted),
+              tooltip: 'Dismiss save suggestion',
+              onPressed: () => setState(_clearSaveLoginOffer),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _fillSavedLogin(PasswordEntry entry) async {
@@ -6148,6 +6369,17 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                  if (offer.entries.isEmpty)
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      avatar: const Icon(Icons.fingerprint_rounded, size: 16),
+                      label: const Text(
+                        'Unlock to fill',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      onPressed: _unlockPasswordsThenOffer,
+                    ),
                   for (final entry in offer.entries)
                     ActionChip(
                       visualDensity: VisualDensity.compact,
@@ -6503,6 +6735,18 @@ TappableIcon(
               left: 12,
               right: 12,
               child: _buildAutofillOfferChip(_autofillOffer!),
+            ),
+          if (_saveLoginOffer != null &&
+              _viewMode == ViewMode.browsing &&
+              !_isIncognitoActive &&
+              !_isFullscreen &&
+              PasswordFillPolicy.canonicalOriginHost(_activeTab.url) ==
+                  _saveLoginOffer!.host)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 12,
+              child: _buildSaveLoginBar(_saveLoginOffer!),
             ),
         ],
       ),
@@ -8522,6 +8766,30 @@ TappableIcon(
               );
             },
           );
+          ctrl.addJavaScriptHandler(
+            handlerName: 'MakawLoginSubmitted',
+            callback: (args) async {
+              if (!inFront()) return;
+              final data = args.isNotEmpty && args[0] is Map
+                  ? Map<String, dynamic>.from(args[0] as Map)
+                  : <String, dynamic>{};
+              final reportedUrl = data['url']?.toString() ?? '';
+              if (reportedUrl.isEmpty ||
+                  !PasswordFillPolicy.isEligibleHttpsOrigin(reportedUrl)) {
+                return;
+              }
+              try {
+                final topUrl =
+                    (await ctrl.getUrl())?.toString() ?? tab.url;
+                if (!PasswordFillPolicy.hostsRelated(topUrl, reportedUrl)) {
+                  return;
+                }
+              } catch (_) {
+                return;
+              }
+              unawaited(_maybeOfferSaveLogin(reportedUrl, ctrl));
+            },
+          );
         }
         ctrl.addJavaScriptHandler(handlerName: 'popUnderDetected', callback: (args) {
           if (!inFront()) return;
@@ -9113,13 +9381,20 @@ TappableIcon(
         .catchError((_) {});
   }
 
-  /// Installs a passive password-field focus observer. It sends no credential
-  /// data; the host re-checks the active HTTPS origin before prompting.
+  /// Installs the passive password-field focus observer and the login
+  /// submit observer. Neither sends credential values; the host re-checks
+  /// the active HTTPS origin before prompting or offering to save.
   void _injectPasswordFocusObserver(InAppWebViewController c) {
     c
         .evaluateJavascript(source: _checkedScript(
           'password-focus',
           PasswordFillPolicy.buildPasswordFocusObserverScript(),
+        ))
+        .catchError((_) {});
+    c
+        .evaluateJavascript(source: _checkedScript(
+          'login-submit',
+          PasswordFillPolicy.buildLoginSubmitObserverScript(),
         ))
         .catchError((_) {});
   }

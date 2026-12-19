@@ -47,7 +47,12 @@ List<_SubtitleEntry> _parseSrt(String data, {String? filePath}) =>
 class _ThumbnailView extends StatelessWidget {
   final String filePath;
   final Map<String, String> thumbCache;
-  const _ThumbnailView({required this.filePath, required this.thumbCache});
+  final IconData fallbackIcon;
+  const _ThumbnailView({
+    required this.filePath,
+    required this.thumbCache,
+    this.fallbackIcon = Icons.videocam,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +61,7 @@ class _ThumbnailView extends StatelessWidget {
       isVideo: true,
       fallbackColor: const Color(0xFF1A202C),
       iconColor: const Color(0xFF818CF8),
-      fallbackIcon: Icons.videocam,
+      fallbackIcon: fallbackIcon,
     );
   }
 }
@@ -156,6 +161,8 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   int _nextEpCountdown = 0;
   int? _pendingNextIndex;
   String _pendingNextTitle = '';
+  String? _titleCachePath;
+  String? _titleCacheValue;
   int? _seriesIntroSkipMs;
 
   // Resume/watch-progress persistence
@@ -256,6 +263,10 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       setState(() => _initialized = true);
       return;
     }
+    // Label every external surface with THIS track immediately; waiting
+    // for initialize() leaves the previous video's title on the dock and
+    // in the shade notification while this one loads.
+    _publishActiveVideoIdentity(isPlaying: false);
     final controller = _controller!;
     controller.initialize().then((_) {
       // A rapid track switch may have superseded this init; applying its
@@ -272,17 +283,7 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
       _restoreSeriesPreferences();
       controller.play();
       _setKeepScreenOn(true);
-      final cur = _currentFile();
-      if (cur != null && cur.isNotEmpty) {
-        _resumeService.setActiveVideo(
-          path: cur,
-          title: _currentTitle(),
-          isPlaying: true,
-          onToggle: () {
-            if (mounted) _togglePlay();
-          },
-        );
-      }
+      _publishActiveVideoIdentity(isPlaying: true);
       setState(() => _initialized = true);
       _startAutoHide();
       _loadSubtitlesForFile();
@@ -412,9 +413,52 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
   String _currentTitle() {
     final path = _currentFile();
     if (path != null && path.isNotEmpty) {
+      if (_titleCachePath != path) {
+        _titleCachePath = path;
+        _titleCacheValue = _cleanTitleForPath(path);
+      }
+      final cleaned = _titleCacheValue;
+      if (cleaned != null && cleaned.isNotEmpty) return cleaned;
       return path.split(RegExp(r'[/\\]')).last;
     }
     return widget.title;
+  }
+
+  /// Library-cleaned display title for [path] (e.g. "Cupertino · S01E01")
+  /// so the player chrome, dock, and notification match the tile the user
+  /// tapped instead of the raw release filename.
+  String? _cleanTitleForPath(String path) {
+    try {
+      for (final v in _resumeService.allVideos) {
+        if (v.filePath != path) continue;
+        final dur = _resumeService.videoDuration(path);
+        return VideoTitleParser.parse(
+          v,
+          durationMs: dur > 0 ? dur : null,
+          categoryOverride: _resumeService.categoryOverrides[path],
+          seriesOverride: _resumeService.seriesOverrides[path],
+        ).displayTitle;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Publishes the now-playing identity (dock banner + system media
+  /// notification) for the current track. Called the moment a controller
+  /// exists — not after initialize() completes — so external surfaces
+  /// never keep showing the previous video's label while the new one loads.
+  void _publishActiveVideoIdentity({required bool isPlaying}) {
+    if (widget.attachmentUri != null) return;
+    final cur = _currentFile();
+    if (cur == null || cur.isEmpty) return;
+    _resumeService.setActiveVideo(
+      path: cur,
+      title: _currentTitle(),
+      isPlaying: isPlaying,
+      onToggle: () {
+        if (mounted) _togglePlay();
+      },
+    );
   }
 
   Future<void> _handleVideoChannelCall(MethodCall call) async {
@@ -1907,11 +1951,29 @@ class _DirectVideoPlayerState extends State<DirectVideoPlayer> {
                 itemCount: list.length,
                 itemBuilder: (_, idx) {
                   final p = list[idx];
-                  final name = p.split('\\').last.split('/').last;
+                  final name = _cleanTitleForPath(p) ??
+                      p.split('\\').last.split('/').last;
                   final active = idx == _currentIndex;
+                  final isLocalFile = !p.startsWith('http://') &&
+                      !p.startsWith('https://');
                   return ListTile(
                     dense: true,
-                    leading: Icon(active ? Icons.play_circle_filled_rounded : Icons.movie_outlined, color: active ? const Color(0xFF818CF8) : Colors.white54),
+                    leading: isLocalFile
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: SizedBox(
+                              width: 52,
+                              height: 36,
+                              child: _ThumbnailView(
+                                filePath: p,
+                                thumbCache: const {},
+                                fallbackIcon: active
+                                    ? Icons.play_circle_filled_rounded
+                                    : Icons.movie_outlined,
+                              ),
+                            ),
+                          )
+                        : Icon(active ? Icons.play_circle_filled_rounded : Icons.movie_outlined, color: active ? const Color(0xFF818CF8) : Colors.white54),
                     title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: active ? const Color(0xFFA5B4FC) : Colors.white, fontWeight: active ? FontWeight.w700 : FontWeight.w400)),
                     onTap: () {
                       Navigator.pop(ctx);
@@ -3638,6 +3700,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   List<String>? _customPlayQueue;
   final Map<String, String> _thumbCache = {};
   final Map<String, VideoSeriesSummary?> _seriesSummaryCache = {};
+  final Map<String, String?> _folderPosterCache = {};
 
   void _toggleSelectVideo(VideoFileInfo v) {
     setState(() {
@@ -4745,6 +4808,91 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     }
   }
 
+  /// Sidecar poster (poster/folder/cover/backdrop image) sitting next to
+  /// the folder's episodes, probed once per folder id. Private folders
+  /// never resolve art.
+  String? _posterFileForFolder(VideoVirtualFolder f) {
+    if (f.kind == VideoFolderKind.privateFolder) return null;
+    return _folderPosterCache.putIfAbsent(f.id, () {
+      final cover = f.coverVideo;
+      if (cover == null) return null;
+      final dirPath = p.dirname(cover.filePath);
+      try {
+        final dir = Directory(dirPath);
+        if (!dir.existsSync()) return null;
+        final names = dir
+            .listSync(followLinks: false)
+            .whereType<File>()
+            .map((e) => p.basename(e.path));
+        final picked = VideoLibraryOrganizer.pickFolderPosterFile(names);
+        return picked == null ? null : p.join(dirPath, picked);
+      } catch (_) {
+        return null;
+      }
+    });
+  }
+
+  /// Folder tile leading art: sidecar poster first, then the cover
+  /// episode's extracted frame, then the themed icon badge. Series and
+  /// Movies folders get art; Private/Other/storage folders keep badges.
+  Widget _buildFolderLeading(
+    VideoVirtualFolder f,
+    Color badgeColor,
+    IconData icon,
+  ) {
+    final fallback = Container(
+      width: 52,
+      height: 44,
+      decoration: BoxDecoration(
+        color: badgeColor.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: badgeColor.withValues(alpha: 0.45)),
+      ),
+      child: Icon(icon, color: badgeColor, size: 24),
+    );
+    if (f.kind != VideoFolderKind.series &&
+        f.kind != VideoFolderKind.movies) {
+      return fallback;
+    }
+    final cover = f.coverVideo;
+    if (cover == null) return fallback;
+    final framed = ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(width: 52, height: 44, child: _folderCoverChild(f, fallback)),
+    );
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: badgeColor.withValues(alpha: 0.45)),
+      ),
+      child: framed,
+    );
+  }
+
+  Widget _folderCoverChild(VideoVirtualFolder f, Widget fallback) {
+    final poster = _posterFileForFolder(f);
+    if (poster != null) {
+      return Image.file(
+        File(poster),
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => _folderCoverThumb(f, fallback),
+      );
+    }
+    return _folderCoverThumb(f, fallback);
+  }
+
+  Widget _folderCoverThumb(VideoVirtualFolder f, Widget fallback) {
+    final cover = f.coverVideo;
+    if (cover == null) return fallback;
+    return _ThumbnailView(
+      filePath: cover.filePath,
+      thumbCache: _thumbCache,
+      fallbackIcon: f.kind == VideoFolderKind.series
+          ? Icons.tv_rounded
+          : Icons.movie_creation_outlined,
+    );
+  }
+
   Widget _buildVirtualFolderList(List<VideoVirtualFolder> folders) {
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -4790,16 +4938,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
             clipBehavior: Clip.antiAlias,
             child: ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            leading: Container(
-              width: 52,
-              height: 44,
-              decoration: BoxDecoration(
-                color: badgeColor.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: badgeColor.withValues(alpha: 0.45)),
-              ),
-              child: Icon(icon, color: badgeColor, size: 24),
-            ),
+            leading: _buildFolderLeading(f, badgeColor, icon),
             title: Row(
               children: [
                 Expanded(

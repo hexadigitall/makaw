@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../application/password_fill_policy.dart';
@@ -137,16 +138,72 @@ class PasswordService {
     }
   }
 
+  /// Stored PIN format `v2:<saltHex>:<sha256hex(salt + pin)>`. Values without
+  /// the prefix are legacy plaintext PINs written by earlier builds; they
+  /// still verify and are migrated to the hashed form on first success.
+  static const _pinHashPrefix = 'v2:';
+
+  Future<String?> _readStoredPin() => _storage.read(key: pinStorageKey);
+
+  Future<void> _writePin(String pin) async {
+    final salt = List<int>.generate(16, (_) => _random.nextInt(256));
+    final saltHex =
+        salt.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final digest = sha256.convert(_pinDigestInput(salt, pin.trim()));
+    await _storage.write(
+      key: pinStorageKey,
+      value: '$_pinHashPrefix$saltHex:${digest.toString()}',
+    );
+  }
+
+  static List<int> _pinDigestInput(List<int> salt, String pin) =>
+      [...salt, ...utf8.encode(pin)];
+
+  bool _pinMatches(String stored, String pin) {
+    final cleaned = pin.trim();
+    if (stored.startsWith(_pinHashPrefix)) {
+      final parts = stored.split(':');
+      if (parts.length != 3) return false;
+      final saltHex = parts[1];
+      if (saltHex.length.isOdd) return false;
+      final salt = <int>[];
+      for (var i = 0; i < saltHex.length; i += 2) {
+        final byte = int.tryParse(saltHex.substring(i, i + 2), radix: 16);
+        if (byte == null) return false;
+        salt.add(byte);
+      }
+      final expected = sha256.convert(_pinDigestInput(salt, cleaned)).toString();
+      return _constantTimeEquals(expected, parts[2]);
+    }
+    // Legacy plaintext PIN written by earlier builds.
+    return _constantTimeEquals(cleaned, stored);
+  }
+
   Future<bool> changePin(String currentPin, String newPin) {
     final cleanedNew = newPin.trim();
     if (cleanedNew.length < 4) {
       throw ArgumentError('PIN must be at least 4 characters.');
     }
     return _enqueue(() async {
-      final stored = await _storage.read(key: pinStorageKey);
+      final stored = await _readStoredPin();
       if (stored == null || stored.isEmpty) return false;
-      if (!_constantTimeEquals(currentPin.trim(), stored)) return false;
-      await _storage.write(key: pinStorageKey, value: cleanedNew);
+      if (!_pinMatches(stored, currentPin)) return false;
+      await _writePin(cleanedNew);
+      _unlocked = true;
+      if (!_loaded) await _loadAll();
+      _notifyLockListeners();
+      return true;
+    });
+  }
+
+  /// Removes the optional app PIN after verifying [currentPin]. The session
+  /// stays open; afterwards passwords unlock with the device lock alone.
+  Future<bool> removePin(String currentPin) {
+    return _enqueue(() async {
+      final stored = await _readStoredPin();
+      if (stored == null || stored.isEmpty) return false;
+      if (!_pinMatches(stored, currentPin)) return false;
+      await _storage.delete(key: pinStorageKey);
       _unlocked = true;
       if (!_loaded) await _loadAll();
       _notifyLockListeners();
@@ -155,7 +212,7 @@ class PasswordService {
   }
 
   Future<bool> hasPin() async {
-    final pin = await _storage.read(key: pinStorageKey);
+    final pin = await _readStoredPin();
     return pin != null && pin.isNotEmpty;
   }
 
@@ -165,11 +222,11 @@ class PasswordService {
       if (cleaned.length < 4) {
         throw ArgumentError('PIN must be at least 4 characters.');
       }
-      final existing = await _storage.read(key: pinStorageKey);
+      final existing = await _readStoredPin();
       if (existing != null && existing.isNotEmpty) {
-        throw StateError('A master PIN is already set.');
+        throw StateError('An app PIN is already set.');
       }
-      await _storage.write(key: pinStorageKey, value: cleaned);
+      await _writePin(cleaned);
       _unlocked = true;
       if (!_loaded) await _loadAll();
       _notifyLockListeners();
@@ -178,18 +235,34 @@ class PasswordService {
 
   Future<bool> unlockWithPin(String pin) {
     return _enqueue(() async {
-      final stored = await _storage.read(key: pinStorageKey);
+      final stored = await _readStoredPin();
       if (stored == null || stored.isEmpty) {
         _unlocked = false;
         return false;
       }
-      if (!_constantTimeEquals(pin.trim(), stored)) {
+      if (!_pinMatches(stored, pin)) {
         return false;
+      }
+      // Transparent migration of legacy plaintext PINs to the hashed form.
+      if (!stored.startsWith(_pinHashPrefix)) {
+        await _writePin(pin);
       }
       _unlocked = true;
       if (!_loaded) await _loadAll();
       _notifyLockListeners();
       return true;
+    });
+  }
+
+  /// Opens an in-memory session without a PIN check. Callers must have
+  /// authenticated first (biometric/device credential) or confirmed that no
+  /// PIN is configured. Entries stay encrypted at rest in secure storage;
+  /// this only flips the session flag, like Chrome after device unlock.
+  Future<void> openSession() {
+    return _enqueue(() async {
+      _unlocked = true;
+      if (!_loaded) await _loadAll();
+      _notifyLockListeners();
     });
   }
 
@@ -215,13 +288,26 @@ class PasswordService {
   /// Returns credentials for [pageUrl]'s verified HTTPS site. Exact-host
   /// matches come first, followed by same-registrable-domain matches (the
   /// picker labels the saved host so the user can see the relationship).
+  ///
+  /// Chrome-shaped session rule: with no app PIN configured the session
+  /// opens silently (entries are Keystore-encrypted at rest and the device
+  /// lock guards the phone). With a PIN configured and the session locked,
+  /// this throws [PasswordVaultLockedException] until the caller
+  /// authenticates (biometric/device credential or PIN) and opens a session.
   Future<List<PasswordEntry>> getForVerifiedHttpsOrigin(String pageUrl) async {
-    _requireUnlocked();
     if (!PasswordFillPolicy.isEligibleHttpsOrigin(pageUrl)) {
       return const [];
     }
     return _enqueue(() async {
-      _requireUnlocked();
+      if (!_unlocked) {
+        final stored = await _readStoredPin();
+        if (stored != null && stored.isNotEmpty) {
+          throw const PasswordVaultLockedException();
+        }
+        _unlocked = true;
+        if (!_loaded) await _loadAll();
+        _notifyLockListeners();
+      }
       if (!_loaded) await _loadAll();
       final matched = _cache
           .where((e) => PasswordFillPolicy.matchesVerifiedOrigin(

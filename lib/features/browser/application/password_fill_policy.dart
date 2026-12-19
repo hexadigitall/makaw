@@ -2,6 +2,8 @@ import 'dart:convert';
 
 /// Pure-Dart security policy for user-initiated, origin-bound credential fill
 /// and saving (`PV1`). Zero Flutter UI dependencies.
+enum SaveLoginOfferKind { none, save, update }
+
 class PasswordFillPolicy {
   PasswordFillPolicy._();
 
@@ -384,6 +386,119 @@ class PasswordFillPolicy {
       if (kind) notify(kind);
     } catch (_) {}
   }, 800);
+})();
+''';
+
+  /// Chrome-style save/update decision for a typed login pair.
+  /// [savedPasswordForUsername] is the stored password for the same host
+  /// and username, or `null` when no such entry exists.
+  static SaveLoginOfferKind decideSaveOffer({
+    required bool neverSave,
+    required String username,
+    required String password,
+    required String? savedPasswordForUsername,
+  }) {
+    if (neverSave || username.trim().isEmpty || password.isEmpty) {
+      return SaveLoginOfferKind.none;
+    }
+    if (savedPasswordForUsername == null) return SaveLoginOfferKind.save;
+    if (savedPasswordForUsername == password) return SaveLoginOfferKind.none;
+    return SaveLoginOfferKind.update;
+  }
+
+  /// Passive submit observer for the Chrome-style save bar. It reports only
+  /// that a form containing a non-empty password field was submitted; field
+  /// values never leave the page. The host reads the typed pair exactly
+  /// once, at submit time, and only offers to save it in memory.
+  static String buildLoginSubmitObserverScript() => '''
+(function () {
+  if (window.__makawLoginSubmitObserver) return;
+  window.__makawLoginSubmitObserver = true;
+  var lastNotify = 0;
+  var attachTimer = null;
+  function notify() {
+    try {
+      var now = Date.now();
+      if (now - lastNotify < 1500) return;
+      lastNotify = now;
+      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+        window.flutter_inappwebview.callHandler('MakawLoginSubmitted', {
+          url: window.location.href, ts: now
+        });
+      }
+    } catch (_) {}
+  }
+  function hasFilledPasswordField(root) {
+    try {
+      if (!root || !root.querySelectorAll) return false;
+      var fields = root.querySelectorAll('input');
+      for (var i = 0; i < fields.length; i++) {
+        var el = fields[i];
+        var t = ((el.type || '') + '').toLowerCase();
+        var ac = ((el.getAttribute && el.getAttribute('autocomplete')) || '').toLowerCase();
+        if (t === 'password' || ac.indexOf('current-password') >= 0) {
+          if (el.value && el.value.length > 0) return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+  function isSubmitControl(el) {
+    try {
+      if (!el || !el.closest) return false;
+      var control = el.closest('button, input[type="submit"], input[type="button"], [role="button"]');
+      if (!control) return false;
+      var t = ((control.getAttribute && control.getAttribute('type')) || '').toLowerCase();
+      if (t === 'button' && control.tagName && control.tagName.toLowerCase() === 'input') return false;
+      return true;
+    } catch (_) { return false; }
+  }
+  function onSubmit(e) {
+    var form = e && e.target ? e.target : null;
+    if (form && hasFilledPasswordField(form)) {
+      setTimeout(notify, 60);
+    }
+  }
+  function onClick(e) {
+    try {
+      var target = e ? e.target : null;
+      if (!target || !target.closest || !isSubmitControl(target)) return;
+      var form = target.closest('form');
+      if (form && hasFilledPasswordField(form)) {
+        setTimeout(notify, 60);
+      }
+    } catch (_) {}
+  }
+  function attachDocument(doc) {
+    try {
+      if (!doc || doc.__makawLoginSubmitAttached) return;
+      doc.__makawLoginSubmitAttached = true;
+      doc.addEventListener('submit', onSubmit, true);
+      doc.addEventListener('click', onClick, true);
+    } catch (_) {}
+  }
+  function attachAll() {
+    var seen = [];
+    function scan(win, depth) {
+      if (!win || depth > 5 || seen.indexOf(win) >= 0) return;
+      seen.push(win);
+      try { attachDocument(win.document); } catch (_) { return; }
+      try {
+        for (var i = 0; i < win.frames.length; i++) scan(win.frames[i], depth + 1);
+      } catch (_) {}
+    }
+    scan(window, 0);
+  }
+  function scheduleAttachAll() {
+    if (attachTimer) return;
+    attachTimer = setTimeout(function () { attachTimer = null; attachAll(); }, 250);
+  }
+  attachAll();
+  try {
+    if (document.documentElement) {
+      new MutationObserver(scheduleAttachAll).observe(document.documentElement, { childList: true, subtree: true });
+    }
+  } catch (_) {}
 })();
 ''';
 

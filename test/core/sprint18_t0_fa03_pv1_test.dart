@@ -278,12 +278,15 @@ void main() {
       expect(readScript, isNot(contains(jsonEncode(pass))));
     });
 
-    test('PasswordService getForVerifiedHttpsOrigin enforces lock & Never Save origin state persists', () async {
+    test('PasswordService getForVerifiedHttpsOrigin auto-opens without PIN, enforces PIN lock & Never Save persists', () async {
       final svc = PasswordService();
-      await expectLater(
-        () => svc.getForVerifiedHttpsOrigin('https://github.com/login'),
-        throwsA(isA<PasswordVaultLockedException>()),
+      // Chrome model: with no app PIN configured the session opens
+      // silently instead of throwing on first autofill lookup.
+      expect(
+        await svc.getForVerifiedHttpsOrigin('https://github.com/login'),
+        isEmpty,
       );
+      svc.lock();
 
       await svc.setPin('4321');
       await svc.save('https://github.com/login', 'octocat', 'secret-gh');

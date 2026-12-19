@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../../core/services/privacy_gate_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../browser/data/services/import_service.dart';
@@ -52,10 +53,9 @@ class _PasswordsPageState extends State<PasswordsPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
-      _service.lockOnBackground();
-    } else if (state == AppLifecycleState.detached) {
+    // Passwords session survives backgrounding (Chrome model); only process
+    // detach or the explicit Lock button clears in-memory secrets.
+    if (state == AppLifecycleState.detached) {
       _service.lock();
     }
   }
@@ -90,7 +90,10 @@ class _PasswordsPageState extends State<PasswordsPage>
       }
       setState(() => _isLoading = false);
       if (!configured) {
-        await _showCreatePinDialog();
+        // No app PIN: open silently like Chrome (device lock guards the
+        // encrypted store). PIN setup is optional via the overflow menu.
+        await _service.openSession();
+        if (mounted) await _load();
       }
     } catch (_) {
       _service.lock();
@@ -116,6 +119,18 @@ class _PasswordsPageState extends State<PasswordsPage>
       });
       await _load();
     }
+  }
+
+  Future<void> _unlockWithFingerprint() async {
+    final ok = await privacyGateService.authenticateWithDevice(
+      reason: 'Unlock passwords',
+    );
+    if (!ok) {
+      _toast('Authentication cancelled');
+      return;
+    }
+    await _service.openSession();
+    if (mounted) await _load();
   }
 
   Future<void> _showUnlockDialog() async {
@@ -242,7 +257,7 @@ class _PasswordsPageState extends State<PasswordsPage>
               ),
             IconButton(
               icon: Icon(Icons.lock_outline, color: c.textSecondary),
-              tooltip: 'Lock vault',
+              tooltip: 'Lock passwords',
               onPressed: _service.lock,
             ),
             IconButton(
@@ -264,39 +279,68 @@ class _PasswordsPageState extends State<PasswordsPage>
                   case 'change_pin':
                     _showChangePinDialog();
                     break;
+                  case 'set_pin':
+                    _showCreatePinDialog();
+                    break;
+                  case 'remove_pin':
+                    _showRemovePinDialog();
+                    break;
                 }
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(
+              itemBuilder: (_) => [
+                const PopupMenuItem(
                   value: 'import_csv',
                   child: Row(
                     children: [
                       Icon(Icons.file_download_outlined, size: 19),
                       SizedBox(width: 10),
-                      Text('Import from browser (CSV)'),
+                      Expanded(child: Text('Import from browser (CSV)')),
                     ],
                   ),
                 ),
-                PopupMenuItem(
+                const PopupMenuItem(
                   value: 'export_csv',
                   child: Row(
                     children: [
                       Icon(Icons.file_upload_outlined, size: 19),
                       SizedBox(width: 10),
-                      Text('Export to browser (CSV)'),
+                      Expanded(child: Text('Export to browser (CSV)')),
                     ],
                   ),
                 ),
-                PopupMenuItem(
-                  value: 'change_pin',
-                  child: Row(
-                    children: [
-                      Icon(Icons.pin_outlined, size: 19),
-                      SizedBox(width: 10),
-                      Text('Change master PIN'),
-                    ],
+                if (_hasPin)
+                  const PopupMenuItem(
+                    value: 'change_pin',
+                    child: Row(
+                      children: [
+                        Icon(Icons.pin_outlined, size: 19),
+                        SizedBox(width: 10),
+                        Expanded(child: Text('Change PIN')),
+                      ],
+                    ),
+                  )
+                else
+                  const PopupMenuItem(
+                    value: 'set_pin',
+                    child: Row(
+                      children: [
+                        Icon(Icons.pin_outlined, size: 19),
+                        SizedBox(width: 10),
+                        Expanded(child: Text('Set app PIN (optional)')),
+                      ],
+                    ),
                   ),
-                ),
+                if (_hasPin)
+                  const PopupMenuItem(
+                    value: 'remove_pin',
+                    child: Row(
+                      children: [
+                        Icon(Icons.lock_open_outlined, size: 19),
+                        SizedBox(width: 10),
+                        Expanded(child: Text('Remove PIN')),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ],
@@ -319,8 +363,8 @@ class _PasswordsPageState extends State<PasswordsPage>
     final subtitle = _storageUnavailable
         ? 'Secure storage is unavailable. Saved passwords remain locked.'
         : _hasPin
-        ? 'Enter your PIN to view saved passwords'
-        : 'Set a master PIN to access saved passwords';
+        ? 'Use your fingerprint or PIN to view saved passwords'
+        : 'Set an app PIN (optional) or unlock with your phone lock screen';
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -340,15 +384,32 @@ class _PasswordsPageState extends State<PasswordsPage>
               style: TextStyle(color: c.textSubtle, fontSize: 13),
             ),
             const SizedBox(height: 24),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFF472B6),
-                foregroundColor: Colors.black,
+            if (_hasPin) ...[
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFF472B6),
+                  foregroundColor: Colors.black,
+                ),
+                onPressed: _unlockWithFingerprint,
+                icon: const Icon(Icons.fingerprint_rounded),
+                label: const Text('Unlock with fingerprint'),
               ),
-              onPressed: _hasPin ? _showUnlockDialog : _showCreatePinDialog,
-              icon: const Icon(Icons.lock_open),
-              label: Text(_hasPin ? 'Unlock' : 'Set PIN'),
-            ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _showUnlockDialog,
+                icon: const Icon(Icons.pin_outlined),
+                label: const Text('Use PIN'),
+              ),
+            ] else
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFF472B6),
+                  foregroundColor: Colors.black,
+                ),
+                onPressed: _showCreatePinDialog,
+                icon: const Icon(Icons.lock_open),
+                label: const Text('Set PIN'),
+              ),
           ],
         ),
       ),
@@ -423,7 +484,7 @@ class _PasswordsPageState extends State<PasswordsPage>
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Vault health: ${bits.join(' · ')} — review logins to strengthen security',
+                    'Password health: ${bits.join(' · ')} — review logins to strengthen security',
                     style: TextStyle(color: c.textPrimary, fontSize: 12),
                   ),
                 ),
@@ -563,7 +624,7 @@ class _PasswordsPageState extends State<PasswordsPage>
         '${batch.skipped > 0 ? ", skipped ${batch.skipped}" : ""}',
       );
     } on PasswordVaultLockedException {
-      if (mounted) _toast('Vault locked — unlock to finish import');
+      if (mounted) _toast('Passwords locked — unlock to finish import');
     } catch (_) {
       if (mounted) _toast('Could not import passwords');
     }
@@ -670,7 +731,7 @@ class _PasswordsPageState extends State<PasswordsPage>
           builder: (ctx, setDlgState) => AlertDialog(
             backgroundColor: c.surface,
             title: Text(
-              'Change master PIN',
+              'Change PIN',
               style: TextStyle(color: c.textPrimary, fontSize: 17),
             ),
             content: SingleChildScrollView(
@@ -757,7 +818,82 @@ class _PasswordsPageState extends State<PasswordsPage>
     newCtl.dispose();
     confirmCtl.dispose();
     if (changed == true && mounted) {
-      _toast('Master PIN updated');
+      _toast('PIN updated');
+    }
+  }
+
+  Future<void> _showRemovePinDialog() async {
+    if (_isLocked) return;
+    final pinCtl = TextEditingController();
+    String? errorText;
+    final removed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
+            backgroundColor: c.surface,
+            title: Text(
+              'Remove PIN',
+              style: TextStyle(color: c.textPrimary, fontSize: 17),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Passwords will then unlock with your phone lock screen (fingerprint or device PIN) only.',
+                  style: TextStyle(color: c.textMuted, fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: pinCtl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  style: TextStyle(color: c.textPrimary),
+                  decoration: InputDecoration(
+                    labelText: 'Current PIN',
+                    labelStyle: TextStyle(color: c.textMuted),
+                  ),
+                ),
+                if (errorText != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorText!,
+                    style: const TextStyle(color: Color(0xFFF87171), fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text('Cancel', style: TextStyle(color: c.textMuted)),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final ok = await _service.removePin(pinCtl.text);
+                  if (!ok) {
+                    setDlgState(() => errorText = 'Current PIN is incorrect');
+                    return;
+                  }
+                  if (ctx.mounted) Navigator.of(ctx).pop(true);
+                },
+                child: const Text(
+                  'Remove PIN',
+                  style: TextStyle(color: Color(0xFFF472B6)),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    pinCtl.dispose();
+    if (removed == true && mounted) {
+      setState(() => _hasPin = false);
+      _toast('PIN removed');
+      await _load();
     }
   }
 
@@ -922,7 +1058,7 @@ class _CreatePinDialogState extends State<_CreatePinDialog> {
     return AlertDialog(
       backgroundColor: c.surface,
       title: Text(
-        'Create a master PIN',
+        'Set an app PIN (optional)',
         style: TextStyle(color: c.textPrimary, fontSize: 18),
       ),
       content: Column(
@@ -930,7 +1066,7 @@ class _CreatePinDialogState extends State<_CreatePinDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Set a master PIN (at least 4 digits) to protect saved passwords.',
+            'Optional extra lock (at least 4 digits). Without a PIN, saved passwords unlock with your phone lock screen.',
             style: TextStyle(color: c.textMuted, fontSize: 13),
           ),
           const SizedBox(height: 12),
@@ -942,7 +1078,7 @@ class _CreatePinDialogState extends State<_CreatePinDialog> {
             keyboardType: TextInputType.number,
             style: TextStyle(color: c.textPrimary),
             decoration: InputDecoration(
-              labelText: 'Master PIN',
+              labelText: 'PIN',
               labelStyle: TextStyle(color: c.textMuted),
               hintText: '••••',
               hintStyle: TextStyle(color: c.textSubtle),
@@ -1005,7 +1141,7 @@ class _CreatePinDialogState extends State<_CreatePinDialog> {
               if (mounted) {
                 setState(
                   () => _errorText =
-                      'Could not save PIN in secure storage. Vault stays locked.',
+                      'Could not save PIN in secure storage. Passwords stay locked.',
                 );
               }
             }
@@ -1045,7 +1181,7 @@ class _UnlockPinDialogState extends State<_UnlockPinDialog> {
     return AlertDialog(
       backgroundColor: c.surface,
       title: Text(
-        'Enter master PIN',
+        'Enter PIN',
         style: TextStyle(color: c.textPrimary, fontSize: 18),
       ),
       content: Column(
@@ -1099,7 +1235,7 @@ class _UnlockPinDialogState extends State<_UnlockPinDialog> {
               if (mounted) {
                 setState(
                   () => _errorText =
-                      'Secure storage unavailable. Vault remains locked.',
+                      'Secure storage unavailable. Passwords remain locked.',
                 );
               }
             }

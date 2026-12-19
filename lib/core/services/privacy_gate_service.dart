@@ -48,7 +48,11 @@ class PrivacyGateService extends ChangeNotifier with WidgetsBindingObserver {
     _vault.addLockListener(_onVaultLock);
   }
 
-  void _onVaultLock() => lockNow();
+  void _onVaultLock() {
+    // Cascade only on an actual lock; session-open notifications (unlocked)
+    // must not slam the gate shut.
+    if (_vault.isLocked) lockNow();
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -91,6 +95,28 @@ class PrivacyGateService extends ChangeNotifier with WidgetsBindingObserver {
       );
       if (ok) markUnlocked();
       return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Device-credential authentication for the *passwords* session only
+  /// (biometric, falling back to the phone PIN/pattern/password). Unlike
+  /// [authenticateWithBiometric] this deliberately does NOT grant the PV3
+  /// privacy-gate session and does NOT unlock the vault; the caller opens
+  /// the password session via `PasswordService.openSession()` on success.
+  /// Returns false (never throws) when unavailable or cancelled.
+  Future<bool> authenticateWithDevice({
+    String reason = 'Unlock passwords',
+  }) async {
+    try {
+      return await _auth.authenticate(
+        localizedReason: reason,
+        options: const AuthenticationOptions(
+          biometricOnly: false,
+          stickyAuth: true,
+        ),
+      );
     } catch (_) {
       return false;
     }

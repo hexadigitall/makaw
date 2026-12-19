@@ -263,6 +263,10 @@ void main() {
         regular.controller.handlers,
         contains('MakawPasswordFieldFocused'),
       );
+      expect(
+        regular.controller.handlers,
+        contains('MakawLoginSubmitted'),
+      );
       await tester.runAsync(() async {
         regular.params.onLoadStop?.call(
           _controller(regular),
@@ -282,6 +286,10 @@ void main() {
       expect(
         regular.controller.evaluatedScripts.join('\n'),
         contains('MakawPasswordFieldFocused'),
+      );
+      expect(
+        regular.controller.evaluatedScripts.join('\n'),
+        contains('MakawLoginSubmitted'),
       );
       expect(
         regular.controller.evaluatedScripts.join('\n'),
@@ -313,6 +321,10 @@ void main() {
         privateTab.controller.handlers,
         isNot(contains('MakawPasswordFieldFocused')),
       );
+      expect(
+        privateTab.controller.handlers,
+        isNot(contains('MakawLoginSubmitted')),
+      );
       await tester.runAsync(() async {
         privateTab.params.onLoadStop?.call(
           _controller(privateTab),
@@ -328,6 +340,10 @@ void main() {
       expect(
         privateTab.controller.evaluatedScripts.join('\n'),
         isNot(contains('password-autofill')),
+      );
+      expect(
+        privateTab.controller.evaluatedScripts.join('\n'),
+        isNot(contains('MakawLoginSubmitted')),
       );
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -357,7 +373,7 @@ void main() {
   );
 
   testWidgets(
-    'PasswordsPage requires real PIN setup, preserves legacy records masked, and locks on background',
+    'PasswordsPage auto-opens without PIN, PIN is optional, session survives background',
     (tester) async {
       final storage = _FaultySecureStorage(
         _seededVaultStorage(includePin: false),
@@ -367,22 +383,20 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: PasswordsPage(service: svc)));
       await tester.pumpAndSettle();
 
-      // First-run dialog offers real inputs and no Skip bypass.
-      expect(find.text('Create a master PIN'), findsOneWidget);
-      expect(find.text('Skip'), findsNothing);
-      expect(find.byKey(const Key('create-pin-field')), findsOneWidget);
-      expect(find.byKey(const Key('confirm-pin-field')), findsOneWidget);
+      // No PIN: session opens silently (Chrome model), records masked.
+      expect(svc.isUnlocked, isTrue);
+      expect(find.text('Set an app PIN (optional)'), findsNothing);
+      expect(find.text('127.0.0.1'), findsOneWidget);
+      expect(find.textContaining('qa-user@example.test'), findsOneWidget);
+      expect(find.textContaining('synthetic-secret-42'), findsNothing);
+      expect(find.byTooltip('Show passwords'), findsNothing);
 
-      // Canceling stays locked and hides existing records.
-      await tester.tap(find.text('Cancel'));
+      // Optional PIN via overflow menu: mismatch rejected, then matching set.
+      await tester.tap(find.byTooltip('Import, export & PIN'));
       await tester.pumpAndSettle();
-      expect(svc.isLocked, isTrue);
-      expect(find.text('Passwords are locked'), findsOneWidget);
-      expect(find.text('qa-user@example.test'), findsNothing);
-
-      // Reopen Set PIN, verify mismatch is rejected, then set matching PIN.
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Set PIN'));
+      await tester.tap(find.text('Set app PIN (optional)'));
       await tester.pumpAndSettle();
+      expect(find.text('Set an app PIN (optional)'), findsOneWidget);
       await tester.enterText(
         find.byKey(const Key('create-pin-field')),
         '2580',
@@ -394,8 +408,7 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Set PIN'));
       await tester.pumpAndSettle();
       expect(find.text('PINs do not match'), findsOneWidget);
-      expect(svc.isLocked, isTrue);
-
+      expect(svc.isUnlocked, isTrue);
       await tester.enterText(
         find.byKey(const Key('confirm-pin-field')),
         '2580',
@@ -404,46 +417,44 @@ void main() {
       await tester.pumpAndSettle();
       expect(svc.isUnlocked, isTrue);
 
-      // Legacy entry survived PIN creation and renders masked with no Show-All button.
-      expect(find.text('127.0.0.1'), findsOneWidget);
-      expect(find.textContaining('qa-user@example.test'), findsOneWidget);
-      expect(find.textContaining('synthetic-secret-42'), findsNothing);
-      expect(find.byTooltip('Show passwords'), findsNothing);
-
-      // Reveal single entry inside sheet, then backgrounding dismisses sheet and locks vault.
-      await tester.tap(find.text('127.0.0.1'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Reveal password'));
-      await tester.pumpAndSettle();
-      expect(find.text('  synthetic-secret-42  '), findsOneWidget);
-
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      expect(svc.isLocked, isTrue);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      // Explicit lock hides records; fingerprint primary, PIN fallback.
+      await tester.tap(find.byTooltip('Lock passwords'));
       await tester.pumpAndSettle();
       expect(svc.isLocked, isTrue);
       expect(find.text('Passwords are locked'), findsOneWidget);
-      expect(find.text('  synthetic-secret-42  '), findsNothing);
+      expect(find.text('Unlock with fingerprint'), findsOneWidget);
       expect(find.textContaining('qa-user@example.test'), findsNothing);
 
-      // Wrong PIN stays locked; configured PIN unlocks again.
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Unlock'));
+      await tester.tap(find.text('Use PIN'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('unlock-pin-field')), '0000');
+      await tester.enterText(
+        find.byKey(const Key('unlock-pin-field')),
+        '0000',
+      );
       await tester.tap(find.widgetWithText(TextButton, 'Unlock'));
       await tester.pumpAndSettle();
       expect(find.text('Incorrect PIN'), findsOneWidget);
       expect(svc.isLocked, isTrue);
 
-      await tester.enterText(find.byKey(const Key('unlock-pin-field')), '2580');
+      await tester.enterText(
+        find.byKey(const Key('unlock-pin-field')),
+        '2580',
+      );
       await tester.tap(find.widgetWithText(TextButton, 'Unlock'));
       await tester.pumpAndSettle();
       expect(svc.isUnlocked, isTrue);
       expect(find.text('127.0.0.1'), findsOneWidget);
+
+      // Reveal a single entry; backgrounding keeps the session (Chrome).
+      await tester.tap(find.text('127.0.0.1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reveal password'));
+      await tester.pumpAndSettle();
+      expect(find.text('  synthetic-secret-42  '), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+      expect(svc.isUnlocked, isTrue);
+      expect(find.text('  synthetic-secret-42  '), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

@@ -374,6 +374,24 @@ class VideoVirtualFolder {
 class VideoLibraryOrganizer {
   VideoLibraryOrganizer._();
 
+  /// Picks a sidecar poster image for a virtual folder from the file names
+  /// in its directory, preferring poster > folder > cover > backdrop
+  /// (case-insensitive). Returns the original-cased file name or null.
+  static String? pickFolderPosterFile(Iterable<String> fileNames) {
+    const stems = ['poster', 'folder', 'cover', 'backdrop'];
+    const exts = ['.jpg', '.jpeg', '.png', '.webp'];
+    final byLower = <String, String>{
+      for (final n in fileNames) n.toLowerCase(): n,
+    };
+    for (final stem in stems) {
+      for (final ext in exts) {
+        final hit = byLower['$stem$ext'];
+        if (hit != null) return hit;
+      }
+    }
+    return null;
+  }
+
   static List<VideoVirtualFolder> buildSmartFolders(
     List<VideoFileInfo> videos, {
     required bool Function(String path) isWatched,
