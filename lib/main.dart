@@ -6150,10 +6150,11 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     passCtrl.dispose();
   }
 
-  /// Opens the passwords session without ever showing a modal: already open
-  /// -> true; no app PIN configured -> silent open (device lock guards the
-  /// Keystore-encrypted store); PIN configured -> one system
-  /// biometric/device-credential prompt. Never used for the PV3 gate.
+  /// Opens the passwords session: already open -> true; no app PIN
+  /// configured -> silent open (device lock guards the Keystore-encrypted
+  /// store); PIN configured -> one system biometric/device-credential
+  /// prompt, falling back to vault-PIN entry when device authentication is
+  /// unavailable/rejected. Never used for the PV3 gate.
   Future<bool> _ensurePasswordSession() async {
     if (passwordService.isUnlocked) return true;
     try {
@@ -6167,9 +6168,60 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     final ok = await privacyGateService.authenticateWithDevice(
       reason: 'Unlock passwords to autofill',
     );
-    if (!ok) return false;
-    await passwordService.openSession();
-    return true;
+    if (ok) {
+      await passwordService.openSession();
+      return true;
+    }
+    // No usable device authentication on this phone (no fingerprint/screen
+    // lock enrolled, or the prompt was dismissed): fall back to the vault
+    // PIN. The chip tap / unlock button is an explicit user action, so a
+    // modal here is acceptable.
+    if (!mounted) return false;
+    return _promptVaultPinUnlock();
+  }
+
+  /// Vault-PIN entry with retry. Returns true once [PasswordService] is
+  /// unlocked; false when the user cancels.
+  Future<bool> _promptVaultPinUnlock() async {
+    var attemptError = '';
+    while (mounted) {
+      final ctrl = TextEditingController();
+      final pin = await showDialog<String>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: const Text('Enter vault PIN'),
+            content: TextField(
+              controller: ctrl,
+              obscureText: true,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: 'Vault PIN',
+                hintText: 'Enter your app PIN',
+                errorText: attemptError.isEmpty ? null : attemptError,
+              ),
+              onSubmitted: (_) => Navigator.of(ctx).pop(ctrl.text),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+                child: const Text('Unlock'),
+              ),
+            ],
+          ),
+        ),
+      );
+      ctrl.dispose();
+      if (pin == null || pin.isEmpty) return false;
+      if (await passwordService.unlockWithPin(pin)) return true;
+      attemptError = 'Incorrect PIN — try again';
+    }
+    return false;
   }
 
   Future<void> _openPasswordSessionIfNoPin() async {
