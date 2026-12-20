@@ -30,6 +30,7 @@ import '../../../terminal/data/ssh_vault_service.dart';
 import '../../../terminal/domain/terminal_models.dart';
 import '../../../terminal/presentation/widgets/sftp_browser_sheet.dart';
 import '../widgets/git_diff_viewer.dart';
+import '../widgets/project_search_panel.dart';
 import '../widgets/project_tree_view.dart';
 import '../widgets/source_control_panel.dart';
 import '../../../../core/widgets/widgets.dart';
@@ -38,7 +39,7 @@ import '../../../../core/widgets/widgets.dart';
 enum MobileIdeView { editor, terminal, preview }
 
 /// Desktop left-panel mode.
-enum _LeftPanelMode { explorer, sourceControl }
+enum _LeftPanelMode { explorer, sourceControl, search }
 
 /// Divider marker used in pane-header menu action lists.
 class _PaneDivider {
@@ -139,8 +140,11 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
   MobileIdeView _currentMobileView = MobileIdeView.editor;
   bool _isPreviewRunning = false;
 
-  // Desktop left-panel mode (Explorer / Source Control).
+  // Desktop left-panel mode (Explorer / Source Control / Search).
   _LeftPanelMode _leftPanelMode = _LeftPanelMode.explorer;
+
+  // Mobile glass explorer body: file list or Find in Files search.
+  bool _mobileExplorerSearch = false;
   final GlobalKey<ProjectTreeViewState> _treeKey = GlobalKey<ProjectTreeViewState>();
   final GlobalKey<SourceControlPanelState> _sourceControlKey = GlobalKey<SourceControlPanelState>();
 
@@ -1809,7 +1813,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
         children: [
           const SizedBox(height: 8),
           _buildActivityItem(Icons.folder_outlined, 'Explorer', _leftPanelMode == _LeftPanelMode.explorer, () => _toggleExplorer()),
-          _buildActivityItem(Icons.search, 'Search', false, () => _showCommandPalette(goToFile: true)),
+          _buildActivityItem(Icons.search, 'Search', _leftPanelMode == _LeftPanelMode.search, () => setState(() { _leftPanelMode = _LeftPanelMode.search; _showLeftPanel = true; })),
           _buildActivityItem(Icons.source_outlined, 'Source Control', _leftPanelMode == _LeftPanelMode.sourceControl, () => setState(() => _leftPanelMode = _LeftPanelMode.sourceControl)),
           _buildActivityItem(Icons.terminal, 'Shell (Terminal)', _showDesktopTerminal, () => setState(() => _showDesktopTerminal = !_showDesktopTerminal)),
           _buildActivityItem(Icons.visibility, 'Live Preview', _showDesktopPreview, () => setState(() => _showDesktopPreview = !_showDesktopPreview)),
@@ -1987,6 +1991,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                 ('Toggle Shell (Terminal)', Icons.terminal, () { Navigator.pop(ctx); setState(() => _showDesktopTerminal = !_showDesktopTerminal); }),
                 ('Toggle Live Preview', Icons.visibility, () { Navigator.pop(ctx); setState(() => _showDesktopPreview = !_showDesktopPreview); }),
                 ('Source Control', Icons.source_outlined, () { Navigator.pop(ctx); setState(() => _leftPanelMode = _LeftPanelMode.sourceControl); }),
+                ('Find in Files', Icons.search, () { Navigator.pop(ctx); setState(() => _leftPanelMode = _LeftPanelMode.search); }),
                 ('Explorer', Icons.folder_outlined, () { Navigator.pop(ctx); setState(() => _leftPanelMode = _LeftPanelMode.explorer); }),
               ];
               final filtered = cmds
@@ -2171,6 +2176,8 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
               children: [
                 _buildPanelModeTab(_LeftPanelMode.explorer, Icons.folder_outlined, 'Explorer'),
                 const SizedBox(width: 4),
+                _buildPanelModeTab(_LeftPanelMode.search, Icons.search, 'Search'),
+                const SizedBox(width: 4),
                 _buildPanelModeTab(_LeftPanelMode.sourceControl, Icons.source_outlined, 'Git'),
                 const Spacer(),
                 if (_leftPanelMode == _LeftPanelMode.explorer)
@@ -2189,7 +2196,12 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
           ),
           const Divider(height: 1, color: Colors.white10),
           Expanded(
-            child: _leftPanelMode == _LeftPanelMode.explorer
+            child: _leftPanelMode == _LeftPanelMode.search
+                ? ProjectSearchPanel(
+                    projectDir: _project.directory,
+                    onOpenFile: _openFileInTab,
+                  )
+                : _leftPanelMode == _LeftPanelMode.explorer
                 ? ProjectTreeView(
                     key: _treeKey,
                     root: _project.directory,
@@ -2247,13 +2259,21 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'EXPLORER',
+                    _mobileExplorerSearch ? 'SEARCH IN FILES' : 'EXPLORER',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold),
+                    style: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold),
                   ),
+                ),
+                IconButton(
+                  tooltip: _mobileExplorerSearch ? 'Show files' : 'Search in files',
+                  icon: Icon(
+                    _mobileExplorerSearch ? Icons.folder_outlined : Icons.search,
+                    color: Colors.white70,
+                  ),
+                  onPressed: () => setState(() => _mobileExplorerSearch = !_mobileExplorerSearch),
                 ),
                 IconButton(
                   tooltip: 'Open project folder',
@@ -2277,7 +2297,15 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
             ),
           ),
           Expanded(
-            child: _projectFiles.isEmpty
+            child: _mobileExplorerSearch
+                ? ProjectSearchPanel(
+                    projectDir: _project.directory,
+                    onOpenFile: (file) {
+                      _openFileInTab(file);
+                      _scaffoldKey.currentState?.closeDrawer();
+                    },
+                  )
+                : _projectFiles.isEmpty
                 ? const Center(
                     child: Text('No files yet', style: TextStyle(color: Colors.white38, fontSize: 13)),
                   )
