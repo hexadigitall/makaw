@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,12 +10,14 @@ import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../pdf/presentation/pages/pdf_organizer_page.dart';
 import '../../../viewer/presentation/pages/sheet_editor_page.dart';
 import '../../data/services/archive_service.dart';
 import '../../data/services/document_creation_service.dart';
+import '../../data/services/document_export_service.dart';
 import '../../data/services/document_service.dart';
 import '../../domain/document_creation_policy.dart';
 import '../../data/services/document_state_service.dart';
@@ -569,6 +572,58 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       ),
     );
     if (saved != null && mounted) await _service.scanAllDocuments();
+  }
+
+  Future<void> _exportDocument(
+    DocumentFileInfo doc,
+    DocumentExportFormat format,
+  ) async {
+    final isDocx = format == DocumentExportFormat.docx;
+    try {
+      final file = File(doc.filePath);
+      if (file.lengthSync() > 5 * 1024 * 1024) {
+        MakawToast.error(context, 'File is too large to export here.');
+        return;
+      }
+      final markdown = file.readAsStringSync();
+      final name = await _promptEntryName(
+        title: isDocx ? 'Export DOCX' : 'Export HTML',
+        hint: 'File name',
+        confirmLabel: 'Export',
+        initial: p.basenameWithoutExtension(doc.fileName),
+      );
+      if (name == null || !mounted) return;
+      final stem = sanitizeEntryStem(name);
+      if (stem.isEmpty) {
+        MakawToast.error(context, 'Enter a valid name.');
+        return;
+      }
+      final fileName = '$stem${isDocx ? '.docx' : '.html'}';
+      if (FileExclusionFilter.shouldExclude(p.join(doc.folder, fileName))) {
+        MakawToast.error(
+            context, 'That name is blocked by Makaw safety filters.');
+        return;
+      }
+      final bytes = isDocx
+          ? DocumentExportService.buildDocxBytes(
+              markdown: markdown,
+              baseDir: doc.folder,
+              title: p.basenameWithoutExtension(doc.fileName),
+            )
+          : utf8.encode(DocumentExportService.buildHtml(
+              markdown: markdown,
+              baseDir: doc.folder,
+              title: p.basenameWithoutExtension(doc.fileName),
+            ));
+      final dest =
+          FileActionService.resolveNonCollidingPath(doc.folder, fileName);
+      File(dest).writeAsBytesSync(bytes, flush: true);
+      if (!mounted) return;
+      MakawToast.success(context, 'Exported ${p.basename(dest)}');
+      await _service.scanAllDocuments();
+    } catch (e) {
+      if (mounted) MakawToast.error(context, 'Export failed: $e');
+    }
   }
 
   Future<void> _openSheetEditor(String path) async {
@@ -1961,6 +2016,12 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         case 'editSheet':
           await _openSheetEditor(doc.filePath);
           break;
+        case 'exportDocx':
+          await _exportDocument(doc, DocumentExportFormat.docx);
+          break;
+        case 'exportHtml':
+          await _exportDocument(doc, DocumentExportFormat.html);
+          break;
         case 'rename':
           await _renameDocument(doc);
           break;
@@ -2027,6 +2088,10 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       PopupMenuItem(value: 'editJot', child: Text('Edit in Jot', style: TextStyle(color: _c.textPrimary))),
     if (ext == 'csv' || ext == 'tsv')
       PopupMenuItem(value: 'editSheet', child: Text('Edit Sheet', style: TextStyle(color: _c.textPrimary))),
+    if (ext == 'md' || ext == 'markdown' || ext == 'txt') ...[
+      PopupMenuItem(value: 'exportDocx', child: Text('Export DOCX…', style: TextStyle(color: _c.textPrimary))),
+      PopupMenuItem(value: 'exportHtml', child: Text('Export HTML…', style: TextStyle(color: _c.textPrimary))),
+    ],
     PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin Document' : 'Pin Document', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'finish', child: Text('Mark as Finished', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'collect', child: Text('Add to Collection', style: TextStyle(color: _c.textPrimary))),

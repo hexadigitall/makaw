@@ -242,4 +242,41 @@ void main() {
     expect(find.byKey(const Key('jot-body-field')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Jot editor offers DOCX/HTML export for markdown notes',
+      (tester) async {
+    final root = Directory.systemTemp.createTempSync('makaw_jot_export_');
+    addTearDown(() {
+      for (var attempt = 0; attempt < 5; attempt++) {
+        try {
+          if (root.existsSync()) root.deleteSync(recursive: true);
+          break;
+        } catch (_) {
+          sleep(const Duration(milliseconds: 100));
+        }
+      }
+    });
+    final file = File('${root.path}${Platform.pathSeparator}essay.md')
+      ..writeAsStringSync('# Essay\n\nBody.');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: JotNoteEditorPage.existing(file.path)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Export DOCX…'), findsOneWidget);
+    expect(find.text('Export HTML…'), findsOneWidget);
+
+    await tester.tap(find.text('Export DOCX…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Export DOCX'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,9 +7,11 @@ import 'package:path/path.dart' as p;
 
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/brand/makaw_brand.dart';
+import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../data/services/document_creation_service.dart';
+import '../../data/services/document_export_service.dart';
 import '../../data/services/document_state_service.dart';
 import '../../data/services/file_action_service.dart';
 import '../../domain/document_creation_policy.dart';
@@ -185,6 +188,7 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
     required String title,
     required String hint,
     required String initial,
+    String confirmLabel = 'Save As',
   }) async {
     final ctrl = TextEditingController(text: initial);
     ctrl.selection = TextSelection(baseOffset: 0, extentOffset: initial.length);
@@ -210,13 +214,65 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(ctrl.text),
-            child: const Text('Save As'),
+            child: Text(confirmLabel),
           ),
         ],
       ),
     );
     // Not disposed: exit animation still builds with this controller.
     return result;
+  }
+
+  Future<void> _export(DocumentExportFormat format) async {
+    final isDocx = format == DocumentExportFormat.docx;
+    final ext = isDocx ? '.docx' : '.html';
+    final initialStem = _titleCtrl.text.trim().isNotEmpty
+        ? _titleCtrl.text
+        : widget.kind.defaultStem;
+    final name = await _promptName(
+      title: isDocx ? 'Export DOCX' : 'Export HTML',
+      hint: 'File name',
+      initial: initialStem,
+      confirmLabel: 'Export',
+    );
+    if (name == null || !mounted) return;
+    final stem = sanitizeEntryStem(name);
+    if (stem.isEmpty) {
+      MakawToast.error(context, 'Enter a valid name.');
+      return;
+    }
+    final target = _currentPath;
+    final dir = target != null
+        ? p.dirname(target)
+        : (widget.initialDir ??
+            await DocumentCreationService.resolveDefaultDir());
+    if (!mounted) return;
+    final fileName = '$stem$ext';
+    if (FileExclusionFilter.shouldExclude(p.join(dir, fileName))) {
+      MakawToast.error(
+          context, 'That name is blocked by Makaw safety filters.');
+      return;
+    }
+    try {
+      final baseDir = target != null ? p.dirname(target) : dir;
+      final bytes = isDocx
+          ? DocumentExportService.buildDocxBytes(
+              markdown: _bodyCtrl.text,
+              baseDir: baseDir,
+              title: _titleCtrl.text,
+            )
+          : utf8.encode(DocumentExportService.buildHtml(
+              markdown: _bodyCtrl.text,
+              baseDir: baseDir,
+              title: _titleCtrl.text,
+            ));
+      final dest = FileActionService.resolveNonCollidingPath(dir, fileName);
+      File(dest).writeAsBytesSync(bytes, flush: true);
+      if (!mounted) return;
+      MakawToast.success(context, 'Exported ${p.basename(dest)}');
+    } catch (e) {
+      if (mounted) MakawToast.error(context, 'Export failed: $e');
+    }
   }
 
   Future<void> _saveAs() async {
@@ -282,6 +338,11 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
     final ext = isExisting
         ? p.extension(_currentPath!).replaceFirst('.', '').toUpperCase()
         : widget.kind.extension.toUpperCase();
+    final canExport = isExisting
+        ? const {'.md', '.markdown', '.txt'}
+            .contains(p.extension(_currentPath!).toLowerCase())
+        : widget.kind == FolioCreateKind.note ||
+            widget.kind == FolioCreateKind.text;
     return PopScope(
       canPop: !_dirty,
       onPopInvokedWithResult: (didPop, _) {
@@ -335,7 +396,13 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
                   color: _c.popupBg,
                   tooltip: 'More actions',
                   onSelected: (value) {
-                    if (value == 'saveAs') _saveAs();
+                    if (value == 'saveAs') {
+                      _saveAs();
+                    } else if (value == 'exportDocx') {
+                      _export(DocumentExportFormat.docx);
+                    } else if (value == 'exportHtml') {
+                      _export(DocumentExportFormat.html);
+                    }
                   },
                   itemBuilder: (_) => [
                     PopupMenuItem(
@@ -343,6 +410,18 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
                       child: Text('Save As…',
                           style: TextStyle(color: _c.textPrimary)),
                     ),
+                    if (canExport) ...[
+                      PopupMenuItem(
+                        value: 'exportDocx',
+                        child: Text('Export DOCX…',
+                            style: TextStyle(color: _c.textPrimary)),
+                      ),
+                      PopupMenuItem(
+                        value: 'exportHtml',
+                        child: Text('Export HTML…',
+                            style: TextStyle(color: _c.textPrimary)),
+                      ),
+                    ],
                   ],
                 ),
               ],
