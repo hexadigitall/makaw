@@ -15,6 +15,9 @@ import '../../../../core/ui/makaw_toast.dart';
 import '../../../documents/application/document_narration_extractor.dart';
 import '../../../documents/data/services/document_state_service.dart';
 import '../../../documents/domain/document_reader_contract.dart';
+import '../../data/services/epub_chapter_notes.dart';
+import '../widgets/epub_chapter_note_sheet.dart';
+import '../widgets/epub_chapter_notes_tab.dart';
 
 class _EpubChapter {
   final String title;
@@ -81,16 +84,54 @@ class _EpubHighlight {
       );
 }
 
-class _EpubSearchHit {
-  final int chapterIndex;
-  final String chapterTitle;
-  final String snippet;
-  const _EpubSearchHit({
-    required this.chapterIndex,
-    required this.chapterTitle,
-    required this.snippet,
+/// Paper theme descriptor for the EPUB reader. Labels, order and palettes
+/// mirror the native Windows EPUB reader (Obsidian, Sepia, Paper, Midnight).
+class EpubPaperThemeSpec {
+  final String label;
+  final ReaderTheme theme;
+  final Color background;
+  final Color foreground;
+  final Color chrome;
+
+  const EpubPaperThemeSpec({
+    required this.label,
+    required this.theme,
+    required this.background,
+    required this.foreground,
+    required this.chrome,
   });
 }
+
+const List<EpubPaperThemeSpec> kEpubPaperThemes = [
+  EpubPaperThemeSpec(
+    label: 'Obsidian',
+    theme: ReaderTheme.dark,
+    background: Color(0xFF0B0E17),
+    foreground: Color(0xFFE2E8F0),
+    chrome: Color(0xFF141826),
+  ),
+  EpubPaperThemeSpec(
+    label: 'Sepia',
+    theme: ReaderTheme.sepia,
+    background: Color(0xFFF4ECD8),
+    foreground: Color(0xFF3A2D1D),
+    chrome: Color(0xFFECE0C4),
+  ),
+  EpubPaperThemeSpec(
+    label: 'Paper',
+    theme: ReaderTheme.light,
+    background: Color(0xFFFFFFFF),
+    foreground: Color(0xFF14181F),
+    chrome: Color(0xFFF8FAFC),
+  ),
+  EpubPaperThemeSpec(
+    label: 'Midnight',
+    theme: ReaderTheme.highContrast,
+    background: Color(0xFF080C16),
+    foreground: Color(0xFFFFFFFF),
+    chrome: Color(0xFF0A0A12),
+  ),
+];
 
 /// Resolution result for an `<a href="...">` click inside an EPUB chapter.
 class EpubLinkTarget {
@@ -419,6 +460,8 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
   int _scrubChapter = 0;
   List<int> _bookmarks = [];
   List<_EpubHighlight> _highlights = [];
+  Map<int, String> _chapterNotes = {};
+  String _searchHighlightQuery = '';
 
   String _selectedQuote = '';
   String _selectedParagraph = '';
@@ -556,6 +599,12 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
         }
       } catch (_) {}
 
+      if (!widget.temporary) {
+        try {
+          _chapterNotes = await EpubChapterNotesService.load(widget.filePath);
+        } catch (_) {}
+      }
+
       if (!mounted) return;
       setState(() {
         _book = parsed;
@@ -584,26 +633,16 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
     return parseEpubBytes(bytes, fallbackTitle: p.basenameWithoutExtension(filePath));
   }
 
-  Color get _surfaceBg => switch (_theme) {
-        ReaderTheme.light => const Color(0xFFFFFFFF),
-        ReaderTheme.sepia => const Color(0xFFF5ECD7),
-        ReaderTheme.highContrast => const Color(0xFF000000),
-        ReaderTheme.dark => const Color(0xFF0E1420),
-      };
+  EpubPaperThemeSpec get _paperTheme => kEpubPaperThemes.firstWhere(
+        (spec) => spec.theme == _theme,
+        orElse: () => kEpubPaperThemes.first,
+      );
 
-  Color get _surfaceFg => switch (_theme) {
-        ReaderTheme.light => const Color(0xFF14181F),
-        ReaderTheme.sepia => const Color(0xFF3A2D1D),
-        ReaderTheme.highContrast => const Color(0xFFFFFFFF),
-        ReaderTheme.dark => const Color(0xFFE2E8F0),
-      };
+  Color get _surfaceBg => _paperTheme.background;
 
-  Color get _chromeBg => switch (_theme) {
-        ReaderTheme.light => const Color(0xFFF8FAFC),
-        ReaderTheme.sepia => const Color(0xFFECE0C4),
-        ReaderTheme.highContrast => const Color(0xFF0A0A0A),
-        ReaderTheme.dark => const Color(0xFF141826),
-      };
+  Color get _surfaceFg => _paperTheme.foreground;
+
+  Color get _chromeBg => _paperTheme.chrome;
 
   bool get _isLightPaper => _theme == ReaderTheme.light || _theme == ReaderTheme.sepia;
 
@@ -654,6 +693,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
               'rgba': _penCssRgba[h.colorKey] ?? _penCssRgba['yellow']!,
             })
         .toList();
+    final searchQuery = _searchHighlightQuery.trim();
 
     final marginPx = _marginH.toStringAsFixed(0);
     final gapPx = (_marginH * 2).toStringAsFixed(0);
@@ -702,6 +742,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
   table{width:100%;border-collapse:collapse;margin:12px 0;font-size:0.9em}
   th,td{border:1px solid rgba(148,163,184,0.3);padding:6px 8px}
   mark.makaw-hl{border-radius:3px;padding:1px 0;color:inherit}
+  mark.makaw-search-hit{background:#F59E0B;color:#111827;border-radius:2px;padding:0 1px}
 </style>
 </head>
 <body>
@@ -716,6 +757,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
   var jumpLast = $_jumpToLastPageOnLoad;
   var anchorFrag = ${jsonEncode(_pendingAnchorFragment)};
   var savedHighlights = ${jsonEncode(chapterHighlights)};
+  var searchQuery = ${jsonEncode(searchQuery)};
   var cols = document.getElementById('makaw-columns');
   var totalPages = 1;
   var curPage = 0;
@@ -749,6 +791,45 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
     applyHighlightText(savedHighlights[h]);
   }
 
+  function wrapSearchMatches(root, query) {
+    var lower = (query || '').toLowerCase();
+    if (lower.length < 2) return null;
+    var first = null;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+    var textNodes = [];
+    var n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeValue && n.nodeValue.toLowerCase().indexOf(lower) !== -1) textNodes.push(n);
+    }
+    for (var t = 0; t < textNodes.length; t++) {
+      var node = textNodes[t];
+      if (!node.parentNode) continue;
+      var parent = node.parentElement;
+      if (parent && parent.closest && parent.closest('mark.makaw-hl, mark.makaw-search-hit')) continue;
+      var value = node.nodeValue || '';
+      var low = value.toLowerCase();
+      var parts = [];
+      var last = 0;
+      var idx;
+      while ((idx = low.indexOf(lower, last)) !== -1) {
+        if (idx > last) parts.push(document.createTextNode(value.substring(last, idx)));
+        var mark = document.createElement('mark');
+        mark.className = 'makaw-search-hit';
+        mark.textContent = value.substring(idx, idx + lower.length);
+        parts.push(mark);
+        if (!first) first = mark;
+        last = idx + lower.length;
+      }
+      if (last === 0) continue;
+      if (last < value.length) parts.push(document.createTextNode(value.substring(last)));
+      var frag = document.createDocumentFragment();
+      for (var p = 0; p < parts.length; p++) frag.appendChild(parts[p]);
+      node.parentNode.replaceChild(frag, node);
+    }
+    return first;
+  }
+  var firstSearchMark = wrapSearchMatches(cols, searchQuery);
+
   function recalcPages(keepPage) {
     if (!paginated) return;
     var vw = window.innerWidth || document.documentElement.clientWidth || 360;
@@ -780,6 +861,19 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
       recalcPages(targetPg);
     } else {
       el.scrollIntoView({behavior:'smooth', block:'start'});
+    }
+  }
+
+  function focusFirstSearchMark() {
+    if (!firstSearchMark) return;
+    if (paginated) {
+      cols.style.transform = 'translateX(0px)';
+      var vw = window.innerWidth || 360;
+      var left = firstSearchMark.getBoundingClientRect().left;
+      var targetPg = Math.max(0, Math.min(totalPages - 1, Math.floor(left / vw)));
+      recalcPages(targetPg);
+    } else {
+      firstSearchMark.scrollIntoView({behavior:'smooth', block:'center'});
     }
   }
 
@@ -828,12 +922,14 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
 
   window.addEventListener('load', function() {
     recalcPages(initialPage);
-    if (anchorFrag) setTimeout(function(){ goToAnchor(anchorFrag); }, 80);
+    if (firstSearchMark) setTimeout(focusFirstSearchMark, 90);
+    else if (anchorFrag) setTimeout(function(){ goToAnchor(anchorFrag); }, 80);
   });
   window.addEventListener('resize', function() { setTimeout(function(){ recalcPages(curPage); }, 80); });
   setTimeout(function() {
     recalcPages(initialPage);
-    if (anchorFrag) goToAnchor(anchorFrag);
+    if (firstSearchMark) focusFirstSearchMark();
+    else if (anchorFrag) goToAnchor(anchorFrag);
   }, 120);
 
   // Touch swipe page turning + edge zone taps (literal book feel!)
@@ -1068,6 +1164,43 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
     }
   }
 
+  Future<void> _persistChapterNotes() async {
+    if (widget.temporary) return;
+    try {
+      await EpubChapterNotesService.save(widget.filePath, _chapterNotes);
+    } catch (_) {}
+  }
+
+  Future<void> _showChapterNoteEditor({int? chapterIndex}) async {
+    final chapters = _book?.chapters ?? const [];
+    if (chapters.isEmpty) return;
+    final idx = (chapterIndex ?? _chapterIdx).clamp(0, chapters.length - 1);
+    final existing = _chapterNotes[idx];
+    final result = await showEpubChapterNoteSheet(
+      context,
+      chapterNumber: idx + 1,
+      chapterTitle: chapters[idx].title,
+      initialText: existing ?? '',
+      hasExisting: existing != null,
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (result.isEmpty) {
+        _chapterNotes.remove(idx);
+      } else {
+        _chapterNotes[idx] = result;
+      }
+    });
+    await _persistChapterNotes();
+    if (!mounted) return;
+    MakawToast.success(
+      context,
+      result.isEmpty
+          ? 'Deleted note for Chapter ${idx + 1}'
+          : 'Saved note for Chapter ${idx + 1}',
+    );
+  }
+
   void _showHighlightActionSheet(String hlId) {
     final hl = _highlights.where((h) => h.id == hlId).firstOrNull;
     if (hl == null) return;
@@ -1237,7 +1370,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => DefaultTabController(
-        length: 3,
+        length: 4,
         child: DraggableScrollableSheet(
           expand: false,
           initialChildSize: 0.72,
@@ -1287,6 +1420,7 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                   Tab(text: 'Contents (${chapters.length})'),
                   Tab(text: 'Bookmarks (${_bookmarks.length})'),
                   Tab(text: 'Highlights (${_highlights.length})'),
+                  Tab(text: 'Notes (${_chapterNotes.length})'),
                 ],
               ),
               const Divider(color: Color(0xFF283148), height: 1),
@@ -1396,6 +1530,29 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                               );
                             },
                           ),
+                    EpubChapterNotesTab(
+                      chapterTitles: [for (final c in chapters) c.title],
+                      notes: _chapterNotes,
+                      currentChapterIndex: _chapterIdx,
+                      onAddOrEditCurrent: () {
+                        Navigator.pop(ctx);
+                        _showChapterNoteEditor();
+                      },
+                      onJumpToChapter: (chIdx) {
+                        Navigator.pop(ctx);
+                        _selectChapter(chIdx);
+                      },
+                      onDeleteNote: (chIdx) async {
+                        Navigator.pop(ctx);
+                        setState(() => _chapterNotes.remove(chIdx));
+                        await _persistChapterNotes();
+                        if (!mounted) return;
+                        MakawToast.success(
+                          context,
+                          'Deleted note for Chapter ${chIdx + 1}',
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -1408,8 +1565,10 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
 
   void _showSearchSheet() {
     final chapters = _book?.chapters ?? const [];
+    final plainChapters = [for (final c in chapters) _htmlToPlainText(c.html)];
     final ctrl = TextEditingController();
-    var hits = <_EpubSearchHit>[];
+    var hits = <EpubSearchHit>[];
+    var lastQuery = '';
 
     showModalBottomSheet(
       context: context,
@@ -1419,26 +1578,20 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
           void runQuery(String q) {
-            final cleanQ = q.trim().toLowerCase();
-            if (cleanQ.length < 2) {
-              setSheetState(() => hits = []);
-              return;
-            }
-            final found = <_EpubSearchHit>[];
-            for (var i = 0; i < chapters.length && found.length < 60; i++) {
-              final plain = _htmlToPlainText(chapters[i].html);
-              final idx = plain.toLowerCase().indexOf(cleanQ);
-              if (idx != -1) {
-                final start = (idx - 35).clamp(0, plain.length);
-                final end = (idx + cleanQ.length + 75).clamp(0, plain.length);
-                found.add(_EpubSearchHit(
-                  chapterIndex: i,
-                  chapterTitle: chapters[i].title,
-                  snippet: plain.substring(start, end).replaceAll('\n', ' ').trim(),
-                ));
-              }
-            }
+            final clean = q.trim();
+            lastQuery = clean;
+            final found = clean.length < 2
+                ? <EpubSearchHit>[]
+                : searchEpubChapters(
+                    chapterPlainTexts: plainChapters,
+                    query: clean,
+                    maxHits: 60,
+                  );
             setSheetState(() => hits = found);
+            if (clean.length < 2 && _searchHighlightQuery.isNotEmpty) {
+              _searchHighlightQuery = '';
+              _loadChapterIntoWebView();
+            }
           }
 
           return DraggableScrollableSheet(
@@ -1465,13 +1618,51 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                         hintText: 'Search inside book...',
                         hintStyle: const TextStyle(color: Color(0xFF64748B)),
                         prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFFA78BFA)),
+                        suffixIcon: ctrl.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded, color: Color(0xFF94A3B8), size: 18),
+                                tooltip: 'Clear search',
+                                onPressed: () {
+                                  ctrl.clear();
+                                  runQuery('');
+                                  setSheetState(() {});
+                                },
+                              )
+                            : null,
                         filled: true,
                         fillColor: const Color(0xFF1E2438),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                       ),
                       onChanged: runQuery,
+                      onSubmitted: (q) {
+                        runQuery(q);
+                        if (hits.isNotEmpty) {
+                          _searchHighlightQuery = lastQuery;
+                          Navigator.pop(ctx);
+                          _selectChapter(hits.first.chapterIndex);
+                        }
+                      },
                     ),
                   ),
+                  if (hits.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${hits.length} match${hits.length == 1 ? '' : 'es'} for "$lastQuery"',
+                              style: const TextStyle(color: Color(0xFFA78BFA), fontSize: 12, fontWeight: FontWeight.w600),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const Text(
+                            'Tap a hit to jump & highlight',
+                            style: TextStyle(color: Color(0xFF64748B), fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 8),
                   Expanded(
                     child: hits.isEmpty
@@ -1489,10 +1680,29 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                             separatorBuilder: (_, __) => const Divider(color: Color(0xFF283148), height: 1),
                             itemBuilder: (_, i) {
                               final h = hits[i];
+                              final chIdx = h.chapterIndex.clamp(0, chapters.length - 1);
+                              final chapterHitCount = hits.where((x) => x.chapterIndex == h.chapterIndex).length;
                               return ListTile(
-                                title: Text(h.chapterTitle, style: const TextStyle(color: Color(0xFFA78BFA), fontSize: 12.5, fontWeight: FontWeight.w700)),
-                                subtitle: Text('...${h.snippet}...', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+                                title: Text(
+                                  'Ch ${chIdx + 1} · ${chapters[chIdx].title}',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Color(0xFFA78BFA), fontSize: 12.5, fontWeight: FontWeight.w700),
+                                ),
+                                subtitle: Text(
+                                  '...${h.snippet}...',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                                ),
+                                trailing: chapterHitCount > 1
+                                    ? Text(
+                                        '${h.occurrence + 1}/$chapterHitCount',
+                                        style: const TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.w600),
+                                      )
+                                    : null,
                                 onTap: () {
+                                  _searchHighlightQuery = lastQuery;
                                   Navigator.pop(ctx);
                                   _selectChapter(h.chapterIndex);
                                 },
@@ -1547,10 +1757,14 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _paperSwatch('Paper', ReaderTheme.light, Colors.white, const Color(0xFF111827), () => updateState(() => _theme = ReaderTheme.light, reloadHtml: true)),
-                      _paperSwatch('Sepia', ReaderTheme.sepia, const Color(0xFFF5ECD7), const Color(0xFF3A2D1D), () => updateState(() => _theme = ReaderTheme.sepia, reloadHtml: true)),
-                      _paperSwatch('Slate', ReaderTheme.dark, const Color(0xFF0E1420), const Color(0xFFE2E8F0), () => updateState(() => _theme = ReaderTheme.dark, reloadHtml: true)),
-                      _paperSwatch('OLED', ReaderTheme.highContrast, Colors.black, Colors.white, () => updateState(() => _theme = ReaderTheme.highContrast, reloadHtml: true)),
+                      for (final spec in kEpubPaperThemes)
+                        _paperSwatch(
+                          spec.label,
+                          spec.theme,
+                          spec.background,
+                          spec.foreground,
+                          () => updateState(() => _theme = spec.theme, reloadHtml: true),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -1667,7 +1881,10 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
             ),
           ),
           child: Center(
-            child: Text(label, style: TextStyle(color: ink, fontSize: 12, fontWeight: FontWeight.w700)),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label, maxLines: 1, style: TextStyle(color: ink, fontSize: 12, fontWeight: FontWeight.w700)),
+            ),
           ),
         ),
       ),
@@ -1818,11 +2035,21 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                                 style: TextStyle(color: headerFg, fontSize: 14, fontWeight: FontWeight.w700),
                               ),
                               if (chapters.isNotEmpty)
-                                Text(
-                                  'Ch ${_chapterIdx + 1}/${chapters.length} · ${chapters[_chapterIdx].title}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: headerSubFg, fontSize: 11.5, fontWeight: FontWeight.w500),
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        'Ch ${_chapterIdx + 1}/${chapters.length} · ${chapters[_chapterIdx].title}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: headerSubFg, fontSize: 11.5, fontWeight: FontWeight.w500),
+                                      ),
+                                    ),
+                                    if (_chapterNotes.containsKey(_chapterIdx)) ...[
+                                      const SizedBox(width: 4),
+                                      Icon(Icons.edit_note_rounded, size: 13, color: headerSubFg),
+                                    ],
+                                  ],
                                 ),
                             ],
                           ),
@@ -1845,12 +2072,12 @@ class _EpubReaderWidgetState extends State<EpubReaderWidget> {
                         ),
                         IconButton(
                           icon: Icon(Icons.text_fields_rounded, color: headerFg.withValues(alpha: 0.8), size: 20),
-                          tooltip: 'Paper, Page Flip & Typography',
+                          tooltip: 'Theme, Page Flip & Typography',
                           onPressed: _showAppearanceSheet,
                         ),
                         IconButton(
                           icon: Icon(Icons.menu_book_rounded, color: headerFg.withValues(alpha: 0.8), size: 20),
-                          tooltip: 'Contents, Bookmarks & Highlights',
+                          tooltip: 'Contents, Bookmarks, Highlights & Notes',
                           onPressed: _showTocSheet,
                         ),
                         IconButton(
