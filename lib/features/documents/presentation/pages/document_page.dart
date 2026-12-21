@@ -13,11 +13,16 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../pdf/presentation/pages/pdf_organizer_page.dart';
 import '../../data/services/archive_service.dart';
+import '../../data/services/document_creation_service.dart';
 import '../../data/services/document_service.dart';
+import '../../domain/document_creation_policy.dart';
 import '../../data/services/document_state_service.dart';
 import '../../data/services/document_thumbnail_service.dart';
 import '../../data/services/file_action_service.dart';
 import '../../domain/document_reader_contract.dart';
+import '../widgets/folio_create_menu.dart';
+import 'jot_note_editor_page.dart';
+import 'todo_lists_page.dart';
 import 'trash_page.dart';
 
 enum _DocSort { recent, name, progress, size, ext }
@@ -62,6 +67,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   bool _gridMode = false;
   bool _showSearch = false;
   bool _selectMode = false;
+  bool _createMenuOpen = false;
   bool _isPullRefreshing = false;
   final Set<String> _selectedPaths = {};
   String _searchQuery = '';
@@ -381,6 +387,209 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     );
   }
 
+  // ── Create (`+` FAB) ───────────────────────────────────────────────────────
+
+  Widget _buildCreateFab() {
+    final maxMenuHeight = MediaQuery.of(context).size.height * 0.62;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (_createMenuOpen)
+          Flexible(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxMenuHeight),
+              child: SingleChildScrollView(
+                child: FolioCreateMenu(onSelected: _onCreateAction),
+              ),
+            ),
+          ),
+        const SizedBox(height: 4),
+        Tooltip(
+          message: 'Create new',
+          child: FloatingActionButton(
+            key: const Key('folio-create-fab'),
+            heroTag: 'folio-create-fab',
+            onPressed: () =>
+                setState(() => _createMenuOpen = !_createMenuOpen),
+            backgroundColor: _kAccent,
+            foregroundColor: Colors.black,
+            child: AnimatedRotation(
+              turns: _createMenuOpen ? 0.125 : 0,
+              duration: const Duration(milliseconds: 150),
+              child:
+                  Icon(_createMenuOpen ? Icons.close_rounded : Icons.add_rounded),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _onCreateAction(FolioCreateAction action) async {
+    if (!mounted) return;
+    setState(() => _createMenuOpen = false);
+    switch (action) {
+      case FolioCreateAction.folder:
+        await _createNamedEntry(FolioCreateKind.folder);
+      case FolioCreateAction.note:
+      case FolioCreateAction.text:
+      case FolioCreateAction.tex:
+        final kind = switch (action) {
+          FolioCreateAction.note => FolioCreateKind.note,
+          FolioCreateAction.text => FolioCreateKind.text,
+          _ => FolioCreateKind.tex,
+        };
+        final saved = await Navigator.of(context).push<String>(
+          MaterialPageRoute(
+            builder: (_) => JotNoteEditorPage.create(
+              kind: kind,
+              initialDir: _selectedFolder,
+            ),
+          ),
+        );
+        if (saved != null && mounted) {
+          setState(() {
+            _activeCollectionId = null;
+            _activeFilter = 'family:${DocumentFamily.docsNotes.id}';
+            _activeExtChip = null;
+          });
+          await _service.scanAllDocuments();
+          if (mounted) {
+            MakawToast.success(context, 'Saved ${p.basename(saved)}');
+          }
+        }
+      case FolioCreateAction.spreadsheet:
+        await _createNamedEntry(FolioCreateKind.spreadsheet);
+      case FolioCreateAction.webPage:
+        await _createNamedEntry(FolioCreateKind.webPage);
+      case FolioCreateAction.todoLists:
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const TodoListsPage()),
+        );
+    }
+  }
+
+  Future<void> _createNamedEntry(FolioCreateKind kind) async {
+    final isFolder = kind.isFolder;
+    final name = await _promptEntryName(
+      title: isFolder
+          ? 'New Folder'
+          : kind == FolioCreateKind.spreadsheet
+              ? 'New Spreadsheet'
+              : 'New Web Page',
+      hint: isFolder ? 'Folder name' : 'File name',
+      confirmLabel: 'Create',
+    );
+    if (name == null || !mounted) return;
+    final dir = _selectedFolder ??
+        await DocumentCreationService.resolveDefaultDir();
+    final res = await DocumentCreationService.createDocument(
+      dirPath: dir,
+      kind: kind,
+      rawName: name,
+    );
+    if (!mounted) return;
+    if (res.success && res.destinationPath != null) {
+      final created = res.destinationPath!;
+      await _service.scanAllDocuments();
+      if (!mounted) return;
+      MakawToast.success(
+        context,
+        isFolder
+            ? 'Folder created: ${p.basename(created)}'
+            : 'Created ${p.basename(created)}',
+      );
+      if (!isFolder) widget.openFile(created);
+    } else {
+      MakawToast.error(context, res.error ?? 'Could not create the item.');
+    }
+  }
+
+  Future<String?> _promptEntryName({
+    required String title,
+    required String hint,
+    String confirmLabel = 'Create',
+    String initial = '',
+  }) async {
+    final ctrl = TextEditingController(text: initial);
+    if (initial.isNotEmpty) {
+      ctrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: initial.length,
+      );
+    }
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        final sc = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: sc.popupBg,
+          title: Text(title, style: TextStyle(color: sc.textPrimary)),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            style: TextStyle(color: sc.textPrimary),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: TextStyle(color: sc.textMuted),
+            ),
+            onSubmitted: (v) => Navigator.of(ctx).pop(v),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+              child: Text(confirmLabel),
+            ),
+          ],
+        );
+      },
+    );
+    // Intentionally not disposed here: the dialog exit animation still
+    // builds with this controller after the future completes. Controllers
+    // for one-shot prompts are left to GC (matches _promptCreateCollection).
+    return result;
+  }
+
+  Future<void> _openJotEditorExisting(DocumentFileInfo doc) async {
+    final saved = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => JotNoteEditorPage.existing(doc.filePath),
+      ),
+    );
+    if (saved != null && mounted) await _service.scanAllDocuments();
+  }
+
+  Future<void> _renameDocument(DocumentFileInfo doc) async {
+    final name = await _promptEntryName(
+      title: 'Rename',
+      hint: 'File name',
+      confirmLabel: 'Rename',
+      initial: doc.fileName,
+    );
+    if (name == null || !mounted) return;
+    final res = await FileActionService.renameItem(doc.filePath, name);
+    if (!mounted) return;
+    if (res.success &&
+        res.destinationPath != null &&
+        res.destinationPath != doc.filePath) {
+      final moved = res.destinationPath!;
+      await DocumentStateService.rekeyPath(doc.filePath, moved);
+      await _service.remapFavoritePath(doc.filePath, moved);
+      if (!mounted) return;
+      MakawToast.success(context, 'Renamed to ${p.basename(moved)}');
+      await _service.scanAllDocuments();
+    } else if (res.success) {
+      MakawToast.success(context, 'Name unchanged.');
+    } else {
+      MakawToast.error(context, res.error ?? 'Rename failed.');
+    }
+  }
+
   Widget _buildDocSelectionBar(List<DocumentFileInfo> scope) {
     final selectedDocs = scope.where((d) => _selectedPaths.contains(d.filePath)).toList();
     return Container(
@@ -498,9 +707,16 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: !_selectMode && _selectedFolder == null && !_showSearch,
+      canPop: !_createMenuOpen &&
+          !_selectMode &&
+          _selectedFolder == null &&
+          !_showSearch,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_createMenuOpen) {
+          setState(() => _createMenuOpen = false);
+          return;
+        }
         if (_selectMode) {
           setState(() {
             _selectMode = false;
@@ -526,6 +742,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           return Scaffold(
             backgroundColor: _kDark,
             appBar: _buildAppBar(isDesktop),
+            floatingActionButton: _selectMode ? null : _buildCreateFab(),
             body: isDesktop ? _buildDesktopBody() : _buildMobileBody(),
           );
         },
@@ -1724,6 +1941,12 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         case 'duplicate':
           await _duplicateDocuments([doc.filePath]);
           break;
+        case 'editJot':
+          await _openJotEditorExisting(doc);
+          break;
+        case 'rename':
+          await _renameDocument(doc);
+          break;
         case 'delete':
           await _deleteDocuments([doc.filePath]);
           break;
@@ -1745,24 +1968,36 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         backgroundColor: _kSurface,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
         builder: (ctx) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                title: Text(doc.fileName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700)),
-                subtitle: Text('${ext.toUpperCase()} · ${_formatSize(doc.fileSize)}', style: TextStyle(color: _kMuted, fontSize: 12)),
-              ),
-              Divider(color: _kBorder, height: 1),
-              for (final item in _menuItems(pinned, ext))
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.8,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 ListTile(
-                  dense: true,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    handle(item.value!);
-                  },
-                  title: item.child,
+                  title: Text(doc.fileName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700)),
+                  subtitle: Text('${ext.toUpperCase()} · ${_formatSize(doc.fileSize)}', style: TextStyle(color: _kMuted, fontSize: 12)),
                 ),
-            ],
+                Divider(color: _kBorder, height: 1),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final item in _menuItems(pinned, ext))
+                        ListTile(
+                          dense: true,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            handle(item.value!);
+                          },
+                          title: item.child,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -1771,6 +2006,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
 
   List<PopupMenuItem<String>> _menuItems(bool pinned, String ext) => [
     PopupMenuItem(value: 'open', child: Text('Open / Resume', style: TextStyle(color: _c.textPrimary))),
+    if (jotEditableExtensions.contains(ext))
+      PopupMenuItem(value: 'editJot', child: Text('Edit in Jot', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin Document' : 'Pin Document', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'finish', child: Text('Mark as Finished', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'collect', child: Text('Add to Collection', style: TextStyle(color: _c.textPrimary))),
@@ -1781,6 +2018,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     PopupMenuItem(value: 'copy', child: Text('Copy to…', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'move', child: Text('Move to…', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'duplicate', child: Text('Duplicate', style: TextStyle(color: _c.textPrimary))),
+    PopupMenuItem(value: 'rename', child: Text('Rename…', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'share', child: Text('Share File', style: TextStyle(color: _c.textPrimary))),
     const PopupMenuItem(value: 'delete', child: Text('Delete / Move to Trash', style: TextStyle(color: Colors.redAccent))),
   ];
@@ -1832,6 +2070,17 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                   onTap: () {
                     Navigator.of(ctx).pop();
                     _promptCreateCollection();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.checklist_rounded, color: Color(0xFF818CF8)),
+                  title: Text('Todo Lists', style: TextStyle(color: sc.textPrimary)),
+                  subtitle: Text('Checklists and tasks', style: TextStyle(color: sc.textMuted, fontSize: 12)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const TodoListsPage()),
+                    );
                   },
                 ),
                 ListTile(
