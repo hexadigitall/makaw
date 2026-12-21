@@ -154,6 +154,7 @@ class MakawTrashService {
           sourcePath: sourcePath,
           destinationPath: destPath,
           success: true,
+          trashId: id,
         ));
       } catch (e) {
         results.add(FileActionItemResult(

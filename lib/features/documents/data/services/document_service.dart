@@ -262,6 +262,29 @@ class DocumentService extends ChangeNotifier {
   }
 
   bool isFavorite(int id) => _favoriteIds.contains(id);
+
+  /// Carries favorite membership and the legacy reading-position entry from
+  /// [oldPath] to [newPath] after a rename. Ids are path-derived, so a
+  /// plain rename would otherwise silently drop both.
+  Future<void> remapFavoritePath(String oldPath, String newPath) async {
+    final oldId = stablePathId(oldPath);
+    final newId = stablePathId(newPath);
+    if (_favoriteIds.contains(oldId)) {
+      _favoriteIds.remove(oldId);
+      if (!_favoriteIds.contains(newId)) _favoriteIds.add(newId);
+      _saveFavorites();
+      notifyListeners();
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final oldKey = 'doc_pos_${oldPath.hashCode}';
+      final data = prefs.getString(oldKey);
+      if (data != null) {
+        await prefs.setString('doc_pos_${newPath.hashCode}', data);
+        await prefs.remove(oldKey);
+      }
+    } catch (_) {}
+  }
   List<DocumentFileInfo> get favorites => _allDocuments.where((d) => _favoriteIds.contains(d.id)).toList();
 
   Map<String, List<DocumentFileInfo>> get favoriteFolders {

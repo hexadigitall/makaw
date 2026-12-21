@@ -10,11 +10,13 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
+import '../../../../core/ui/selection_action_bar.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
 import '../../data/services/archive_service.dart';
 import '../../data/services/device_file_browser.dart';
 import '../../data/services/file_action_service.dart';
+import '../../data/services/makaw_trash_service.dart';
 import 'trash_page.dart';
 
 /// Full-device File Explorer for the Files / Documents ecosystem.
@@ -592,80 +594,69 @@ class _FoldersPageState extends State<FoldersPage> {
   }
 
   Widget _buildSelectionBar() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      color: _c.surface,
-      child: Row(
-        children: [
-          IconButton(
-            icon: Icon(Icons.close_rounded, color: _c.textSecondary, size: 20),
-            visualDensity: VisualDensity.compact,
-            onPressed: () => setState(() {
-              _selectMode = false;
-              _selectedPaths.clear();
-            }),
-          ),
-          Text('${_selectedPaths.length} selected', style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.bold, fontSize: 13)),
-          const Spacer(),
-          IconButton(
-            icon: Icon(Icons.drive_file_move_outlined, color: _c.textSecondary, size: 20),
-            tooltip: 'Move to…',
-            visualDensity: VisualDensity.compact,
-            onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMovePaths(_selectedPaths.toList(), move: true),
-          ),
-          IconButton(
-            icon: Icon(Icons.copy_outlined, color: _c.textSecondary, size: 19),
-            tooltip: 'Copy to…',
-            visualDensity: VisualDensity.compact,
-            onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMovePaths(_selectedPaths.toList(), move: false),
-          ),
-          IconButton(
-            icon: const Icon(Icons.copy_all_rounded, color: Colors.cyanAccent, size: 19),
-            tooltip: 'Duplicate',
-            visualDensity: VisualDensity.compact,
-            onPressed: _selectedPaths.isEmpty ? null : () => _duplicatePaths(_selectedPaths.toList()),
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 21),
-            tooltip: 'Delete',
-            visualDensity: VisualDensity.compact,
-            onPressed: _selectedPaths.isEmpty ? null : () => _deletePathsDialog(_selectedPaths.toList()),
-          ),
-          PopupMenuButton<String>(
-            icon: Icon(Icons.more_vert_rounded, color: _c.textSecondary, size: 20),
-            color: _c.popupBg,
-            tooltip: 'More selection actions',
-            onSelected: (v) {
-              if (v == 'select_all') {
-                final src = _searchMode ? _searchResults : _entries;
-                setState(() => _selectedPaths.addAll(src.map((e) => e.path)));
-              } else if (v == 'zip' && _selectedPaths.isNotEmpty) {
-                _compressDialog(_selectedPaths.toList());
-              } else if (v == 'share' && _selectedPaths.isNotEmpty) {
-                BatchShareService.showSheet(
-                  context,
-                  paths: _selectedPaths.toList(),
-                  zipPrefix: 'makaw_files',
-                );
-              } else if (v == 'copy_paths' && _selectedPaths.isNotEmpty) {
-                BatchShareService.copyPaths(_selectedPaths.toList());
-                _toast('Copied ${_selectedPaths.length} path${_selectedPaths.length == 1 ? '' : 's'}');
-              } else if (v == 'duplicate' && _selectedPaths.isNotEmpty) {
-                _duplicatePaths(_selectedPaths.toList());
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 'select_all', child: Text('Select All', style: TextStyle(color: _c.textPrimary))),
-              if (_selectedPaths.isNotEmpty) ...[
-                PopupMenuItem(value: 'duplicate', child: Text('Duplicate', style: TextStyle(color: _c.textPrimary))),
-                PopupMenuItem(value: 'zip', child: Text('Compress to .zip', style: TextStyle(color: _c.textPrimary))),
-                PopupMenuItem(value: 'share', child: Text('Share files…', style: TextStyle(color: _c.textPrimary))),
-                PopupMenuItem(value: 'copy_paths', child: Text('Copy file paths', style: TextStyle(color: _c.textPrimary))),
-              ],
-            ],
-          ),
-        ],
-      ),
+    final paths = _selectedPaths.toList();
+    final hasSel = paths.isNotEmpty;
+    return SelectionActionBar(
+      title: '${_selectedPaths.length} selected',
+      onClose: () => setState(() {
+        _selectMode = false;
+        _selectedPaths.clear();
+      }),
+      onSelectAll: () {
+        final src = _searchMode ? _searchResults : _entries;
+        setState(() => _selectedPaths.addAll(src.map((e) => e.path)));
+      },
+      actions: [
+        SelectionAction(
+          label: 'Move',
+          icon: Icons.drive_file_move_outlined,
+          onTap: hasSel ? () => _copyOrMovePaths(paths, move: true) : null,
+        ),
+        SelectionAction(
+          label: 'Copy',
+          icon: Icons.copy_outlined,
+          onTap: hasSel ? () => _copyOrMovePaths(paths, move: false) : null,
+        ),
+        SelectionAction(
+          label: 'Duplicate',
+          icon: Icons.copy_all_rounded,
+          onTap: hasSel ? () => _duplicatePaths(paths) : null,
+        ),
+        SelectionAction(
+          label: 'ZIP',
+          icon: Icons.folder_zip_outlined,
+          onTap: hasSel ? () => _compressDialog(paths) : null,
+        ),
+        SelectionAction(
+          label: 'Share',
+          icon: Icons.share_rounded,
+          onTap: hasSel
+              ? () => BatchShareService.showSheet(
+                    context,
+                    paths: paths,
+                    zipPrefix: 'makaw_files',
+                  )
+              : null,
+        ),
+        SelectionAction(
+          label: 'Copy paths',
+          icon: Icons.link_rounded,
+          onTap: hasSel
+              ? () {
+                  BatchShareService.copyPaths(paths);
+                  _toast(
+                      'Copied ${paths.length} path${paths.length == 1 ? '' : 's'}');
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Delete',
+          icon: Icons.delete_outline_rounded,
+          danger: true,
+          filled: true,
+          onTap: hasSel ? () => _deletePathsDialog(paths) : null,
+        ),
+      ],
     );
   }
 
@@ -1562,26 +1553,45 @@ class _FoldersPageState extends State<FoldersPage> {
     });
     if (!_isHome) _load(_currentPath);
     if (_searchMode) _triggerSearch(_searchCtrl.text);
+    final trashIds = choice == 'trash'
+        ? res.results
+            .where((r) => r.success && r.trashId != null)
+            .map((r) => r.trashId!)
+            .toList()
+        : <String>[];
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(res.summaryMessage),
         behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
         action: choice == 'trash'
-            ? SnackBarAction(
-                label: 'Open Trash',
-                onPressed: () {
-                  if (!mounted) return;
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => TrashPage(
-                        onChanged: () {
-                          if (!_isHome && mounted) _load(_currentPath);
-                        },
-                      ),
-                    ),
-                  );
-                },
-              )
+            ? (trashIds.isEmpty
+                ? SnackBarAction(
+                    label: 'Open Trash',
+                    onPressed: () {
+                      if (!mounted) return;
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => TrashPage(
+                            onChanged: () {
+                              if (!_isHome && mounted) _load(_currentPath);
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  )
+                : SnackBarAction(
+                    label: 'Undo',
+                    onPressed: () async {
+                      final restored = await MakawTrashService.instance
+                          .restoreFromTrash(trashIds);
+                      if (!mounted) return;
+                      _toast(restored.summaryMessage);
+                      if (!_isHome) _load(_currentPath);
+                      if (_searchMode) _triggerSearch(_searchCtrl.text);
+                    },
+                  ))
             : null,
       ),
     );

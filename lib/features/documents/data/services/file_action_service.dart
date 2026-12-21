@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../../../../core/platform/file_exclusion_filter.dart';
+import '../../domain/document_creation_policy.dart';
 import '../../domain/file_action_contract.dart';
 import 'makaw_trash_service.dart';
 
@@ -125,6 +127,107 @@ class FileActionService {
       }
     }
     return FileBatchResult(action: FileActionKind.duplicate, results: results);
+  }
+
+  /// Renames items in place from a source-path to new-name map.
+  ///
+  /// Names are sanitized via [sanitizeRenameName]; renaming onto an existing
+  /// sibling or a safety-filter blocked name fails explicitly instead of
+  /// overwriting. Renaming to the current name is a skipped success.
+  static Future<FileBatchResult> renameItems(
+    Map<String, String> renames,
+  ) async {
+    final results = <FileActionItemResult>[];
+    for (final entry in renames.entries) {
+      final sourcePath = entry.key;
+      final clean = sanitizeRenameName(entry.value);
+      if (clean == null) {
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          success: false,
+          error: 'Enter a valid name.',
+        ));
+        continue;
+      }
+      final isDir = Directory(sourcePath).existsSync();
+      final isFile = !isDir && File(sourcePath).existsSync();
+      if (!isDir && !isFile) {
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          success: false,
+          error: 'Source item not found',
+        ));
+        continue;
+      }
+      if (clean == p.basename(sourcePath)) {
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          destinationPath: sourcePath,
+          success: true,
+          skipped: true,
+        ));
+        continue;
+      }
+      final destPath = p.join(p.dirname(sourcePath), clean);
+      if (FileExclusionFilter.shouldExclude(destPath)) {
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          success: false,
+          error: 'That name is blocked by Makaw safety filters.',
+        ));
+        continue;
+      }
+      if (File(destPath).existsSync() || Directory(destPath).existsSync()) {
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          success: false,
+          error: 'An item named "$clean" already exists here.',
+        ));
+        continue;
+      }
+      try {
+        if (isDir) {
+          try {
+            await Directory(sourcePath).rename(destPath);
+          } catch (_) {
+            await _copyDirectoryRecursive(
+                Directory(sourcePath), Directory(destPath));
+            Directory(sourcePath).deleteSync(recursive: true);
+          }
+        } else {
+          try {
+            await File(sourcePath).rename(destPath);
+          } catch (_) {
+            final copied = await File(sourcePath).copy(destPath);
+            if (copied.lengthSync() != File(sourcePath).lengthSync()) {
+              throw const FileSystemException('Rename verification failed');
+            }
+            File(sourcePath).deleteSync();
+          }
+        }
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          destinationPath: destPath,
+          success: true,
+        ));
+      } catch (e) {
+        results.add(FileActionItemResult(
+          sourcePath: sourcePath,
+          success: false,
+          error: '$e',
+        ));
+      }
+    }
+    return FileBatchResult(action: FileActionKind.rename, results: results);
+  }
+
+  /// Single-item convenience wrapper around [renameItems].
+  static Future<FileActionItemResult> renameItem(
+    String sourcePath,
+    String newName,
+  ) async {
+    final batch = await renameItems({sourcePath: newName});
+    return batch.results.single;
   }
 
   static Future<FileBatchResult> moveItems(

@@ -257,4 +257,55 @@ class DocumentStateService {
       );
     } catch (_) {}
   }
+
+  /// Moves reading state and collection membership from [oldPath] to
+  /// [newPath] after a rename, so progress, pins, bookmarks, and shelf
+  /// membership survive. Safe to call when no state exists.
+  static Future<void> rekeyPath(String oldPath, String newPath) async {
+    if (oldPath == newPath) return;
+    final existing = _cache.remove(oldPath);
+    DocumentReadingState? moved;
+    if (existing != null) {
+      moved = DocumentReadingState(
+        filePath: newPath,
+        title: p.basename(newPath),
+        format: existing.format,
+        currentPage: existing.currentPage,
+        totalPages: existing.totalPages,
+        scrollProgress: existing.scrollProgress,
+        scrollOffset: existing.scrollOffset,
+        zoomScale: existing.zoomScale,
+        lastRead: existing.lastRead,
+        theme: existing.theme,
+        fontSize: existing.fontSize,
+        bookmarks: existing.bookmarks,
+        readingStatus: existing.readingStatus,
+        isPinned: existing.isPinned,
+      );
+      _cache[newPath] = moved;
+    }
+    for (final paths in _collectionPathsCache.values) {
+      if (paths.remove(oldPath)) paths.add(newPath);
+    }
+    _bump();
+    final db = _db;
+    if (db == null) return;
+    try {
+      if (moved != null) {
+        await db.delete('document_state',
+            where: 'file_path = ?', whereArgs: [oldPath]);
+        await db.insert(
+          'document_state',
+          moved.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      await db.update(
+        'document_collection_items',
+        {'file_path': newPath},
+        where: 'file_path = ?',
+        whereArgs: [oldPath],
+      );
+    } catch (_) {}
+  }
 }

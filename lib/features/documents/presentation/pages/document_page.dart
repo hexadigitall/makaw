@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,15 +10,25 @@ import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../../../core/ui/selection_action_bar.dart';
+import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../pdf/presentation/pages/pdf_organizer_page.dart';
+import '../../../viewer/presentation/pages/sheet_editor_page.dart';
 import '../../data/services/archive_service.dart';
+import '../../data/services/document_creation_service.dart';
+import '../../data/services/document_export_service.dart';
 import '../../data/services/document_service.dart';
+import '../../domain/document_creation_policy.dart';
 import '../../data/services/document_state_service.dart';
 import '../../data/services/document_thumbnail_service.dart';
 import '../../data/services/file_action_service.dart';
+import '../../data/services/makaw_trash_service.dart';
 import '../../domain/document_reader_contract.dart';
+import '../widgets/folio_create_menu.dart';
+import 'jot_note_editor_page.dart';
+import 'todo_lists_page.dart';
 import 'trash_page.dart';
 
 enum _DocSort { recent, name, progress, size, ext }
@@ -34,12 +45,16 @@ class DocumentWidget extends ConsumerStatefulWidget {
   final String initialTab;
   final bool autoScan;
 
+  /// Injectable trash service (host tests point it at a temp root).
+  final MakawTrashService? trashService;
+
   const DocumentWidget({
     super.key,
     required this.openFile,
     this.onRevealInExplorer,
     this.initialTab = 'all',
     this.autoScan = true,
+    this.trashService,
   });
 
   @override
@@ -62,6 +77,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   bool _gridMode = false;
   bool _showSearch = false;
   bool _selectMode = false;
+  bool _createMenuOpen = false;
   bool _isPullRefreshing = false;
   final Set<String> _selectedPaths = {};
   String _searchQuery = '';
@@ -72,6 +88,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   final TextEditingController _searchCtrl = TextEditingController();
 
   DocumentService get _service => _boundService ?? ref.read(documentServiceProvider) ?? DocumentService();
+
+  MakawTrashService get _trash => widget.trashService ?? MakawTrashService.instance;
 
   @override
   void initState() {
@@ -349,6 +367,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       paths,
       permanent: permanent,
       originWorkspace: 'documents',
+      trashService: _trash,
     );
     if (!mounted) return;
     setState(() {
@@ -356,13 +375,29 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       _selectedPaths.clear();
     });
     if (!permanent && res.succeeded > 0) {
+      final trashIds = res.results
+          .where((r) => r.success && r.trashId != null)
+          .map((r) => r.trashId!)
+          .toList();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(res.summaryMessage),
-          action: SnackBarAction(
-            label: 'Open Trash',
-            onPressed: () => _openTrashPage(),
-          ),
+          duration: const Duration(seconds: 6),
+          action: trashIds.isEmpty
+              ? SnackBarAction(label: 'Open Trash', onPressed: _openTrashPage)
+              : SnackBarAction(
+                  label: 'Undo',
+                  onPressed: () async {
+                    final restored = await _trash.restoreFromTrash(trashIds);
+                    if (!mounted) return;
+                    if (restored.hasFailures) {
+                      MakawToast.error(context, restored.summaryMessage);
+                    } else {
+                      MakawToast.success(context, restored.summaryMessage);
+                    }
+                    await _service.scanAllDocuments();
+                  },
+                ),
         ),
       );
     } else if (res.hasFailures) {
@@ -381,115 +416,463 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     );
   }
 
-  Widget _buildDocSelectionBar(List<DocumentFileInfo> scope) {
-    final selectedDocs = scope.where((d) => _selectedPaths.contains(d.filePath)).toList();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      color: _c.surfaceHigh,
-      child: Row(
-        children: [
-          IconButton(
-            icon: Icon(Icons.close_rounded, color: _c.textPrimary),
-            onPressed: () => setState(() {
-              _selectMode = false;
-              _selectedPaths.clear();
-            }),
-          ),
-          Expanded(
-            child: Text(
-              '${_selectedPaths.length} selected',
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w700),
-            ),
-          ),
+  // ── Create (`+` FAB) ───────────────────────────────────────────────────────
+
+  Widget _buildCreateFab() {
+    final maxMenuHeight = MediaQuery.of(context).size.height * 0.62;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (_createMenuOpen)
           Flexible(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
-                    tooltip: 'Select All',
-                    onPressed: () => setState(() => _selectedPaths.addAll(scope.map((d) => d.filePath))),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.copy_rounded, color: _c.textSecondary, size: 20),
-                    tooltip: 'Copy Selected',
-                    onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: false),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.drive_file_move_outline, color: _c.textSecondary, size: 20),
-                    tooltip: 'Move Selected',
-                    onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: true),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.copy_all_rounded, color: _c.textSecondary, size: 20),
-                    tooltip: 'Duplicate Selected',
-                    onPressed: _selectedPaths.isEmpty ? null : () => _duplicateDocuments(_selectedPaths.toList()),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.star_rounded, color: Colors.amber, size: 20),
-                    tooltip: 'Pin Selected',
-                    onPressed: _selectedPaths.isEmpty
-                        ? null
-                        : () async {
-                            for (final d in selectedDocs) {
-                              await DocumentStateService.saveProgress(d.filePath, title: d.fileName, isPinned: true);
-                            }
-                            if (mounted) {
-                              setState(() {
-                                _selectMode = false;
-                                _selectedPaths.clear();
-                              });
-                            }
-                          },
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.folder_zip_outlined, color: Color(0xFFFB923C), size: 20),
-                    tooltip: 'Archive Selected as ZIP',
-                    onPressed: _selectedPaths.isEmpty
-                        ? null
-                        : () async {
-                            final outZip = p.join(
-                              PlatformPaths.defaultDownloadsHint(),
-                              'makaw_docs_${DateTime.now().millisecondsSinceEpoch}.zip',
-                            );
-                            final res = await ArchiveService.createZip(sourcePaths: _selectedPaths.toList(), outputZipPath: outZip);
-                            if (!mounted) return;
-                            setState(() {
-                              _selectMode = false;
-                              _selectedPaths.clear();
-                            });
-                            if (res.success) {
-                              MakawToast.success(context, 'ZIP saved: ${p.basename(outZip)}');
-                            } else {
-                              MakawToast.error(context, res.message);
-                            }
-                          },
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.share_rounded, color: Color(0xFF38BDF8), size: 20),
-                    tooltip: 'Share Selected',
-                    onPressed: _selectedPaths.isEmpty
-                        ? null
-                        : () => BatchShareService.showSheet(
-                              context,
-                              paths: _selectedPaths.toList(),
-                              zipPrefix: 'makaw_docs',
-                            ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
-                    tooltip: 'Delete Selected',
-                    onPressed: _selectedPaths.isEmpty ? null : () => _deleteDocuments(_selectedPaths.toList()),
-                  ),
-                ],
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxMenuHeight),
+              child: SingleChildScrollView(
+                child: FolioCreateMenu(onSelected: _onCreateAction),
               ),
             ),
           ),
-        ],
+        const SizedBox(height: 4),
+        Tooltip(
+          message: 'Create new',
+          child: FloatingActionButton(
+            key: const Key('folio-create-fab'),
+            heroTag: 'folio-create-fab',
+            onPressed: () =>
+                setState(() => _createMenuOpen = !_createMenuOpen),
+            backgroundColor: _kAccent,
+            foregroundColor: Colors.black,
+            child: AnimatedRotation(
+              turns: _createMenuOpen ? 0.125 : 0,
+              duration: const Duration(milliseconds: 150),
+              child:
+                  Icon(_createMenuOpen ? Icons.close_rounded : Icons.add_rounded),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _onCreateAction(FolioCreateAction action) async {
+    if (!mounted) return;
+    setState(() => _createMenuOpen = false);
+    switch (action) {
+      case FolioCreateAction.folder:
+        await _createNamedEntry(FolioCreateKind.folder);
+      case FolioCreateAction.note:
+      case FolioCreateAction.text:
+      case FolioCreateAction.tex:
+        final kind = switch (action) {
+          FolioCreateAction.note => FolioCreateKind.note,
+          FolioCreateAction.text => FolioCreateKind.text,
+          _ => FolioCreateKind.tex,
+        };
+        final saved = await Navigator.of(context).push<String>(
+          MaterialPageRoute(
+            builder: (_) => JotNoteEditorPage.create(
+              kind: kind,
+              initialDir: _selectedFolder,
+            ),
+          ),
+        );
+        if (saved != null && mounted) {
+          setState(() {
+            _activeCollectionId = null;
+            _activeFilter = 'family:${DocumentFamily.docsNotes.id}';
+            _activeExtChip = null;
+          });
+          await _service.scanAllDocuments();
+          if (mounted) {
+            MakawToast.success(context, 'Saved ${p.basename(saved)}');
+          }
+        }
+      case FolioCreateAction.spreadsheet:
+        await _createNamedEntry(FolioCreateKind.spreadsheet);
+      case FolioCreateAction.webPage:
+        await _createNamedEntry(FolioCreateKind.webPage);
+      case FolioCreateAction.todoLists:
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const TodoListsPage()),
+        );
+    }
+  }
+
+  Future<void> _createNamedEntry(FolioCreateKind kind) async {
+    final isFolder = kind.isFolder;
+    final name = await _promptEntryName(
+      title: isFolder
+          ? 'New Folder'
+          : kind == FolioCreateKind.spreadsheet
+              ? 'New Spreadsheet'
+              : 'New Web Page',
+      hint: isFolder ? 'Folder name' : 'File name',
+      confirmLabel: 'Create',
+    );
+    if (name == null || !mounted) return;
+    final dir = _selectedFolder ??
+        await DocumentCreationService.resolveDefaultDir();
+    final res = await DocumentCreationService.createDocument(
+      dirPath: dir,
+      kind: kind,
+      rawName: name,
+    );
+    if (!mounted) return;
+    if (res.success && res.destinationPath != null) {
+      final created = res.destinationPath!;
+      await _service.scanAllDocuments();
+      if (!mounted) return;
+      MakawToast.success(
+        context,
+        isFolder
+            ? 'Folder created: ${p.basename(created)}'
+            : 'Created ${p.basename(created)}',
+      );
+      if (!isFolder) {
+        if (kind == FolioCreateKind.spreadsheet) {
+          await _openSheetEditor(created);
+        } else {
+          widget.openFile(created);
+        }
+      }
+    } else {
+      MakawToast.error(context, res.error ?? 'Could not create the item.');
+    }
+  }
+
+  Future<String?> _promptEntryName({
+    required String title,
+    required String hint,
+    String confirmLabel = 'Create',
+    String initial = '',
+  }) async {
+    final ctrl = TextEditingController(text: initial);
+    if (initial.isNotEmpty) {
+      ctrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: initial.length,
+      );
+    }
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        final sc = MakawColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: sc.popupBg,
+          title: Text(title, style: TextStyle(color: sc.textPrimary)),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            style: TextStyle(color: sc.textPrimary),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: TextStyle(color: sc.textMuted),
+            ),
+            onSubmitted: (v) => Navigator.of(ctx).pop(v),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+              child: Text(confirmLabel),
+            ),
+          ],
+        );
+      },
+    );
+    // Intentionally not disposed here: the dialog exit animation still
+    // builds with this controller after the future completes. Controllers
+    // for one-shot prompts are left to GC (matches _promptCreateCollection).
+    return result;
+  }
+
+  Future<void> _openJotEditorExisting(DocumentFileInfo doc) async {
+    final saved = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => JotNoteEditorPage.existing(doc.filePath),
       ),
+    );
+    if (saved != null && mounted) await _service.scanAllDocuments();
+  }
+
+  Future<void> _exportDocument(
+    DocumentFileInfo doc,
+    DocumentExportFormat format,
+  ) async {
+    final isDocx = format == DocumentExportFormat.docx;
+    try {
+      final file = File(doc.filePath);
+      if (file.lengthSync() > 5 * 1024 * 1024) {
+        MakawToast.error(context, 'File is too large to export here.');
+        return;
+      }
+      final markdown = file.readAsStringSync();
+      final name = await _promptEntryName(
+        title: isDocx ? 'Export DOCX' : 'Export HTML',
+        hint: 'File name',
+        confirmLabel: 'Export',
+        initial: p.basenameWithoutExtension(doc.fileName),
+      );
+      if (name == null || !mounted) return;
+      final stem = sanitizeEntryStem(name);
+      if (stem.isEmpty) {
+        MakawToast.error(context, 'Enter a valid name.');
+        return;
+      }
+      final fileName = '$stem${isDocx ? '.docx' : '.html'}';
+      if (FileExclusionFilter.shouldExclude(p.join(doc.folder, fileName))) {
+        MakawToast.error(
+            context, 'That name is blocked by Makaw safety filters.');
+        return;
+      }
+      final bytes = isDocx
+          ? DocumentExportService.buildDocxBytes(
+              markdown: markdown,
+              baseDir: doc.folder,
+              title: p.basenameWithoutExtension(doc.fileName),
+            )
+          : utf8.encode(DocumentExportService.buildHtml(
+              markdown: markdown,
+              baseDir: doc.folder,
+              title: p.basenameWithoutExtension(doc.fileName),
+            ));
+      final dest =
+          FileActionService.resolveNonCollidingPath(doc.folder, fileName);
+      File(dest).writeAsBytesSync(bytes, flush: true);
+      if (!mounted) return;
+      MakawToast.success(context, 'Exported ${p.basename(dest)}');
+      await _service.scanAllDocuments();
+    } catch (e) {
+      if (mounted) MakawToast.error(context, 'Export failed: $e');
+    }
+  }
+
+  Future<void> _openSheetEditor(String path) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SheetEditorPage(filePath: path)),
+    );
+    if (mounted) await _service.scanAllDocuments();
+  }
+
+  Future<void> _renameDocument(DocumentFileInfo doc) async {
+    final name = await _promptEntryName(
+      title: 'Rename',
+      hint: 'File name',
+      confirmLabel: 'Rename',
+      initial: doc.fileName,
+    );
+    if (name == null || !mounted) return;
+    final res = await FileActionService.renameItem(doc.filePath, name);
+    if (!mounted) return;
+    if (res.success &&
+        res.destinationPath != null &&
+        res.destinationPath != doc.filePath) {
+      final moved = res.destinationPath!;
+      await DocumentStateService.rekeyPath(doc.filePath, moved);
+      await _service.remapFavoritePath(doc.filePath, moved);
+      if (!mounted) return;
+      MakawToast.success(context, 'Renamed to ${p.basename(moved)}');
+      await _service.scanAllDocuments();
+    } else if (res.success) {
+      MakawToast.success(context, 'Name unchanged.');
+    } else {
+      MakawToast.error(context, res.error ?? 'Rename failed.');
+    }
+  }
+
+  Widget _buildDocSelectionBar(List<DocumentFileInfo> scope) {
+    final selectedDocs =
+        scope.where((d) => _selectedPaths.contains(d.filePath)).toList();
+    final paths = selectedDocs.map((d) => d.filePath).toList();
+    final hasSel = paths.isNotEmpty;
+    final single = selectedDocs.length == 1 ? selectedDocs.first : null;
+    bool isPinnedDoc(DocumentFileInfo d) =>
+        (DocumentStateService.peekState(d.filePath)?.isPinned ?? false) ||
+        _service.isFavorite(d.id);
+    final allPinned = hasSel && selectedDocs.every(isPinnedDoc);
+
+    void exitSelect() => setState(() {
+          _selectMode = false;
+          _selectedPaths.clear();
+        });
+
+    return SelectionActionBar(
+      title: '${selectedDocs.length} selected',
+      onClose: exitSelect,
+      onSelectAll: () =>
+          setState(() => _selectedPaths.addAll(scope.map((d) => d.filePath))),
+      actions: [
+        SelectionAction(
+          label: 'Open',
+          icon: Icons.menu_book_rounded,
+          onTap: single == null ? null : () => widget.openFile(single.filePath),
+        ),
+        SelectionAction(
+          label: 'Share',
+          icon: Icons.share_rounded,
+          onTap: hasSel
+              ? () => BatchShareService.showSheet(
+                    context,
+                    paths: paths,
+                    zipPrefix: 'makaw_docs',
+                  )
+              : null,
+        ),
+        SelectionAction(
+          label: 'Copy',
+          icon: Icons.copy_rounded,
+          onTap: hasSel ? () => _copyOrMoveDocuments(paths, move: false) : null,
+        ),
+        SelectionAction(
+          label: 'Move',
+          icon: Icons.drive_file_move_outline,
+          onTap: hasSel ? () => _copyOrMoveDocuments(paths, move: true) : null,
+        ),
+        SelectionAction(
+          label: 'Duplicate',
+          icon: Icons.copy_all_rounded,
+          onTap: hasSel ? () => _duplicateDocuments(paths) : null,
+        ),
+        SelectionAction(
+          label: allPinned ? 'Unpin' : 'Pin',
+          icon: Icons.star_rounded,
+          onTap: hasSel
+              ? () async {
+                  for (final d in selectedDocs) {
+                    await DocumentStateService.saveProgress(
+                      d.filePath,
+                      title: d.fileName,
+                      isPinned: !allPinned,
+                    );
+                  }
+                  if (mounted) exitSelect();
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Finished',
+          icon: Icons.check_circle_outline_rounded,
+          onTap: hasSel
+              ? () async {
+                  for (final d in selectedDocs) {
+                    await DocumentStateService.saveProgress(
+                      d.filePath,
+                      title: d.fileName,
+                      scrollProgress: 1.0,
+                      readingStatus: ReadingStatus.finished,
+                    );
+                  }
+                  if (!mounted) return;
+                  exitSelect();
+                  MakawToast.success(context, 'Marked finished');
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Collect',
+          icon: Icons.bookmarks_outlined,
+          onTap: hasSel ? () => _showBatchCollectionSheet(paths) : null,
+        ),
+        SelectionAction(
+          label: 'Rename',
+          icon: Icons.edit_rounded,
+          onTap: single == null ? null : () => _renameDocument(single),
+        ),
+        SelectionAction(
+          label: 'ZIP',
+          icon: Icons.folder_zip_outlined,
+          onTap: hasSel
+              ? () async {
+                  final outZip = p.join(
+                    PlatformPaths.defaultDownloadsHint(),
+                    'makaw_docs_${DateTime.now().millisecondsSinceEpoch}.zip',
+                  );
+                  final res = await ArchiveService.createZip(
+                      sourcePaths: paths, outputZipPath: outZip);
+                  if (!mounted) return;
+                  exitSelect();
+                  if (res.success) {
+                    MakawToast.success(
+                        context, 'ZIP saved: ${p.basename(outZip)}');
+                  } else {
+                    MakawToast.error(context, res.message);
+                  }
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Delete',
+          icon: Icons.delete_outline_rounded,
+          danger: true,
+          filled: true,
+          onTap: hasSel ? () => _deleteDocuments(paths) : null,
+        ),
+      ],
+    );
+  }
+
+  void _showBatchCollectionSheet(List<String> paths) {
+    final cols = DocumentStateService.cachedCollections;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: _kSurface,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) {
+        final sc = MakawColors.of(ctx);
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text('Add ${paths.length} to collection',
+                    style: TextStyle(
+                        color: sc.textPrimary, fontWeight: FontWeight.w700)),
+              ),
+              if (cols.isEmpty)
+                ListTile(
+                  leading: const Icon(Icons.add_rounded, color: _kAccent),
+                  title: Text('Create first collection...',
+                      style: TextStyle(color: sc.textPrimary)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _promptCreateCollection();
+                  },
+                ),
+              for (final col in cols)
+                ListTile(
+                  leading:
+                      Icon(Icons.bookmark_rounded, color: Color(col.colorHex)),
+                  title: Text(col.name,
+                      style: TextStyle(color: sc.textPrimary)),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    var added = 0;
+                    for (final path in paths) {
+                      if (!DocumentStateService.pathsInCollection(col.id)
+                          .contains(path)) {
+                        await DocumentStateService.addToCollection(
+                            col.id, path);
+                        added++;
+                      }
+                    }
+                    if (!mounted) return;
+                    setState(() {
+                      _selectMode = false;
+                      _selectedPaths.clear();
+                    });
+                    MakawToast.success(
+                        context, 'Added $added to ${col.name}');
+                  },
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -498,9 +881,16 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: !_selectMode && _selectedFolder == null && !_showSearch,
+      canPop: !_createMenuOpen &&
+          !_selectMode &&
+          _selectedFolder == null &&
+          !_showSearch,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_createMenuOpen) {
+          setState(() => _createMenuOpen = false);
+          return;
+        }
         if (_selectMode) {
           setState(() {
             _selectMode = false;
@@ -526,6 +916,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           return Scaffold(
             backgroundColor: _kDark,
             appBar: _buildAppBar(isDesktop),
+            floatingActionButton: _selectMode ? null : _buildCreateFab(),
             body: isDesktop ? _buildDesktopBody() : _buildMobileBody(),
           );
         },
@@ -651,6 +1042,16 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             onPressed: () => setState(() => _sortReversed = !_sortReversed),
           ),
         ],
+        IconButton(
+          icon: Icon(
+              _selectMode ? Icons.deselect_rounded : Icons.checklist_rounded,
+              color: _c.textPrimary),
+          tooltip: 'Select documents',
+          onPressed: () => setState(() {
+            _selectMode = !_selectMode;
+            if (!_selectMode) _selectedPaths.clear();
+          }),
+        ),
         IconButton(
           icon: Icon(Icons.delete_outline_rounded, color: _c.textPrimary),
           tooltip: 'Trash',
@@ -1724,6 +2125,21 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         case 'duplicate':
           await _duplicateDocuments([doc.filePath]);
           break;
+        case 'editJot':
+          await _openJotEditorExisting(doc);
+          break;
+        case 'editSheet':
+          await _openSheetEditor(doc.filePath);
+          break;
+        case 'exportDocx':
+          await _exportDocument(doc, DocumentExportFormat.docx);
+          break;
+        case 'exportHtml':
+          await _exportDocument(doc, DocumentExportFormat.html);
+          break;
+        case 'rename':
+          await _renameDocument(doc);
+          break;
         case 'delete':
           await _deleteDocuments([doc.filePath]);
           break;
@@ -1745,24 +2161,36 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         backgroundColor: _kSurface,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
         builder: (ctx) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                title: Text(doc.fileName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700)),
-                subtitle: Text('${ext.toUpperCase()} · ${_formatSize(doc.fileSize)}', style: TextStyle(color: _kMuted, fontSize: 12)),
-              ),
-              Divider(color: _kBorder, height: 1),
-              for (final item in _menuItems(pinned, ext))
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.8,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 ListTile(
-                  dense: true,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    handle(item.value!);
-                  },
-                  title: item.child,
+                  title: Text(doc.fileName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700)),
+                  subtitle: Text('${ext.toUpperCase()} · ${_formatSize(doc.fileSize)}', style: TextStyle(color: _kMuted, fontSize: 12)),
                 ),
-            ],
+                Divider(color: _kBorder, height: 1),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final item in _menuItems(pinned, ext))
+                        ListTile(
+                          dense: true,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            handle(item.value!);
+                          },
+                          title: item.child,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -1771,6 +2199,14 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
 
   List<PopupMenuItem<String>> _menuItems(bool pinned, String ext) => [
     PopupMenuItem(value: 'open', child: Text('Open / Resume', style: TextStyle(color: _c.textPrimary))),
+    if (jotEditableExtensions.contains(ext))
+      PopupMenuItem(value: 'editJot', child: Text('Edit in Jot', style: TextStyle(color: _c.textPrimary))),
+    if (ext == 'csv' || ext == 'tsv')
+      PopupMenuItem(value: 'editSheet', child: Text('Edit Sheet', style: TextStyle(color: _c.textPrimary))),
+    if (ext == 'md' || ext == 'markdown' || ext == 'txt') ...[
+      PopupMenuItem(value: 'exportDocx', child: Text('Export DOCX…', style: TextStyle(color: _c.textPrimary))),
+      PopupMenuItem(value: 'exportHtml', child: Text('Export HTML…', style: TextStyle(color: _c.textPrimary))),
+    ],
     PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin Document' : 'Pin Document', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'finish', child: Text('Mark as Finished', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'collect', child: Text('Add to Collection', style: TextStyle(color: _c.textPrimary))),
@@ -1781,6 +2217,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     PopupMenuItem(value: 'copy', child: Text('Copy to…', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'move', child: Text('Move to…', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'duplicate', child: Text('Duplicate', style: TextStyle(color: _c.textPrimary))),
+    PopupMenuItem(value: 'rename', child: Text('Rename…', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'share', child: Text('Share File', style: TextStyle(color: _c.textPrimary))),
     const PopupMenuItem(value: 'delete', child: Text('Delete / Move to Trash', style: TextStyle(color: Colors.redAccent))),
   ];
@@ -1832,6 +2269,17 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                   onTap: () {
                     Navigator.of(ctx).pop();
                     _promptCreateCollection();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.checklist_rounded, color: Color(0xFF818CF8)),
+                  title: Text('Todo Lists', style: TextStyle(color: sc.textPrimary)),
+                  subtitle: Text('Checklists and tasks', style: TextStyle(color: sc.textMuted, fontSize: 12)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const TodoListsPage()),
+                    );
                   },
                 ),
                 ListTile(
