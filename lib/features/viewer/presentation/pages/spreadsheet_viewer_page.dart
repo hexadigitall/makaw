@@ -8,6 +8,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:xml/xml.dart';
 import '../../../documents/data/services/document_state_service.dart';
 import '../../../documents/domain/document_format_registry.dart';
+import '../../data/services/delimited_sheet_codec.dart';
 import '../../data/services/xlsx_worksheet_rows.dart';
 
 class _SheetModel {
@@ -166,20 +167,8 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
     return s;
   }
 
-  static String _detectDelimiter(String raw) {
-    final sample = raw.split(RegExp(r'\r?\n')).take(5).join('\n');
-    const candidates = [',', ';', '\t', '|'];
-    var best = ',';
-    var bestCount = 0;
-    for (final c in candidates) {
-      final count = c.allMatches(sample).length;
-      if (count > bestCount) {
-        bestCount = count;
-        best = c;
-      }
-    }
-    return best;
-  }
+  static String _detectDelimiter(String raw) =>
+      DelimitedSheetCodec.detectDelimiter(raw);
 
   // ── OOXML XLSX Parser (Namespace-Safe + .rels Resolution) ──────────────────
 
@@ -558,52 +547,14 @@ class _SpreadsheetViewerPageState extends State<SpreadsheetViewerPage> {
     return result;
   }
 
-  static List<List<String>> _parseDelimited(String raw, {required String delimiter}) {
-    final rows = <List<String>>[];
-    var row = <String>[];
-    final buf = StringBuffer();
-    var inQuotes = false;
-    var fieldQuoted = false;
-
-    String takeField() {
-      final value = buf.toString();
-      buf.clear();
-      // RFC 4180: the bytes inside a quoted field are data, so surrounding
-      // whitespace is preserved verbatim. Padding around an unquoted field is
-      // trimmed so hand-authored CSV/TSV stays readable without altering any
-      // value the author explicitly quoted.
-      return fieldQuoted ? value : value.trim();
-    }
-
-    for (var i = 0; i < raw.length && rows.length < 15000; i++) {
-      final ch = raw[i];
-      if (ch == '"') {
-        fieldQuoted = true;
-        if (inQuotes && i + 1 < raw.length && raw[i + 1] == '"') {
-          buf.write('"');
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (ch == delimiter && !inQuotes) {
-        row.add(takeField());
-        fieldQuoted = false;
-      } else if ((ch == '\n' || ch == '\r') && !inQuotes) {
-        if (ch == '\r' && i + 1 < raw.length && raw[i + 1] == '\n') i++;
-        row.add(takeField());
-        fieldQuoted = false;
-        if (row.any((v) => v.isNotEmpty)) rows.add(row);
-        row = [];
-      } else {
-        buf.write(ch);
-      }
-    }
-    if (buf.isNotEmpty || row.isNotEmpty) {
-      row.add(takeField());
-      if (row.any((v) => v.isNotEmpty)) rows.add(row);
-    }
-    return rows;
-  }
+  static List<List<String>> _parseDelimited(String raw, {required String delimiter}) =>
+      DelimitedSheetCodec.decode(
+        raw,
+        delimiter: delimiter,
+        preserveEmptyRows: false,
+        trimUnquoted: true,
+        maxRows: 15000,
+      );
 
   static List<List<String>> _parseDif(String raw) {
     final lines = raw.split(RegExp(r'\r?\n')).map((l) => l.trim()).toList();

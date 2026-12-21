@@ -58,6 +58,8 @@ const Set<String> jotEditableExtensions = {
   'txt',
   'tex',
   'latex',
+  'html',
+  'htm',
 };
 
 bool isJotEditableFileName(String fileName) {

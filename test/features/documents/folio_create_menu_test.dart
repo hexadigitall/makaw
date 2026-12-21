@@ -195,4 +195,51 @@ void main() {
     expect(created.readAsStringSync(), contains('pack bags'));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Jot Save As writes a sibling copy and keeps editing',
+      (tester) async {
+    final root = Directory.systemTemp.createTempSync('makaw_jot_saveas_');
+    addTearDown(() {
+      for (var attempt = 0; attempt < 5; attempt++) {
+        try {
+          if (root.existsSync()) root.deleteSync(recursive: true);
+          break;
+        } catch (_) {
+          sleep(const Duration(milliseconds: 100));
+        }
+      }
+    });
+    final file = File('${root.path}${Platform.pathSeparator}idea.md')
+      ..writeAsStringSync('body text');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: JotNoteEditorPage.existing(file.path)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save As…'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'idea-copy',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Save As'));
+    await tester.pumpAndSettle();
+
+    final copy = File('${root.path}${Platform.pathSeparator}idea-copy.md');
+    expect(copy.existsSync(), isTrue);
+    expect(copy.readAsStringSync(), 'body text');
+    expect(file.readAsStringSync(), 'body text');
+    // Editor stays open, now on the copy.
+    expect(find.byKey(const Key('jot-body-field')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -12,6 +12,7 @@ import '../../../../core/ui/makaw_toast.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../pdf/presentation/pages/pdf_organizer_page.dart';
+import '../../../viewer/presentation/pages/sheet_editor_page.dart';
 import '../../data/services/archive_service.dart';
 import '../../data/services/document_creation_service.dart';
 import '../../data/services/document_service.dart';
@@ -500,7 +501,13 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             ? 'Folder created: ${p.basename(created)}'
             : 'Created ${p.basename(created)}',
       );
-      if (!isFolder) widget.openFile(created);
+      if (!isFolder) {
+        if (kind == FolioCreateKind.spreadsheet) {
+          await _openSheetEditor(created);
+        } else {
+          widget.openFile(created);
+        }
+      }
     } else {
       MakawToast.error(context, res.error ?? 'Could not create the item.');
     }
@@ -562,6 +569,13 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       ),
     );
     if (saved != null && mounted) await _service.scanAllDocuments();
+  }
+
+  Future<void> _openSheetEditor(String path) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SheetEditorPage(filePath: path)),
+    );
+    if (mounted) await _service.scanAllDocuments();
   }
 
   Future<void> _renameDocument(DocumentFileInfo doc) async {
@@ -1944,6 +1958,9 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         case 'editJot':
           await _openJotEditorExisting(doc);
           break;
+        case 'editSheet':
+          await _openSheetEditor(doc.filePath);
+          break;
         case 'rename':
           await _renameDocument(doc);
           break;
@@ -2008,6 +2025,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     PopupMenuItem(value: 'open', child: Text('Open / Resume', style: TextStyle(color: _c.textPrimary))),
     if (jotEditableExtensions.contains(ext))
       PopupMenuItem(value: 'editJot', child: Text('Edit in Jot', style: TextStyle(color: _c.textPrimary))),
+    if (ext == 'csv' || ext == 'tsv')
+      PopupMenuItem(value: 'editSheet', child: Text('Edit Sheet', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin Document' : 'Pin Document', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'finish', child: Text('Mark as Finished', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'collect', child: Text('Add to Collection', style: TextStyle(color: _c.textPrimary))),

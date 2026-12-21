@@ -45,6 +45,7 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
   bool _dirty = false;
   bool _saving = false;
   bool _initializing = true;
+  String? _currentPath;
   String? _loadError;
 
   MakawColors get _c => MakawColors.of(context);
@@ -52,6 +53,7 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
   @override
   void initState() {
     super.initState();
+    _currentPath = widget.filePath;
     _titleCtrl.addListener(_markDirty);
     _bodyCtrl.addListener(_markDirty);
     if (widget.filePath != null) {
@@ -105,7 +107,7 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
     setState(() => _saving = true);
     try {
       final bodyText = _bodyCtrl.text;
-      if (widget.filePath == null) {
+      if (_currentPath == null) {
         final dir = widget.initialDir ??
             await DocumentCreationService.resolveDefaultDir();
         final res = await DocumentCreationService.createEntry(
@@ -116,7 +118,7 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
         );
         if (!mounted) return;
         if (res.success && res.destinationPath != null) {
-          setState(() => _dirty = false);
+          _adoptPath(res.destinationPath!);
           Navigator.of(context).pop(res.destinationPath);
         } else {
           MakawToast.error(
@@ -125,7 +127,7 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
         return;
       }
 
-      final original = widget.filePath!;
+      final original = _currentPath!;
       // Synchronous write: notes are small, and save completion (rename
       // check + pop) stays deterministic instead of depending on IO timing.
       File(original).writeAsStringSync(bodyText, flush: true);
@@ -137,6 +139,7 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
         final ren = await FileActionService.renameItem(original, newName);
         if (ren.success && ren.destinationPath != null) {
           savedPath = ren.destinationPath!;
+          _currentPath = ren.destinationPath!;
           await DocumentStateService.rekeyPath(original, savedPath);
           final svc = ref.read(documentServiceProvider);
           if (svc != null) {
@@ -156,6 +159,96 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
       if (mounted) MakawToast.error(context, 'Save failed: $e');
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _adoptPath(String path) {
+    _initializing = true;
+    _currentPath = path;
+    _titleCtrl.text = p.basenameWithoutExtension(path);
+    _initializing = false;
+    _dirty = false;
+  }
+
+  FolioCreateKind _kindForCurrentExt() {
+    final target = _currentPath;
+    if (target == null) return widget.kind;
+    return switch (p.extension(target).toLowerCase()) {
+      '.md' || '.markdown' => FolioCreateKind.note,
+      '.tex' || '.latex' => FolioCreateKind.tex,
+      '.html' || '.htm' => FolioCreateKind.webPage,
+      _ => FolioCreateKind.text,
+    };
+  }
+
+  Future<String?> _promptName({
+    required String title,
+    required String hint,
+    required String initial,
+  }) async {
+    final ctrl = TextEditingController(text: initial);
+    ctrl.selection = TextSelection(baseOffset: 0, extentOffset: initial.length);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _c.popupBg,
+        title: Text(title, style: TextStyle(color: _c.textPrimary, fontSize: 16)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: TextStyle(color: _c.textPrimary),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: TextStyle(color: _c.textMuted),
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: const Text('Save As'),
+          ),
+        ],
+      ),
+    );
+    // Not disposed: exit animation still builds with this controller.
+    return result;
+  }
+
+  Future<void> _saveAs() async {
+    final target = _currentPath;
+    final initialStem = target != null
+        ? p.basenameWithoutExtension(target)
+        : _titleCtrl.text;
+    final name = await _promptName(
+      title: 'Save As',
+      hint: 'File name',
+      initial: initialStem,
+    );
+    if (name == null || !mounted) return;
+    final dir = target != null
+        ? p.dirname(target)
+        : (widget.initialDir ??
+            await DocumentCreationService.resolveDefaultDir());
+    if (!mounted) return;
+    final res = await DocumentCreationService.createEntry(
+      dirPath: dir,
+      kind: _kindForCurrentExt(),
+      rawName: name,
+      content: _bodyCtrl.text,
+    );
+    if (!mounted) return;
+    if (res.success && res.destinationPath != null) {
+      _adoptPath(res.destinationPath!);
+      setState(() {});
+      MakawToast.success(
+          context, 'Saved as ${p.basename(res.destinationPath!)}');
+    } else {
+      MakawToast.error(context, res.error ?? 'Save As failed.');
     }
   }
 
@@ -185,9 +278,9 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final isExisting = widget.filePath != null;
+    final isExisting = _currentPath != null;
     final ext = isExisting
-        ? p.extension(widget.filePath!).replaceFirst('.', '').toUpperCase()
+        ? p.extension(_currentPath!).replaceFirst('.', '').toUpperCase()
         : widget.kind.extension.toUpperCase();
     return PopScope(
       canPop: !_dirty,
@@ -232,11 +325,27 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
                 ),
               )
             else
-              IconButton(
-                icon: Icon(Icons.check_rounded, color: _c.textPrimary),
-                tooltip: 'Save note',
-                onPressed: _save,
-              ),
+              ...[
+                IconButton(
+                  icon: Icon(Icons.check_rounded, color: _c.textPrimary),
+                  tooltip: 'Save note',
+                  onPressed: _save,
+                ),
+                PopupMenuButton<String>(
+                  color: _c.popupBg,
+                  tooltip: 'More actions',
+                  onSelected: (value) {
+                    if (value == 'saveAs') _saveAs();
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'saveAs',
+                      child: Text('Save As…',
+                          style: TextStyle(color: _c.textPrimary)),
+                    ),
+                  ],
+                ),
+              ],
           ],
         ),
         body: _loadError != null
