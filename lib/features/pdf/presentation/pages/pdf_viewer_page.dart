@@ -4,10 +4,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'pdf_organizer_page.dart';
 import 'pdf_merger_page.dart';
+import '../../data/pdf_page_notes.dart';
 import '../../../documents/application/document_narration_extractor.dart';
 import '../../../documents/application/pdf_narration_extractor.dart';
 import '../../../documents/data/services/document_state_service.dart';
@@ -103,12 +105,16 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
 
   List<int> _bookmarks = [];
 
+  // Sticky per-page notes (1-based page keys) and view rotation (quarter turns).
+  Map<int, PdfPageNote> _pageNotes = {};
+  int _rotationQuarterTurns = 0;
+
   // Non-destructive text selection (Stack overlay, never a modal route).
   String _selectionText = '';
   Rect? _menuTargetRect; // screen rect anchor for the floating context menu
   bool _showSelectionMenu = false;
   double _canvasTopInset = 0;
-  Offset? _doubleTapLocalPos;
+  Offset? _doubleTapGlobalPos;
 
   // Persistent TTS HUD.
   bool _showTtsHud = false;
@@ -127,6 +133,8 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
   void initState() {
     super.initState();
     _loadBookmarks();
+    _loadPageNotes();
+    _loadRotation();
     _chromeAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
     _chromeFade = CurvedAnimation(parent: _chromeAnim, curve: Curves.easeOut);
     _chromeAnim.forward();
@@ -286,6 +294,246 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
     } catch (_) {}
   }
 
+  // ── Sticky page notes & rotation ───────────────────────────────────────
+
+  PdfPageNote? get _currentPageNote => _pageNotes[_currentPage + 1];
+
+  String get _documentTitle {
+    if (widget.title.trim().isNotEmpty) return widget.title.trim();
+    return widget.filePath.split(RegExp(r'[\\/]')).last;
+  }
+
+  Future<void> _loadPageNotes() async {
+    if (widget.temporary) return;
+    final loaded = await PdfPageNotesService.load(widget.filePath);
+    if (!mounted || loaded.isEmpty) return;
+    setState(() {
+      _pageNotes = {...loaded, ..._pageNotes};
+    });
+  }
+
+  Future<void> _persistPageNotes() async {
+    if (widget.temporary) return;
+    try {
+      await PdfPageNotesService.save(widget.filePath, _pageNotes);
+    } catch (_) {}
+  }
+
+  Future<void> _loadRotation() async {
+    if (widget.temporary) return;
+    final turns = await PdfPageNotesService.loadRotation(widget.filePath);
+    if (!mounted || turns == _rotationQuarterTurns) return;
+    setState(() => _rotationQuarterTurns = turns);
+  }
+
+  Future<void> _persistRotation() async {
+    if (widget.temporary) return;
+    try {
+      await PdfPageNotesService.saveRotation(widget.filePath, _rotationQuarterTurns);
+    } catch (_) {}
+  }
+
+  void _rotateClockwise() {
+    setState(() => _rotationQuarterTurns = (_rotationQuarterTurns + 1) % 4);
+    _persistRotation();
+    final label = _rotationQuarterTurns == 0
+        ? 'Rotation reset'
+        : 'Rotated ${_rotationQuarterTurns * 90}°';
+    if (mounted) MakawToast.info(context, label);
+  }
+
+  Future<void> _showPageNoteEditor({int? pageNumber}) async {
+    final pageNo = pageNumber ?? (_currentPage + 1);
+    if (pageNo < 1) return;
+    final existing = _pageNotes[pageNo];
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _PdfPageNoteDialog(
+        pageNo: pageNo,
+        initialText: existing?.text ?? '',
+        hasExisting: existing != null,
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (result.isEmpty) {
+        _pageNotes.remove(pageNo);
+      } else {
+        _pageNotes[pageNo] = PdfPageNote(
+          page: pageNo,
+          text: result,
+          updatedAt: DateTime.now(),
+        );
+      }
+    });
+    await _persistPageNotes();
+    if (!mounted) return;
+    MakawToast.success(
+      context,
+      result.isEmpty ? 'Deleted note for page $pageNo' : 'Saved note for page $pageNo',
+    );
+  }
+
+  Future<void> _jumpToNotePage(int pageNo) async {
+    if (pageNo < 1 || (_totalPages > 0 && pageNo > _totalPages)) return;
+    setState(() {
+      _currentPage = pageNo - 1;
+      _showSidebar = false;
+    });
+    await _controller?.goToPage(pageNumber: pageNo, duration: const Duration(milliseconds: 140));
+  }
+
+  void _showNotesSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _kCard,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final sorted = _pageNotes.values.toList()
+            ..sort((a, b) => a.page.compareTo(b.page));
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.72),
+            child: SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    width: 32,
+                    height: 4,
+                    decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.sticky_note_2_rounded, color: _kAccent, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Page Notes (${sorted.length})',
+                            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: sorted.isEmpty
+                              ? null
+                              : () {
+                                  Navigator.pop(ctx);
+                                  _exportNotes();
+                                },
+                          icon: const Icon(Icons.file_download_outlined, size: 16),
+                          label: const Text('Export .md', style: TextStyle(fontSize: 12)),
+                          style: TextButton.styleFrom(foregroundColor: _kAccent),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.note_add_rounded, color: _kAccent, size: 20),
+                    title: Text(
+                      _pageNotes.containsKey(_currentPage + 1)
+                          ? 'Edit note for page ${_currentPage + 1}'
+                          : 'Add note for page ${_currentPage + 1}',
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showPageNoteEditor();
+                    },
+                  ),
+                  const Divider(color: Color(0xFF2D3748), height: 1),
+                  if (sorted.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(20, 18, 20, 24),
+                      child: Text(
+                        'No page notes yet. Tap the note icon or "Add note" to write a sticky note for the current page.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: _kMuted, fontSize: 12.5, height: 1.4),
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.only(bottom: 8),
+                        itemCount: sorted.length,
+                        itemBuilder: (_, i) {
+                          final note = sorted[i];
+                          final snippet = note.text.replaceAll(RegExp(r'\s+'), ' ');
+                          return ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.sticky_note_2_outlined, color: _kAccent, size: 18),
+                            title: Text(
+                              'Page ${note.page}',
+                              style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              snippet,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete_outline_rounded, color: _kMuted, size: 18),
+                              tooltip: 'Delete note',
+                              onPressed: () async {
+                                setState(() => _pageNotes.remove(note.page));
+                                setSheetState(() {});
+                                await _persistPageNotes();
+                                if (!mounted) return;
+                                MakawToast.success(context, 'Deleted note for page ${note.page}');
+                              },
+                            ),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _jumpToNotePage(note.page);
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _exportNotes() async {
+    if (_pageNotes.values.every((n) => n.text.trim().isEmpty)) {
+      if (mounted) MakawToast.info(context, 'No page notes to export');
+      return;
+    }
+    try {
+      final file = await PdfPageNotesService.exportMarkdown(
+        filePath: widget.filePath,
+        title: _documentTitle,
+        notes: _pageNotes,
+      );
+      if (!mounted) return;
+      final name = file.path.split(RegExp(r'[\\/]')).last;
+      MakawToast.success(
+        context,
+        'Exported notes to $name',
+        title: 'PDF Notes Exported',
+        actionLabel: 'Share',
+        onAction: () {
+          Share.shareXFiles([XFile(file.path)], subject: 'Notes for $_documentTitle');
+        },
+      );
+    } catch (e) {
+      if (mounted) MakawToast.error(context, 'Could not export notes: $e');
+    }
+  }
+
   Future<void> _performSearch(String query) async {
     if (query.isEmpty || _document == null) {
       setState(() { _searchResults = []; _currentSearchIndex = -1; });
@@ -378,14 +626,39 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
     return Offset(px, py);
   }
 
+  /// Maps a point in the (possibly rotated) PDF viewer's local coordinate
+  /// space to the unrotated outer canvas Stack coordinates.
+  Offset _viewerLocalToOuter(Offset local, Size viewSize, int quarterTurns) {
+    switch (quarterTurns % 4) {
+      case 1:
+        return Offset(viewSize.height - local.dy, local.dx);
+      case 2:
+        return Offset(viewSize.width - local.dx, viewSize.height - local.dy);
+      case 3:
+        return Offset(local.dy, viewSize.width - local.dx);
+      default:
+        return local;
+    }
+  }
+
   // Screen-space rect (in the outer Stack) of a selection's bounding box.
   Rect? _screenRectForSelection(PdfTextRanges sel) {
-    if (_controller == null) return null;
+    final ctrl = _controller;
+    if (ctrl == null) return null;
     final page = sel.pageNumber;
-    final docRect = _controller!.calcRectForRectInsidePage(pageNumber: page, rect: sel.bounds);
-    final tl = _docToViewport(docRect.topLeft).translate(0, _canvasTopInset);
-    final br = _docToViewport(docRect.bottomRight).translate(0, _canvasTopInset);
-    return Rect.fromPoints(tl, br);
+    final docRect = ctrl.calcRectForRectInsidePage(pageNumber: page, rect: sel.bounds);
+    final viewSize = ctrl.viewSize;
+    final tl = _viewerLocalToOuter(
+      _docToViewport(docRect.topLeft),
+      viewSize,
+      _rotationQuarterTurns,
+    );
+    final br = _viewerLocalToOuter(
+      _docToViewport(docRect.bottomRight),
+      viewSize,
+      _rotationQuarterTurns,
+    );
+    return Rect.fromPoints(tl, br).translate(0, _canvasTopInset);
   }
 
   void _clearSelectionAndMenu() {
@@ -464,7 +737,7 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                 bottom: 0,
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
-                  onDoubleTapDown: (d) => _doubleTapLocalPos = d.localPosition,
+                  onDoubleTapDown: (d) => _doubleTapGlobalPos = d.globalPosition,
                   onDoubleTap: _toggleDoubleTapZoom,
                   onTap: () {
                     if (_showSelectionMenu) {
@@ -477,7 +750,10 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                       _toggleChrome();
                     }
                   },
-                  child: PdfViewer.file(
+                  child: RotatedBox(
+                    key: const ValueKey('pdf-rotated-viewer'),
+                    quarterTurns: _rotationQuarterTurns,
+                    child: PdfViewer.file(
                     widget.filePath,
                     params: PdfViewerParams(
                       enableTextSelection: true,
@@ -604,6 +880,7 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                         _restorePosition();
                       },
                     ),
+                    ),
                   ),
                 ),
               ),
@@ -717,6 +994,22 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                           size: 20,
                         ),
                         onPressed: _toggleBookmark,
+                        splashRadius: 18,
+                      ),
+                      IconButton(
+                        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                        padding: EdgeInsets.zero,
+                        icon: Icon(
+                          _currentPageNote != null
+                              ? Icons.sticky_note_2_rounded
+                              : Icons.sticky_note_2_outlined,
+                          color: _currentPageNote != null ? _kAccent : Colors.white70,
+                          size: 20,
+                        ),
+                        tooltip: _currentPageNote != null
+                            ? 'Edit note for page ${_currentPage + 1}'
+                            : 'Add note for page ${_currentPage + 1}',
+                        onPressed: _showPageNoteEditor,
                         splashRadius: 18,
                       ),
                       IconButton(
@@ -1047,8 +1340,8 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
     final fitWidth = _currentFitWidthScale();
     final isZoomedIn = _zoom > fitWidth * 1.25;
     final nextZoom = isZoomedIn ? fitWidth : (fitWidth * 2.0).clamp(fitWidth, 5.0);
-    final focal = _doubleTapLocalPos != null
-        ? ctrl.globalToDocument(_doubleTapLocalPos!) ?? ctrl.centerPosition
+    final focal = _doubleTapGlobalPos != null
+        ? ctrl.globalToDocument(_doubleTapGlobalPos!) ?? ctrl.centerPosition
         : ctrl.centerPosition;
     unawaited(
       ctrl.setZoom(
@@ -1068,9 +1361,13 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
+      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-        child: Column(
+        builder: (ctx, setSheetState) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.8),
+        child: SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             // Handle
@@ -1132,12 +1429,46 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
               Navigator.pop(ctx);
               _mountTtsHud();
             }),
+            _menuTile(
+              Icons.sticky_note_2_rounded,
+              _pageNotes.isEmpty ? 'Page Notes' : 'Page Notes (${_pageNotes.length})',
+              () {
+                Navigator.pop(ctx);
+                _showNotesSheet();
+              },
+            ),
+            _menuTile(
+              Icons.note_add_rounded,
+              _currentPageNote == null
+                  ? 'Add Note for Page ${_currentPage + 1}'
+                  : 'Edit Note for Page ${_currentPage + 1}',
+              () {
+                Navigator.pop(ctx);
+                _showPageNoteEditor();
+              },
+            ),
+            _menuTile(Icons.file_download_outlined, 'Export Notes (.md)', () {
+              Navigator.pop(ctx);
+              _exportNotes();
+            }),
+            _menuTile(
+              Icons.rotate_right_rounded,
+              _rotationQuarterTurns == 0
+                  ? 'Rotate 90°'
+                  : 'Rotate 90° (now ${_rotationQuarterTurns * 90}°)',
+              () {
+                _rotateClockwise();
+                setSheetState(() {});
+              },
+            ),
             _menuTile(Icons.info_outline_rounded, 'Document Info', () {
               Navigator.pop(ctx);
               _showDocumentInfo();
             }),
             const SizedBox(height: 8),
           ],
+        ),
+        ),
         ),
         ),
       ),
@@ -1269,13 +1600,23 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  '${i + 1}',
-                  style: TextStyle(
-                    color: isActive ? _kAccent : _kMuted,
-                    fontSize: 11,
-                    fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${i + 1}',
+                      style: TextStyle(
+                        color: isActive ? _kAccent : _kMuted,
+                        fontSize: 11,
+                        fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    ),
+                    if (_pageNotes.containsKey(i + 1)) ...[
+                      const SizedBox(width: 4),
+                      const Icon(Icons.sticky_note_2_rounded, color: Color(0xFFFBBF24), size: 11),
+                    ],
+                  ],
                 ),
               ],
             ),
@@ -1368,6 +1709,9 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
             _infoRow('Size', sizeStr),
             _infoRow('Zoom', '${(_zoom * 100).round()}%'),
             _infoRow('Bookmarks', '${_bookmarks.length}'),
+            _infoRow('Page notes', '${_pageNotes.length}'),
+            if (_rotationQuarterTurns != 0)
+              _infoRow('Rotation', '${_rotationQuarterTurns * 90}°'),
             if (_searchResults.isNotEmpty) _infoRow('Search matches', '${_searchResults.length}'),
           ],
         ),
@@ -1853,6 +2197,74 @@ class _MakawPdfViewerPageState extends State<MakawPdfViewerPage> with SingleTick
           ),
         );
       },
+    );
+  }
+}
+
+/// Sticky note editor dialog for a single PDF page. Owns its text controller
+/// so the field survives the dialog's exit animation safely.
+class _PdfPageNoteDialog extends StatefulWidget {
+  final int pageNo;
+  final String initialText;
+  final bool hasExisting;
+
+  const _PdfPageNoteDialog({
+    required this.pageNo,
+    required this.initialText,
+    required this.hasExisting,
+  });
+
+  @override
+  State<_PdfPageNoteDialog> createState() => _PdfPageNoteDialogState();
+}
+
+class _PdfPageNoteDialogState extends State<_PdfPageNoteDialog> {
+  late final TextEditingController _ctrl = TextEditingController(text: widget.initialText);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: _MakawPdfViewerPageState._kCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      title: Text(
+        'Page ${widget.pageNo} note',
+        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        minLines: 3,
+        maxLines: 6,
+        style: const TextStyle(color: Colors.white, fontSize: 14),
+        decoration: InputDecoration(
+          hintText: 'Write a sticky note for this page...',
+          hintStyle: const TextStyle(color: _MakawPdfViewerPageState._kMuted, fontSize: 13),
+          filled: true,
+          fillColor: _MakawPdfViewerPageState._kDark,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+        ),
+      ),
+      actions: [
+        if (widget.hasExisting)
+          TextButton(
+            onPressed: () => Navigator.pop(context, ''),
+            child: const Text('Delete', style: TextStyle(color: Color(0xFFF87171))),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel', style: TextStyle(color: _MakawPdfViewerPageState._kMuted)),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }
