@@ -78,6 +78,7 @@ import 'features/music/presentation/pages/music_player_page.dart';
 import 'features/portal/domain/home_clear_state.dart';
 import 'features/music/presentation/widgets/music_visualizer_bars.dart';
 import 'features/media/presentation/pages/image_viewer_page.dart';
+import 'features/media/presentation/pages/iris_editor_page.dart';
 import 'features/media/data/services/media_thumbnail_service.dart';
 import 'features/music/data/services/music_player_service.dart';
 import 'features/media/data/services/image_viewer_service.dart';
@@ -8177,6 +8178,8 @@ TappableIcon(
     }
   }
 
+  int _imageEditEpoch = 0;
+
   Widget _buildImageViewer(String filePath, VoidCallback onBack) {
     final name = filePath.split('\\').last.split('/').last;
     return Scaffold(
@@ -8185,12 +8188,35 @@ TappableIcon(
         title: Text(name, style: TextStyle(fontSize: 14)),
         backgroundColor: Colors.black87,
         leading: IconButton(icon: Icon(Icons.arrow_back, color: Colors.white), onPressed: onBack),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_outlined, color: Colors.white),
+            tooltip: 'Edit photo',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => IrisEditorPage(filePath: filePath),
+                ),
+              );
+              if (mounted) setState(() => _imageEditEpoch++);
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.share_rounded, color: Colors.white),
+            tooltip: 'Share',
+            onPressed: () => Share.shareXFiles([XFile(filePath)]),
+          ),
+        ],
       ),
       body: InteractiveViewer(
         minScale: 0.5,
         maxScale: 5.0,
         child: Center(
-          child: Image.file(File(filePath), fit: BoxFit.contain),
+          child: Image.file(
+            File(filePath),
+            key: ValueKey('$filePath-$_imageEditEpoch'),
+            fit: BoxFit.contain,
+          ),
         ),
       ),
     );
