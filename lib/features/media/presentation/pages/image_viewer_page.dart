@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../data/services/image_viewer_service.dart';
+import 'iris_editor_page.dart';
 import '../../../documents/data/services/file_action_service.dart';
 import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../../app/providers/service_providers.dart';
@@ -129,6 +130,13 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   Future<void> _reloadImagesAfterMutation() async {
     _service.markCatalogDirty();
     await _service.scanAllImages();
+  }
+
+  Future<void> _openEditor(ImageFileInfo img) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => IrisEditorPage(filePath: img.filePath)),
+    );
+    await _reloadImagesAfterMutation();
   }
 
   void _openTrashPage() {
@@ -573,6 +581,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 _iconBtn(Icons.share, 'Share', () => _shareSheet(img)),
+                _iconBtn(Icons.edit_outlined, 'Edit', () => _openEditor(img)),
                 _iconBtn(Icons.copy_rounded, 'Copy', () => _copyOrMoveImages([img.filePath], move: false)),
                 _iconBtn(Icons.drive_file_move_outline, 'Move', () => _copyOrMoveImages([img.filePath], move: true)),
                 _iconBtn(Icons.delete_outline, 'Trash', () => _deleteImages([img.filePath])),
