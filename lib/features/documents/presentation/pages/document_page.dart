@@ -10,6 +10,7 @@ import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../../../core/ui/selection_action_bar.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
@@ -23,6 +24,7 @@ import '../../domain/document_creation_policy.dart';
 import '../../data/services/document_state_service.dart';
 import '../../data/services/document_thumbnail_service.dart';
 import '../../data/services/file_action_service.dart';
+import '../../data/services/makaw_trash_service.dart';
 import '../../domain/document_reader_contract.dart';
 import '../widgets/folio_create_menu.dart';
 import 'jot_note_editor_page.dart';
@@ -43,12 +45,16 @@ class DocumentWidget extends ConsumerStatefulWidget {
   final String initialTab;
   final bool autoScan;
 
+  /// Injectable trash service (host tests point it at a temp root).
+  final MakawTrashService? trashService;
+
   const DocumentWidget({
     super.key,
     required this.openFile,
     this.onRevealInExplorer,
     this.initialTab = 'all',
     this.autoScan = true,
+    this.trashService,
   });
 
   @override
@@ -82,6 +88,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   final TextEditingController _searchCtrl = TextEditingController();
 
   DocumentService get _service => _boundService ?? ref.read(documentServiceProvider) ?? DocumentService();
+
+  MakawTrashService get _trash => widget.trashService ?? MakawTrashService.instance;
 
   @override
   void initState() {
@@ -359,6 +367,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       paths,
       permanent: permanent,
       originWorkspace: 'documents',
+      trashService: _trash,
     );
     if (!mounted) return;
     setState(() {
@@ -366,13 +375,29 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       _selectedPaths.clear();
     });
     if (!permanent && res.succeeded > 0) {
+      final trashIds = res.results
+          .where((r) => r.success && r.trashId != null)
+          .map((r) => r.trashId!)
+          .toList();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(res.summaryMessage),
-          action: SnackBarAction(
-            label: 'Open Trash',
-            onPressed: () => _openTrashPage(),
-          ),
+          duration: const Duration(seconds: 6),
+          action: trashIds.isEmpty
+              ? SnackBarAction(label: 'Open Trash', onPressed: _openTrashPage)
+              : SnackBarAction(
+                  label: 'Undo',
+                  onPressed: () async {
+                    final restored = await _trash.restoreFromTrash(trashIds);
+                    if (!mounted) return;
+                    if (restored.hasFailures) {
+                      MakawToast.error(context, restored.summaryMessage);
+                    } else {
+                      MakawToast.success(context, restored.summaryMessage);
+                    }
+                    await _service.scanAllDocuments();
+                  },
+                ),
         ),
       );
     } else if (res.hasFailures) {
@@ -660,114 +685,194 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   }
 
   Widget _buildDocSelectionBar(List<DocumentFileInfo> scope) {
-    final selectedDocs = scope.where((d) => _selectedPaths.contains(d.filePath)).toList();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      color: _c.surfaceHigh,
-      child: Row(
-        children: [
-          IconButton(
-            icon: Icon(Icons.close_rounded, color: _c.textPrimary),
-            onPressed: () => setState(() {
-              _selectMode = false;
-              _selectedPaths.clear();
-            }),
-          ),
-          Expanded(
-            child: Text(
-              '${_selectedPaths.length} selected',
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w700),
-            ),
-          ),
-          Flexible(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
-                    tooltip: 'Select All',
-                    onPressed: () => setState(() => _selectedPaths.addAll(scope.map((d) => d.filePath))),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.copy_rounded, color: _c.textSecondary, size: 20),
-                    tooltip: 'Copy Selected',
-                    onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: false),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.drive_file_move_outline, color: _c.textSecondary, size: 20),
-                    tooltip: 'Move Selected',
-                    onPressed: _selectedPaths.isEmpty ? null : () => _copyOrMoveDocuments(_selectedPaths.toList(), move: true),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.copy_all_rounded, color: _c.textSecondary, size: 20),
-                    tooltip: 'Duplicate Selected',
-                    onPressed: _selectedPaths.isEmpty ? null : () => _duplicateDocuments(_selectedPaths.toList()),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.star_rounded, color: Colors.amber, size: 20),
-                    tooltip: 'Pin Selected',
-                    onPressed: _selectedPaths.isEmpty
-                        ? null
-                        : () async {
-                            for (final d in selectedDocs) {
-                              await DocumentStateService.saveProgress(d.filePath, title: d.fileName, isPinned: true);
-                            }
-                            if (mounted) {
-                              setState(() {
-                                _selectMode = false;
-                                _selectedPaths.clear();
-                              });
-                            }
-                          },
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.folder_zip_outlined, color: Color(0xFFFB923C), size: 20),
-                    tooltip: 'Archive Selected as ZIP',
-                    onPressed: _selectedPaths.isEmpty
-                        ? null
-                        : () async {
-                            final outZip = p.join(
-                              PlatformPaths.defaultDownloadsHint(),
-                              'makaw_docs_${DateTime.now().millisecondsSinceEpoch}.zip',
-                            );
-                            final res = await ArchiveService.createZip(sourcePaths: _selectedPaths.toList(), outputZipPath: outZip);
-                            if (!mounted) return;
-                            setState(() {
-                              _selectMode = false;
-                              _selectedPaths.clear();
-                            });
-                            if (res.success) {
-                              MakawToast.success(context, 'ZIP saved: ${p.basename(outZip)}');
-                            } else {
-                              MakawToast.error(context, res.message);
-                            }
-                          },
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.share_rounded, color: Color(0xFF38BDF8), size: 20),
-                    tooltip: 'Share Selected',
-                    onPressed: _selectedPaths.isEmpty
-                        ? null
-                        : () => BatchShareService.showSheet(
-                              context,
-                              paths: _selectedPaths.toList(),
-                              zipPrefix: 'makaw_docs',
-                            ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
-                    tooltip: 'Delete Selected',
-                    onPressed: _selectedPaths.isEmpty ? null : () => _deleteDocuments(_selectedPaths.toList()),
-                  ),
-                ],
+    final selectedDocs =
+        scope.where((d) => _selectedPaths.contains(d.filePath)).toList();
+    final paths = selectedDocs.map((d) => d.filePath).toList();
+    final hasSel = paths.isNotEmpty;
+    final single = selectedDocs.length == 1 ? selectedDocs.first : null;
+    bool isPinnedDoc(DocumentFileInfo d) =>
+        (DocumentStateService.peekState(d.filePath)?.isPinned ?? false) ||
+        _service.isFavorite(d.id);
+    final allPinned = hasSel && selectedDocs.every(isPinnedDoc);
+
+    void exitSelect() => setState(() {
+          _selectMode = false;
+          _selectedPaths.clear();
+        });
+
+    return SelectionActionBar(
+      title: '${selectedDocs.length} selected',
+      onClose: exitSelect,
+      onSelectAll: () =>
+          setState(() => _selectedPaths.addAll(scope.map((d) => d.filePath))),
+      actions: [
+        SelectionAction(
+          label: 'Open',
+          icon: Icons.menu_book_rounded,
+          onTap: single == null ? null : () => widget.openFile(single.filePath),
+        ),
+        SelectionAction(
+          label: 'Share',
+          icon: Icons.share_rounded,
+          onTap: hasSel
+              ? () => BatchShareService.showSheet(
+                    context,
+                    paths: paths,
+                    zipPrefix: 'makaw_docs',
+                  )
+              : null,
+        ),
+        SelectionAction(
+          label: 'Copy',
+          icon: Icons.copy_rounded,
+          onTap: hasSel ? () => _copyOrMoveDocuments(paths, move: false) : null,
+        ),
+        SelectionAction(
+          label: 'Move',
+          icon: Icons.drive_file_move_outline,
+          onTap: hasSel ? () => _copyOrMoveDocuments(paths, move: true) : null,
+        ),
+        SelectionAction(
+          label: 'Duplicate',
+          icon: Icons.copy_all_rounded,
+          onTap: hasSel ? () => _duplicateDocuments(paths) : null,
+        ),
+        SelectionAction(
+          label: allPinned ? 'Unpin' : 'Pin',
+          icon: Icons.star_rounded,
+          onTap: hasSel
+              ? () async {
+                  for (final d in selectedDocs) {
+                    await DocumentStateService.saveProgress(
+                      d.filePath,
+                      title: d.fileName,
+                      isPinned: !allPinned,
+                    );
+                  }
+                  if (mounted) exitSelect();
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Finished',
+          icon: Icons.check_circle_outline_rounded,
+          onTap: hasSel
+              ? () async {
+                  for (final d in selectedDocs) {
+                    await DocumentStateService.saveProgress(
+                      d.filePath,
+                      title: d.fileName,
+                      scrollProgress: 1.0,
+                      readingStatus: ReadingStatus.finished,
+                    );
+                  }
+                  if (!mounted) return;
+                  exitSelect();
+                  MakawToast.success(context, 'Marked finished');
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Collect',
+          icon: Icons.bookmarks_outlined,
+          onTap: hasSel ? () => _showBatchCollectionSheet(paths) : null,
+        ),
+        SelectionAction(
+          label: 'Rename',
+          icon: Icons.edit_rounded,
+          onTap: single == null ? null : () => _renameDocument(single),
+        ),
+        SelectionAction(
+          label: 'ZIP',
+          icon: Icons.folder_zip_outlined,
+          onTap: hasSel
+              ? () async {
+                  final outZip = p.join(
+                    PlatformPaths.defaultDownloadsHint(),
+                    'makaw_docs_${DateTime.now().millisecondsSinceEpoch}.zip',
+                  );
+                  final res = await ArchiveService.createZip(
+                      sourcePaths: paths, outputZipPath: outZip);
+                  if (!mounted) return;
+                  exitSelect();
+                  if (res.success) {
+                    MakawToast.success(
+                        context, 'ZIP saved: ${p.basename(outZip)}');
+                  } else {
+                    MakawToast.error(context, res.message);
+                  }
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Delete',
+          icon: Icons.delete_outline_rounded,
+          danger: true,
+          filled: true,
+          onTap: hasSel ? () => _deleteDocuments(paths) : null,
+        ),
+      ],
+    );
+  }
+
+  void _showBatchCollectionSheet(List<String> paths) {
+    final cols = DocumentStateService.cachedCollections;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: _kSurface,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) {
+        final sc = MakawColors.of(ctx);
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text('Add ${paths.length} to collection',
+                    style: TextStyle(
+                        color: sc.textPrimary, fontWeight: FontWeight.w700)),
               ),
-            ),
+              if (cols.isEmpty)
+                ListTile(
+                  leading: const Icon(Icons.add_rounded, color: _kAccent),
+                  title: Text('Create first collection...',
+                      style: TextStyle(color: sc.textPrimary)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _promptCreateCollection();
+                  },
+                ),
+              for (final col in cols)
+                ListTile(
+                  leading:
+                      Icon(Icons.bookmark_rounded, color: Color(col.colorHex)),
+                  title: Text(col.name,
+                      style: TextStyle(color: sc.textPrimary)),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    var added = 0;
+                    for (final path in paths) {
+                      if (!DocumentStateService.pathsInCollection(col.id)
+                          .contains(path)) {
+                        await DocumentStateService.addToCollection(
+                            col.id, path);
+                        added++;
+                      }
+                    }
+                    if (!mounted) return;
+                    setState(() {
+                      _selectMode = false;
+                      _selectedPaths.clear();
+                    });
+                    MakawToast.success(
+                        context, 'Added $added to ${col.name}');
+                  },
+                ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -937,6 +1042,16 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             onPressed: () => setState(() => _sortReversed = !_sortReversed),
           ),
         ],
+        IconButton(
+          icon: Icon(
+              _selectMode ? Icons.deselect_rounded : Icons.checklist_rounded,
+              color: _c.textPrimary),
+          tooltip: 'Select documents',
+          onPressed: () => setState(() {
+            _selectMode = !_selectMode;
+            if (!_selectMode) _selectedPaths.clear();
+          }),
+        ),
         IconButton(
           icon: Icon(Icons.delete_outline_rounded, color: _c.textPrimary),
           tooltip: 'Trash',

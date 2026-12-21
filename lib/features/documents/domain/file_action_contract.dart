@@ -20,12 +20,17 @@ class FileActionItemResult {
   final bool skipped;
   final String? error;
 
+  /// Trash manifest id when this item was moved to Makaw Trash; enables
+  /// one-tap Undo (restore) without re-listing the manifest.
+  final String? trashId;
+
   const FileActionItemResult({
     required this.sourcePath,
     this.destinationPath,
     required this.success,
     this.skipped = false,
     this.error,
+    this.trashId,
   });
 }
 

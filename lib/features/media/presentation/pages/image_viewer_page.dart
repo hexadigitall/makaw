@@ -13,6 +13,7 @@ import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../../../core/ui/selection_action_bar.dart';
 
 class ImageViewerWidget extends ConsumerStatefulWidget {
   const ImageViewerWidget({super.key});
@@ -242,58 +243,47 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
         .where((e) => _selectedIds.contains(e.id))
         .map((e) => e.filePath)
         .toList();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      color: _c.surface,
-      child: Row(
-        children: [
-          IconButton(
-            icon: Icon(Icons.close_rounded, color: _c.textSecondary, size: 20),
-            onPressed: () => setState(() {
-              _selectMode = false;
-              _selectedIds.clear();
-            }),
-          ),
-          Expanded(
-            child: Text(
-              '${_selectedIds.length} selected',
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700, fontSize: 13),
-            ),
-          ),
-          IconButton(
-            icon: Icon(Icons.select_all_rounded, color: _c.textSecondary, size: 20),
-            tooltip: 'Select All',
-            onPressed: () => setState(() => _selectedIds.addAll(scope.map((e) => e.id))),
-          ),
-          IconButton(
-            icon: Icon(Icons.copy_rounded, color: _c.textSecondary, size: 20),
-            tooltip: 'Copy Selected',
-            onPressed: selectedPaths.isEmpty ? null : () => _copyOrMoveImages(selectedPaths, move: false),
-          ),
-          IconButton(
-            icon: Icon(Icons.drive_file_move_outline, color: _c.textSecondary, size: 20),
-            tooltip: 'Move Selected',
-            onPressed: selectedPaths.isEmpty ? null : () => _copyOrMoveImages(selectedPaths, move: true),
-          ),
-          IconButton(
-            icon: const Icon(Icons.share_rounded, color: Color(0xFF38BDF8), size: 20),
-            tooltip: 'Share Selected',
-            onPressed: selectedPaths.isEmpty
-                ? null
-                : () => BatchShareService.showSheet(
-                      context,
-                      paths: selectedPaths,
-                      zipPrefix: 'makaw_photos',
-                    ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
-            tooltip: 'Move to Trash',
-            onPressed: selectedPaths.isEmpty ? null : () => _deleteImages(selectedPaths),
-          ),
-        ],
-      ),
+    final hasSel = selectedPaths.isNotEmpty;
+    return SelectionActionBar(
+      title: '${_selectedIds.length} selected',
+      onClose: () => setState(() {
+        _selectMode = false;
+        _selectedIds.clear();
+      }),
+      onSelectAll: () =>
+          setState(() => _selectedIds.addAll(scope.map((e) => e.id))),
+      actions: [
+        SelectionAction(
+          label: 'Copy',
+          icon: Icons.copy_rounded,
+          onTap:
+              hasSel ? () => _copyOrMoveImages(selectedPaths, move: false) : null,
+        ),
+        SelectionAction(
+          label: 'Move',
+          icon: Icons.drive_file_move_outline,
+          onTap:
+              hasSel ? () => _copyOrMoveImages(selectedPaths, move: true) : null,
+        ),
+        SelectionAction(
+          label: 'Share',
+          icon: Icons.share_rounded,
+          onTap: hasSel
+              ? () => BatchShareService.showSheet(
+                    context,
+                    paths: selectedPaths,
+                    zipPrefix: 'makaw_photos',
+                  )
+              : null,
+        ),
+        SelectionAction(
+          label: 'Delete',
+          icon: Icons.delete_outline_rounded,
+          danger: true,
+          filled: true,
+          onTap: hasSel ? () => _deleteImages(selectedPaths) : null,
+        ),
+      ],
     );
   }
 

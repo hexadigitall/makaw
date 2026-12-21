@@ -162,7 +162,9 @@ void main() {
 
       await tester.longPress(find.text('Spec_One.pdf'));
       await tester.pump();
-      expect(find.byTooltip('Duplicate Selected'), findsOneWidget);
+      // Selection bar is now labeled chips (Delete filled/red at the end).
+      expect(find.text('Duplicate'), findsWidgets);
+      expect(find.text('Delete'), findsOneWidget);
     });
   });
 }
