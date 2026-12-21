@@ -6,6 +6,7 @@ import '../../../../core/services/privacy_gate_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../../../core/ui/privacy_gate_dialog.dart';
+import '../../../../core/ui/selection_action_bar.dart';
 import '../../data/services/vault_service.dart';
 import '../../domain/vault_models.dart';
 
@@ -197,12 +198,18 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
     setState(() {
       if (_allVisibleSelected(visible)) {
         _selectedIds.clear();
-        _selecting = false;
       } else {
         _selectedIds
           ..clear()
           ..addAll(visible.map((e) => e.id));
       }
+    });
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selecting = false;
+      _selectedIds.clear();
     });
   }
 
@@ -445,17 +452,14 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
           tooltip: _selecting ? 'Cancel selection' : 'Back',
           onPressed: () {
             if (_selecting) {
-              setState(() {
-                _selecting = false;
-                _selectedIds.clear();
-              });
+              _exitSelection();
             } else {
               Navigator.of(context).maybePop();
             }
           },
         ),
         title: Text(
-          _selecting ? '${_selectedIds.length} selected' : 'Vault',
+          'Vault',
           style: TextStyle(
             color: c.textPrimary,
             fontSize: 18,
@@ -465,8 +469,6 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
         actions: _buildAppBarActions(c, unlocked, visible, hasEntries),
       ),
       body: !unlocked ? _buildLocked(c) : _buildBody(c, visible),
-      bottomNavigationBar:
-          unlocked && _selecting ? _buildSelectionBar(c) : null,
     );
   }
 
@@ -477,19 +479,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
     bool hasEntries,
   ) {
     if (!unlocked) return const [];
-    if (_selecting) {
-      final allSelected = _allVisibleSelected(visible);
-      return [
-        IconButton(
-          icon: Icon(
-            allSelected ? Icons.deselect_rounded : Icons.select_all_rounded,
-            color: c.textPrimary,
-          ),
-          tooltip: allSelected ? 'Deselect all' : 'Select all',
-          onPressed: visible.isEmpty ? null : _toggleSelectAll,
-        ),
-      ];
-    }
+    if (_selecting) return const [];
     return [
       IconButton(
         icon: Icon(Icons.refresh_rounded, color: c.textMuted),
@@ -500,7 +490,9 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
         icon: Icon(Icons.more_vert_rounded, color: c.textPrimary),
         color: c.popupBg,
         onSelected: (opt) {
-          if (opt == 'select_all') {
+          if (opt == 'select') {
+            _enterSelection();
+          } else if (opt == 'select_all') {
             _enterSelection(selectAll: true);
           } else if (opt == 'restore_all') {
             unawaited(_confirmRestore(_service.entries.toList(growable: false)));
@@ -512,12 +504,22 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
         },
         itemBuilder: (_) => [
           PopupMenuItem(
-            value: 'select_all',
+            value: 'select',
             enabled: hasEntries,
             child: const ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.checklist_rounded, size: 20),
+              title: Text('Select files'),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'select_all',
+            enabled: hasEntries,
+            child: const ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.select_all_rounded, size: 20),
               title: Text('Select all'),
             ),
           ),
@@ -620,6 +622,42 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
   Widget _buildBody(MakawColors c, List<VaultEntry> visible) {
     if (_service.isLoading && !_service.isInitialized) {
       return const Center(child: CircularProgressIndicator());
+    }
+    if (_selecting) {
+      final count = _selectedIds.length;
+      final allSelected = _allVisibleSelected(visible);
+      return Column(
+        children: [
+          SelectionActionBar(
+            title: '$count selected',
+            subtitle: count < visible.length ? 'of ${visible.length} shown' : null,
+            onClose: _exitSelection,
+            selectAllLabel: allSelected ? 'Deselect all' : 'Select all',
+            onSelectAll: visible.isEmpty ? null : _toggleSelectAll,
+            actions: [
+              SelectionAction(
+                label: 'Restore',
+                icon: Icons.restore_rounded,
+                tooltip: 'Restore selected to device',
+                onTap: count == 0 || _busy
+                    ? null
+                    : () => unawaited(_confirmRestore(_selectedEntries())),
+              ),
+              SelectionAction(
+                label: 'Delete',
+                icon: Icons.delete_outline_rounded,
+                tooltip: 'Delete selected from Vault',
+                danger: true,
+                filled: true,
+                onTap: count == 0 || _busy
+                    ? null
+                    : () => unawaited(_confirmRemove(_selectedEntries())),
+              ),
+            ],
+          ),
+          Expanded(child: _buildList(c, visible)),
+        ],
+      );
     }
     return Column(
       children: [
@@ -965,46 +1003,6 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildSelectionBar(MakawColors c) {
-    final count = _selectedIds.length;
-    return SafeArea(
-      top: false,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-        decoration: BoxDecoration(
-          color: c.surface,
-          border: Border(top: BorderSide(color: c.border, width: 0.7)),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: count == 0 || _busy
-                    ? null
-                    : () => unawaited(_confirmRestore(_selectedEntries())),
-                icon: const Icon(Icons.restore_rounded, size: 18),
-                label: Text(count == 0 ? 'Restore' : 'Restore ($count)'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFDC2626),
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: count == 0 || _busy
-                    ? null
-                    : () => unawaited(_confirmRemove(_selectedEntries())),
-                icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                label: Text(count == 0 ? 'Delete' : 'Delete ($count)'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _CategoryStyle {

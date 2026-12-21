@@ -256,6 +256,11 @@ class MusicPlayerService extends ChangeNotifier {
   bool debugForceAndroidAudioFx = false;
   @visibleForTesting
   bool debugSkipAudioPlayerPlayback = false;
+
+  /// When set, scans without an explicit root override use these roots
+  /// (host tests point it at temp directories).
+  @visibleForTesting
+  List<String>? debugScanRootsOverride;
   bool _eqEnabled = false;
   bool get eqEnabled => _eqEnabled;
   String _eqPreset = 'Flat';
@@ -730,7 +735,7 @@ class MusicPlayerService extends ChangeNotifier {
     }
 
     try {
-      final dirs = scanRootsOverride ?? PlatformPaths.musicScanRoots();
+      final dirs = scanRootsOverride ?? debugScanRootsOverride ?? PlatformPaths.musicScanRoots();
       final foundRaw = <MapEntry<int, String>>[];
       final seen = <String>{};
       final scannedModified = <String, DateTime?>{};

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/ui/selection_action_bar.dart';
 import '../../domain/entities/media_item.dart';
 
 const _kAccentTeal = Color(0xFF00A7C2);
@@ -78,6 +79,47 @@ class _MediaSnifferPageState extends State<MediaSnifferPage> {
 
   int get _selectedCount => _selected.where((s) => s).length;
 
+  void _exitSelectMode() => setState(() {
+    _selectMode = false;
+    _selected = List<bool>.filled(_items.length, false);
+  });
+
+  List<MediaItem> get _selectedItems {
+    final result = <MediaItem>[];
+    for (var i = 0; i < _items.length && i < _selected.length; i++) {
+      if (_selected[i]) result.add(_items[i]);
+    }
+    return result;
+  }
+
+  void _downloadSelected() {
+    final items = _selectedItems;
+    if (items.isEmpty) return;
+    for (final item in items) {
+      widget.onDownload(item);
+    }
+    widget.showToast(
+      'Added ${items.length} item${items.length == 1 ? '' : 's'} to downloads',
+    );
+    _exitSelectMode();
+  }
+
+  void _deleteSelected() {
+    final items = _selectedItems;
+    if (items.isEmpty) return;
+    for (final item in items) {
+      widget.onDelete(item);
+    }
+    setState(() {
+      _items.removeWhere(items.contains);
+      _selected = List<bool>.filled(_items.length, false);
+      _selectMode = false;
+    });
+    widget.showToast(
+      'Removed ${items.length} item${items.length == 1 ? '' : 's'} from sniffer',
+    );
+  }
+
   List<MediaItem> _sections(String type) =>
       _items.where((m) => m.type == type).toList();
 
@@ -131,50 +173,53 @@ class _MediaSnifferPageState extends State<MediaSnifferPage> {
       color: Theme.of(context).scaffoldBackgroundColor,
       child: Column(
         children: [
-          Container(
-            padding: EdgeInsets.fromLTRB(4, MediaQuery.of(context).padding.top + 4, 4, 4),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
-              border: Border(bottom: BorderSide(color: Theme.of(context).cardColor, width: 0.5)),
-            ),
-            child: Row(
-              children: [
-                IconButton(
-                  icon: Icon(Icons.close, color: Theme.of(context).colorScheme.onSurface),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-                if (_selectMode) ...[
-                  Text('$_selectedCount Selected', style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 15, fontWeight: FontWeight.w600)),
-                  Spacer(),
-                  TextButton(
-                    onPressed: _selectedCount == 0 ? null : () {
-                      final toDelete = <MediaItem>[];
-                      for (int i = _items.length - 1; i >= 0; i--) {
-                        if (_selected[i]) toDelete.add(_items[i]);
-                      }
-                      for (final item in toDelete) {
-                        widget.onDelete(item);
-                      }
-                      setState(() {
-                        for (final item in toDelete) _items.remove(item);
-                        _selected = List.filled(_items.length, false);
-                        _selectMode = false;
-                      });
-                    },
-                    child: Text('Delete', style: TextStyle(color: Colors.red, fontSize: 14)),
+          if (_selectMode)
+            Padding(
+              padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top),
+              child: SelectionActionBar(
+                title: '$_selectedCount selected',
+                subtitle: _selectedCount < _items.length ? 'of ${_items.length} found' : null,
+                onClose: _exitSelectMode,
+                selectAllLabel: _selectedCount == _items.length && _items.isNotEmpty
+                    ? 'Deselect all'
+                    : 'Select all',
+                onSelectAll: _items.isEmpty
+                    ? null
+                    : () => setState(() {
+                          final all = _selectedCount == _items.length;
+                          _selected = List<bool>.filled(_items.length, !all);
+                        }),
+                actions: [
+                  SelectionAction(
+                    label: 'Download',
+                    icon: Icons.download_rounded,
+                    tooltip: 'Download selected',
+                    onTap: _selectedCount == 0 ? null : _downloadSelected,
                   ),
-                  SizedBox(width: 4),
+                  SelectionAction(
+                    label: 'Delete',
+                    icon: Icons.delete_outline_rounded,
+                    tooltip: 'Delete selected',
+                    danger: true,
+                    filled: true,
+                    onTap: _selectedCount == 0 ? null : _deleteSelected,
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              padding: EdgeInsets.fromLTRB(4, MediaQuery.of(context).padding.top + 4, 4, 4),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface,
+                border: Border(bottom: BorderSide(color: Theme.of(context).cardColor, width: 0.5)),
+              ),
+              child: Row(
+                children: [
                   IconButton(
-                    icon: Icon(Icons.refresh, color: Theme.of(context).colorScheme.onSurface),
-                    onPressed: () {
-                      setState(() {
-                        _selected.fillRange(0, _selected.length, false);
-                        _selectMode = false;
-                      });
-                    },
-                    tooltip: 'Refresh',
+                    icon: Icon(Icons.close, color: Theme.of(context).colorScheme.onSurface),
+                    onPressed: () => Navigator.of(context).pop(),
                   ),
-                ] else ...[
                   Text('Media Sniffer', style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 16, fontWeight: FontWeight.w600)),
                   Spacer(),
                   TextButton(
@@ -192,7 +237,7 @@ class _MediaSnifferPageState extends State<MediaSnifferPage> {
                       if (v == 'select_all') {
                         setState(() {
                           _selectMode = true;
-                          _selected.fillRange(0, _selected.length, true);
+                          _selected = List<bool>.filled(_items.length, _items.isNotEmpty);
                         });
                       }
                     },
@@ -202,9 +247,8 @@ class _MediaSnifferPageState extends State<MediaSnifferPage> {
                     ],
                   ),
                 ],
-              ],
+              ),
             ),
-          ),
           Expanded(
             child: _items.isEmpty
                 ? Center(child: Text('No media found', style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6))))
@@ -242,23 +286,30 @@ class _MediaSnifferPageState extends State<MediaSnifferPage> {
 
     return Container(
       margin: EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(10),
-      ),
+      decoration: _selectMode
+          ? null
+          : BoxDecoration(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(10),
+            ),
       child: _selectMode
-          ? CheckboxListTile(
-              dense: true,
-              value: idx >= 0 && idx < _selected.length ? _selected[idx] : false,
-              activeColor: _kAccentTeal,
-              checkColor: Colors.white,
-              onChanged: (v) {
-                if (idx < 0) return;
-                setState(() => _selected[idx] = v ?? false);
-              },
-              secondary: Icon(_typeIcon(item.type), color: _typeColor(item.type), size: 22),
-              title: Text(displayName, style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 13)),
-              subtitle: Text(item.url, style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6), fontSize: 9), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ? Material(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(10),
+              clipBehavior: Clip.antiAlias,
+              child: CheckboxListTile(
+                dense: true,
+                value: idx >= 0 && idx < _selected.length ? _selected[idx] : false,
+                activeColor: _kAccentTeal,
+                checkColor: Colors.white,
+                onChanged: (v) {
+                  if (idx < 0) return;
+                  setState(() => _selected[idx] = v ?? false);
+                },
+                secondary: Icon(_typeIcon(item.type), color: _typeColor(item.type), size: 22),
+                title: Text(displayName, style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 13)),
+                subtitle: Text(item.url, style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6), fontSize: 9), maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
             )
           : Padding(
               padding: EdgeInsets.all(10),

@@ -259,18 +259,18 @@ void main() {
     await tester.longPress(find.text('v1.mp4'));
     await tester.pumpAndSettle();
     expect(find.text('1 selected'), findsOneWidget);
-    expect(find.text('Delete (1)'), findsOneWidget);
-    expect(find.text('Restore (1)'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+    expect(find.text('Restore'), findsOneWidget);
 
     await tester.tap(find.text('v2.mp4'));
     await tester.pumpAndSettle();
     expect(find.text('2 selected'), findsOneWidget);
-    expect(find.text('Delete (2)'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
 
-    await tester.tap(find.text('Delete (2)'));
+    await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
     expect(find.text('Delete from Vault?'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Delete')));
     await tester.pumpAndSettle();
 
     expect(removedPaths, isNotNull);
@@ -289,7 +289,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete permanently'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Delete')));
     await tester.pumpAndSettle();
     expect(service.entries, isEmpty);
     expect(find.text('Your Vault is empty'), findsOneWidget);
@@ -305,7 +305,7 @@ void main() {
 
     await tester.longPress(find.text('holiday.jpg'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Restore (1)'));
+    await tester.tap(find.text('Restore'));
     await tester.pumpAndSettle();
     expect(find.text('Restore to device?'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Restore'));
@@ -360,7 +360,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete all from Vault'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Delete')));
     await tester.pumpAndSettle();
     expect(removed, isNotNull);
     expect(removed!.length, 2);

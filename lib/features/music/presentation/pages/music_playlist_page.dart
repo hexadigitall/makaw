@@ -3,16 +3,28 @@ import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../data/services/music_player_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
+import '../../../documents/data/services/makaw_trash_service.dart';
+import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
 import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/services/global_player_state.dart';
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../../core/ui/selection_action_bar.dart';
+import '../../../../core/ui/selection_undo_snack.dart';
 
 class MusicPlaylistPage extends StatefulWidget {
   final MusicPlayerService service;
   final String playlistName;
 
-  const MusicPlaylistPage({super.key, required this.service, required this.playlistName});
+  /// Injectable trash service (host tests point it at a temp root).
+  final MakawTrashService? trashService;
+
+  const MusicPlaylistPage({
+    super.key,
+    required this.service,
+    required this.playlistName,
+    this.trashService,
+  });
 
   @override
   State<MusicPlaylistPage> createState() => _MusicPlaylistPageState();
@@ -25,6 +37,8 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
   MusicPlayerService get s => widget.service;
   String get pn => widget.playlistName;
   MakawColors get _c => MakawColors.of(context);
+  MakawTrashService get _trash =>
+      widget.trashService ?? MakawTrashService.instance;
 
   List<SongInfo> get _songs => s.getPlaylistSongs(pn);
 
@@ -61,6 +75,10 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
     return '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
   }
 
+  void _enterSelectMode() {
+    setState(() { _selectMode = true; _selectedIds.clear(); });
+  }
+
   void _exitSelectMode() {
     setState(() { _selectMode = false; _selectedIds.clear(); });
   }
@@ -77,7 +95,11 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
   }
 
   void _deleteSelected() {
-    final ids = _selectedIds.toList();
+    final songs = _songs;
+    final ids = songs
+        .where((song) => _selectedIds.contains(song.id))
+        .map((song) => song.id)
+        .toList();
     if (ids.isEmpty) return;
     showDialog(
       context: context,
@@ -86,7 +108,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
         return AlertDialog(
           backgroundColor: c.popupBg,
           title: Text('Remove selected songs?', style: TextStyle(color: c.textPrimary)),
-          content: Text('This removes them from the playlist.', style: TextStyle(color: c.textMuted)),
+          content: Text('This removes them from the playlist. The files stay on your device.', style: TextStyle(color: c.textMuted)),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             TextButton(
@@ -94,6 +116,23 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                 s.removeSongsFromPlaylist(pn, ids);
                 _exitSelectMode();
                 Navigator.pop(ctx);
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                messenger?.hideCurrentSnackBar();
+                messenger?.showSnackBar(
+                  SnackBar(
+                    content: Text('Removed ${ids.length} from $pn'),
+                    duration: const Duration(seconds: 6),
+                    behavior: SnackBarBehavior.floating,
+                    action: SnackBarAction(
+                      label: 'Undo',
+                      onPressed: () {
+                        for (final id in ids) {
+                          s.addToPlaylist(pn, id);
+                        }
+                      },
+                    ),
+                  ),
+                );
               },
               child: const Text('Remove', style: TextStyle(color: Colors.redAccent)),
             ),
@@ -103,22 +142,29 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
     );
   }
 
+  Future<TrashUndoOutcome> _restoreTrashedSongs(List<String> trashIds) async {
+    final restored = await _trash.restoreFromTrash(trashIds);
+    await s.scanAllSongs(force: true);
+    return TrashUndoOutcome(
+      restored.summaryMessage,
+      failed: restored.hasFailures,
+    );
+  }
+
   void _selectAction(String v) {
     final songs = _songs;
-    final sel = songs.where((s) => _selectedIds.contains(s.id)).toList();
-    if (v == 'select_all') {
-      setState(() { _selectedIds.addAll(songs.map((s) => s.id)); });
-    } else if (v == 'play_next') {
-      for (final s in sel.reversed) widget.service.playNext(s);
+    final sel = songs.where((song) => _selectedIds.contains(song.id)).toList();
+    if (v == 'play_next') {
+      for (final song in sel.reversed) widget.service.playNext(song);
       _exitSelectMode();
     } else if (v == 'add_queue') {
-      for (final s in sel) widget.service.addToQueue(s);
+      for (final song in sel) widget.service.addToQueue(song);
       _exitSelectMode();
     } else if (v == 'add_playlist') {
-      if (sel.isNotEmpty) _addToPlaylistSheet(sel.map((s) => s.id).toList());
+      if (sel.isNotEmpty) _addToPlaylistSheet(sel.map((song) => song.id).toList());
       _exitSelectMode();
     } else if (v == 'share') {
-      final paths = sel.map((s) => s.filePath).toList();
+      final paths = sel.map((song) => song.filePath).toList();
       _exitSelectMode();
       if (paths.isNotEmpty) {
         BatchShareService.showSheet(
@@ -149,9 +195,10 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                 onPressed: () async {
                   Navigator.pop(ctx);
                   final res = await FileActionService.deleteItems(
-                    sel.map((s) => s.filePath).toList(),
+                    sel.map((song) => song.filePath).toList(),
                     permanent: true,
                     originWorkspace: 'music_playlist',
+                    trashService: _trash,
                   );
                   await s.scanAllSongs(force: true);
                   if (mounted) {
@@ -165,15 +212,30 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                 onPressed: () async {
                   Navigator.pop(ctx);
                   final res = await FileActionService.deleteItems(
-                    sel.map((s) => s.filePath).toList(),
+                    sel.map((song) => song.filePath).toList(),
                     permanent: false,
                     originWorkspace: 'music_playlist',
+                    trashService: _trash,
                   );
                   await s.scanAllSongs(force: true);
-                  if (mounted) {
-                    _exitSelectMode();
-                    _toast(res.summaryMessage);
-                  }
+                  if (!mounted) return;
+                  _exitSelectMode();
+                  final trashIds = res.results
+                      .where((r) => r.success && r.trashId != null)
+                      .map((r) => r.trashId!)
+                      .toList();
+                  showTrashUndoSnackBar(
+                    context,
+                    message: res.summaryMessage,
+                    trashIds: trashIds,
+                    onUndo: _restoreTrashedSongs,
+                    onOpenTrash: () {
+                      if (!mounted) return;
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const TrashPage()),
+                      );
+                    },
+                  );
                 },
                 child: Text('Move to Trash', style: TextStyle(color: c.accent, fontWeight: FontWeight.w700)),
               ),
@@ -182,7 +244,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
         },
       );
     } else if (v == 'properties') {
-      _showProperties(sel);
+      if (sel.length == 1) _showProperties(sel);
     }
   }
 
@@ -312,38 +374,70 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
   }
 
   Widget _buildSelectBar() {
-    return Container(
-      color: _c.surface,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      child: Row(
-        children: [
-          IconButton(
-            icon: Icon(Icons.close, color: _c.textPrimary, size: 20),
-            onPressed: _exitSelectMode,
-          ),
-          Text('${_selectedIds.length} Selected', style: TextStyle(color: _c.textPrimary, fontSize: 14)),
-          const Spacer(),
-          if (_selectedIds.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.remove_circle_outline, color: Colors.redAccent, size: 20),
-              onPressed: _deleteSelected,
-            ),
-          PopupMenuButton<String>(
-            icon: Icon(Icons.more_vert, color: _c.accent, size: 20),
-            color: _c.popupBg,
-            onSelected: _selectAction,
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'select_all', child: Text('Select All')),
-              const PopupMenuItem(value: 'play_next', child: Text('Play Next')),
-              const PopupMenuItem(value: 'add_queue', child: Text('Add to Queue')),
-              const PopupMenuItem(value: 'add_playlist', child: Text('Add to Playlist')),
-              const PopupMenuItem(value: 'share', child: Text('Share')),
-              const PopupMenuItem(value: 'delete', child: Text('Delete')),
-              const PopupMenuItem(value: 'properties', child: Text('Properties')),
-            ],
-          ),
-        ],
-      ),
+    final songs = _songs;
+    final selected = songs.where((song) => _selectedIds.contains(song.id)).toList();
+    final hasSel = selected.isNotEmpty;
+    final allSelected = songs.isNotEmpty && selected.length == songs.length;
+    return SelectionActionBar(
+      title: '${selected.length} selected',
+      subtitle: selected.length < songs.length ? 'of ${songs.length} in playlist' : null,
+      onClose: _exitSelectMode,
+      selectAllLabel: allSelected ? 'Deselect all' : 'Select all',
+      onSelectAll: songs.isEmpty
+          ? null
+          : () => setState(() {
+                if (allSelected) {
+                  _selectedIds.removeAll(songs.map((song) => song.id));
+                } else {
+                  _selectedIds.addAll(songs.map((song) => song.id));
+                }
+              }),
+      actions: [
+        SelectionAction(
+          label: 'Play next',
+          icon: Icons.playlist_play_rounded,
+          tooltip: 'Play next',
+          onTap: hasSel ? () => _selectAction('play_next') : null,
+        ),
+        SelectionAction(
+          label: 'Queue',
+          icon: Icons.playlist_add_rounded,
+          tooltip: 'Add to queue',
+          onTap: hasSel ? () => _selectAction('add_queue') : null,
+        ),
+        SelectionAction(
+          label: 'Playlist',
+          icon: Icons.playlist_add_check_rounded,
+          tooltip: 'Add to another playlist',
+          onTap: hasSel ? () => _selectAction('add_playlist') : null,
+        ),
+        SelectionAction(
+          label: 'Share',
+          icon: Icons.share_rounded,
+          tooltip: 'Share selected',
+          onTap: hasSel ? () => _selectAction('share') : null,
+        ),
+        SelectionAction(
+          label: 'Properties',
+          icon: Icons.info_outline_rounded,
+          tooltip: 'Properties (single song)',
+          onTap: selected.length == 1 ? () => _selectAction('properties') : null,
+        ),
+        SelectionAction(
+          label: 'Remove',
+          icon: Icons.playlist_remove_rounded,
+          tooltip: 'Remove from playlist',
+          onTap: hasSel ? _deleteSelected : null,
+        ),
+        SelectionAction(
+          label: 'Delete files',
+          icon: Icons.delete_outline_rounded,
+          tooltip: 'Delete selected files',
+          danger: true,
+          filled: true,
+          onTap: hasSel ? () => _selectAction('delete') : null,
+        ),
+      ],
     );
   }
 
@@ -358,7 +452,13 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
           ),
           const Spacer(),
           IconButton(
+            icon: Icon(Icons.checklist_rounded, color: _c.accent, size: 22),
+            tooltip: 'Select songs',
+            onPressed: _enterSelectMode,
+          ),
+          IconButton(
             icon: Icon(Icons.add, color: _c.accent, size: 22),
+            tooltip: 'Add songs',
             onPressed: () async {
               final result = await Navigator.push<bool>(
                 context,
@@ -419,7 +519,9 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
               : null,
           borderRadius: isCurrent ? BorderRadius.circular(8) : null,
         ),
-        child: ListTile(
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListTile(
           leading: _selectMode
               ? Checkbox(
                   value: isSel,
@@ -520,6 +622,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
               s.playSong(index, fromList: _songs);
             }
           },
+          ),
         ),
       ),
     );

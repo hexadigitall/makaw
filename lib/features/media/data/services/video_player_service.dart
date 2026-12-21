@@ -24,6 +24,11 @@ class VideoPlayerService extends ChangeNotifier {
   /// positions without threading the service through every constructor.
   static VideoPlayerService? shared;
 
+  /// When set, scans without an explicit root override use these roots
+  /// (host tests point it at temp directories).
+  @visibleForTesting
+  List<String>? debugScanRootsOverride;
+
   List<VideoFileInfo> _allVideos = [];
   List<VideoFileInfo> get allVideos => _allVideos;
 
@@ -675,9 +680,10 @@ class VideoPlayerService extends ChangeNotifier {
     final found = <VideoFileInfo>{};
     final seenPaths = <String>{};
     final dirsToScan = <String>{};
+    final rootsOverride = scanRootsOverride ?? debugScanRootsOverride;
 
-    if (scanRootsOverride != null) {
-      dirsToScan.addAll(scanRootsOverride);
+    if (rootsOverride != null) {
+      dirsToScan.addAll(rootsOverride);
     } else {
       // Discover all top-level directories under root (fast — not recursive)
       try {
@@ -714,7 +720,7 @@ class VideoPlayerService extends ChangeNotifier {
     }
 
     // SD card if accessible (Android only, skipped in hermetic test overrides)
-    if (scanRootsOverride == null && Platform.isAndroid) {
+    if (rootsOverride == null && Platform.isAndroid) {
       for (final sd in ['/storage/0000-0000', '/storage/extSdCard', '/sdcard1', '/external_sd']) {
         final dir = Directory(sd);
         if (await dir.exists()) {
@@ -746,7 +752,7 @@ class VideoPlayerService extends ChangeNotifier {
 
     // Fetch real video runtime durations from Android MediaStore in ~15ms so
     // classification does not depend on playback or raw file size alone.
-    if (scanRootsOverride == null && Platform.isAndroid) {
+    if (rootsOverride == null && Platform.isAndroid) {
       await _fetchMediaStoreDurations();
     }
 

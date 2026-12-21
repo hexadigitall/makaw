@@ -17,6 +17,8 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/platform/media_scanner.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
+import '../../../../core/ui/selection_action_bar.dart';
+import '../../../../core/ui/selection_undo_snack.dart';
 import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/services/privacy_gate_service.dart';
 import '../../../../core/ui/privacy_gate_dialog.dart';
@@ -28,6 +30,8 @@ import '../../application/video_series_continuity.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
+import '../../../documents/data/services/makaw_trash_service.dart';
+import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../music/data/services/music_player_service.dart';
 import '../../../vault/domain/vault_models.dart';
 import '../../../../app/providers/service_providers.dart';
@@ -3641,6 +3645,9 @@ class VideoPlayerWidget extends ConsumerStatefulWidget {
   /// privacy gate is unlocked (see `_resolveOpenFolder`).
   final String? initialOpenFolderId;
 
+  /// Injectable trash service (host tests point it at a temp root).
+  final MakawTrashService? trashService;
+
   const VideoPlayerWidget({
     super.key,
     this.onOpenMusic,
@@ -3648,6 +3655,7 @@ class VideoPlayerWidget extends ConsumerStatefulWidget {
     this.onOpenInBrowser,
     this.onOpenVault,
     this.initialOpenFolderId,
+    this.trashService,
   });
 
   @override
@@ -3718,6 +3726,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     _selectMode = false;
     _selectedVideoPaths.clear();
   });
+  MakawTrashService get _trash =>
+      widget.trashService ?? MakawTrashService.instance;
   final _searchCtrl = TextEditingController();
   final _kAccent = const Color(0xFF818CF8);
   MakawColors get _c => MakawColors.of(context);
@@ -4216,173 +4226,165 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   Widget _buildVideoSelectionBar() {
     final visible = _currentVisibleVideos;
     final selected = visible.where((v) => _selectedVideoPaths.contains(v.filePath)).toList();
+    final hasSel = selected.isNotEmpty;
     final allSelected = visible.isNotEmpty && selected.length == visible.length;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      color: _kCard,
-      child: Row(
-        children: [
-          IconButton(
-            icon: Icon(Icons.close_rounded, color: _c.textPrimary, size: 20),
-            tooltip: 'Cancel selection',
-            onPressed: _exitVideoSelectMode,
-          ),
-          Expanded(
-            child: Text(
-              '${selected.length} selected',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: _c.textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.play_arrow_rounded, color: Color(0xFF38BDF8), size: 24),
-            tooltip: 'Play Selected',
-            onPressed: selected.isEmpty
-                ? null
-                : () {
-                    final paths = selected.map((v) => v.filePath).toList();
-                    setState(() {
-                      _customPlayQueue = paths;
-                      _customPlayIndex = 0;
-                      _selectMode = false;
-                      _selectedVideoPaths.clear();
-                      _page = 'player';
-                    });
-                  },
-          ),
-          IconButton(
-            icon: const Icon(Icons.drive_file_move_outlined, color: Color(0xFFFBBF24), size: 21),
-            tooltip: 'Move to folder',
-            onPressed: selected.isEmpty ? null : () => _moveVideosWithPicker(selected),
-          ),
-          IconButton(
-            icon: const Icon(Icons.lock_outline_rounded, color: Color(0xFFC084FC), size: 21),
-            tooltip: 'Move to Vault',
-            onPressed: selected.isEmpty ? null : () => unawaited(_moveVideosToVault(selected)),
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 21),
-            tooltip: 'Delete Selected',
-            onPressed: selected.isEmpty ? null : () => _deleteBatchDialog(selected),
-          ),
-          PopupMenuButton<String>(
-            icon: Icon(Icons.more_vert, color: _c.textPrimary, size: 21),
-            tooltip: 'More selection actions',
-            color: _c.popupBg,
-            onSelected: (opt) {
-              if (opt == 'toggle_select_all') {
-                setState(() {
-                  if (allSelected) {
+    return SelectionActionBar(
+      title: '${selected.length} selected',
+      subtitle: selected.length < visible.length ? 'of ${visible.length} shown' : null,
+      onClose: _exitVideoSelectMode,
+      closeTooltip: 'Cancel selection',
+      selectAllLabel: allSelected ? 'Deselect all' : 'Select all',
+      onSelectAll: visible.isEmpty
+          ? null
+          : () => setState(() {
+                if (allSelected) {
+                  _selectedVideoPaths.removeAll(visible.map((v) => v.filePath));
+                } else {
+                  _selectedVideoPaths.addAll(visible.map((v) => v.filePath));
+                }
+              }),
+      actions: [
+        SelectionAction(
+          label: 'Play',
+          icon: Icons.play_arrow_rounded,
+          tooltip: 'Play Selected',
+          onTap: hasSel
+              ? () {
+                  final paths = selected.map((v) => v.filePath).toList();
+                  setState(() {
+                    _customPlayQueue = paths;
+                    _customPlayIndex = 0;
+                    _selectMode = false;
                     _selectedVideoPaths.clear();
-                  } else {
-                    _selectedVideoPaths.addAll(visible.map((v) => v.filePath));
-                  }
-                });
-              } else if (opt == 'playlist' && selected.isNotEmpty) {
-                _addBatchToPlaylistSheet(selected);
-              } else if (opt == 'queue' && selected.isNotEmpty) {
-                _service.addToQueue(selected);
-                _exitVideoSelectMode();
-                _toast('Added ${selected.length} videos to queue');
-              } else if (opt == 'category' && selected.isNotEmpty) {
-                _showBatchCategoryOverrideDialog(selected);
-              } else if (opt == 'series' && selected.isNotEmpty) {
-                _showSeriesOverrideDialog(selected);
-              } else if (opt == 'share' && selected.isNotEmpty) {
-                BatchShareService.showSheet(
-                  context,
-                  paths: selected.map((v) => v.filePath).toList(),
-                  zipPrefix: 'makaw_videos',
-                );
-              } else if (opt == 'vault' && selected.isNotEmpty) {
-                unawaited(_moveVideosToVault(selected));
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'toggle_select_all',
-                child: Row(
-                  children: [
-                    Icon(allSelected ? Icons.deselect_rounded : Icons.select_all_rounded, size: 18),
-                    const SizedBox(width: 10),
-                    Text(allSelected ? 'Deselect all' : 'Select all'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'vault',
-                enabled: selected.isNotEmpty,
-                child: const Row(
-                  children: [
-                    Icon(Icons.lock_outline_rounded, size: 18, color: Color(0xFFC084FC)),
-                    SizedBox(width: 10),
-                    Text('Move to Vault'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'playlist',
-                enabled: selected.isNotEmpty,
-                child: const Row(
-                  children: [
-                    Icon(Icons.playlist_add_rounded, size: 18),
-                    SizedBox(width: 10),
-                    Text('Add to playlist'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'queue',
-                enabled: selected.isNotEmpty,
-                child: const Row(
-                  children: [
-                    Icon(Icons.queue_play_next_rounded, size: 18),
-                    SizedBox(width: 10),
-                    Text('Add to play queue'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'category',
-                enabled: selected.isNotEmpty,
-                child: const Row(
-                  children: [
-                    Icon(Icons.category_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('Change category...'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'series',
-                enabled: selected.isNotEmpty,
-                child: const Row(
-                  children: [
-                    Icon(Icons.video_library_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('Set series name...'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'share',
-                enabled: selected.isNotEmpty,
-                child: const Row(
-                  children: [
-                    Icon(Icons.share_rounded, size: 18),
-                    SizedBox(width: 10),
-                    Text('Share'),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+                    _page = 'player';
+                  });
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Move',
+          icon: Icons.drive_file_move_outlined,
+          tooltip: 'Move to folder',
+          onTap: hasSel ? () => _moveVideosWithPicker(selected) : null,
+        ),
+        SelectionAction(
+          label: 'Vault',
+          icon: Icons.lock_outline_rounded,
+          tooltip: 'Move to Vault',
+          onTap: hasSel ? () => unawaited(_moveVideosToVault(selected)) : null,
+        ),
+        SelectionAction(
+          label: 'Share',
+          icon: Icons.share_rounded,
+          tooltip: 'Share selected',
+          onTap: hasSel
+              ? () => BatchShareService.showSheet(
+                    context,
+                    paths: selected.map((v) => v.filePath).toList(),
+                    zipPrefix: 'makaw_videos',
+                  )
+              : null,
+        ),
+        SelectionAction(
+          label: 'More',
+          icon: Icons.more_vert_rounded,
+          tooltip: 'More selection actions',
+          onTap: hasSel ? () => _showVideoSelectionMoreSheet(selected) : null,
+        ),
+        SelectionAction(
+          label: 'Delete',
+          icon: Icons.delete_outline_rounded,
+          tooltip: 'Delete Selected',
+          danger: true,
+          filled: true,
+          onTap: hasSel ? () => _deleteBatchDialog(selected) : null,
+        ),
+      ],
     );
   }
 
+  void _showVideoSelectionMoreSheet(List<VideoFileInfo> selected) {
+    if (selected.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _kCard,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.8),
+        child: SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  margin: const EdgeInsets.only(top: 8),
+                  width: 32,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: _c.textSubtle.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                  child: Row(
+                    children: [
+                      Icon(Icons.tune_rounded, color: _c.accent, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'More actions · ${selected.length} selected',
+                          style: TextStyle(color: _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                ListTile(
+                  leading: Icon(Icons.queue_play_next_rounded, color: _c.accent),
+                  title: Text('Add to play queue', style: TextStyle(color: _c.textPrimary)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _service.addToQueue(selected);
+                    _exitVideoSelectMode();
+                    _toast('Added ${selected.length} videos to queue');
+                  },
+                ),
+                ListTile(
+                  leading: Icon(Icons.playlist_add_rounded, color: _c.accent),
+                  title: Text('Add to playlist…', style: TextStyle(color: _c.textPrimary)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _addBatchToPlaylistSheet(selected);
+                  },
+                ),
+                ListTile(
+                  leading: Icon(Icons.category_outlined, color: _c.accent),
+                  title: Text('Change category…', style: TextStyle(color: _c.textPrimary)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showBatchCategoryOverrideDialog(selected);
+                  },
+                ),
+                ListTile(
+                  leading: Icon(Icons.video_library_outlined, color: _c.accent),
+                  title: Text('Set series name…', style: TextStyle(color: _c.textPrimary)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showSeriesOverrideDialog(selected);
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
   Future<void> _showBatchCategoryOverrideDialog(List<VideoFileInfo> videos) async {
     if (videos.isEmpty) return;
     final picked = await showDialog<({VideoCategory? cat, bool cleared})>(
@@ -4593,15 +4595,43 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
         videos.map((v) => v.filePath).toList(),
         permanent: choice == 'permanent',
         originWorkspace: 'video',
+        trashService: _trash,
       );
       if (!mounted) return;
       _exitVideoSelectMode();
       await _service.scanAllVideos(force: true);
-      if (mounted) _toast(res.summaryMessage);
+      if (!mounted) return;
+      if (choice == 'trash') {
+        final trashIds = res.results
+            .where((r) => r.success && r.trashId != null)
+            .map((r) => r.trashId!)
+            .toList();
+        showTrashUndoSnackBar(
+          context,
+          message: res.summaryMessage,
+          trashIds: trashIds,
+          onUndo: _restoreTrashedVideos,
+          onOpenTrash: () {
+            if (!mounted) return;
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const TrashPage()),
+            );
+          },
+        );
+      } else {
+        _toast(res.summaryMessage);
+      }
     });
   }
 
-  // ─── Home Page ─────────────────────────────────────────────────────────────
+  Future<TrashUndoOutcome> _restoreTrashedVideos(List<String> trashIds) async {
+    final restored = await _trash.restoreFromTrash(trashIds);
+    await _service.scanAllVideos(force: true);
+    return TrashUndoOutcome(
+      restored.summaryMessage,
+      failed: restored.hasFailures,
+    );
+  }
   Widget _buildHomePage() {
     final openFolder = _openVirtualFolderId != null ? _resolveOpenFolder() : null;
     return Column(

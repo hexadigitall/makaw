@@ -14,9 +14,13 @@ import '../../data/services/music_player_service.dart';
 import '../../application/audio_tag_editor_service.dart';
 import '../../application/music_smart_mixes.dart';
 import '../../../documents/data/services/file_action_service.dart';
+import '../../../documents/data/services/makaw_trash_service.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
 import '../../../../app/providers/service_providers.dart';
+import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
+import '../../../../core/ui/selection_action_bar.dart';
+import '../../../../core/ui/selection_undo_snack.dart';
 import 'music_playlist_page.dart';
 import 'lyrics_creator_page.dart';
 import '../../../../core/storage/lrc_storage_service.dart';
@@ -24,6 +28,7 @@ import '../../../../core/services/global_player_state.dart';
 import '../../../../core/theme/makaw_color_utils.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../documents/presentation/pages/folders_page.dart';
+import '../../../documents/presentation/pages/trash_page.dart';
 import '../widgets/music_visualizer_bars.dart';
 import '../widgets/synced_lyrics_view.dart';
 
@@ -31,10 +36,14 @@ class MusicPlayerWidget extends ConsumerStatefulWidget {
   final VoidCallback? onOpenVideos;
   final VoidCallback? onOpenSettings;
 
+  /// Injectable trash service (host tests point it at a temp root).
+  final MakawTrashService? trashService;
+
   const MusicPlayerWidget({
     super.key,
     this.onOpenVideos,
     this.onOpenSettings,
+    this.trashService,
   });
 
   @override
@@ -44,9 +53,21 @@ class MusicPlayerWidget extends ConsumerStatefulWidget {
 class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   MusicPlayerService? _boundService;
   MusicPlayerService get _service => _boundService ?? ref.read(musicPlayerServiceProvider) ?? MusicPlayerService();
+  MakawTrashService get _trash =>
+      widget.trashService ?? MakawTrashService.instance;
   final TextEditingController _searchCtrl = TextEditingController();
   final Set<int> _selectedIds = {};
   bool _selectMode = false;
+
+  void _enterSelectMode() => setState(() {
+    _selectMode = true;
+    _selectedIds.clear();
+  });
+
+  void _exitSelectMode() => setState(() {
+    _selectMode = false;
+    _selectedIds.clear();
+  });
   bool _isPullRefreshing = false;
   bool _isSearchPage = false;
   bool _showLyrics = false;
@@ -559,6 +580,11 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   ),
                 ),
               IconButton(
+                icon: Icon(Icons.checklist_rounded, color: _c.accent, size: 21),
+                tooltip: 'Select songs',
+                onPressed: _enterSelectMode,
+              ),
+              IconButton(
                 icon: Icon(Icons.refresh_rounded, color: _c.accent, size: 21),
                 tooltip: 'Rescan media',
                 onPressed: () => _service.scanAllSongs(force: true),
@@ -568,10 +594,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 color: _c.popupBg,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: _c.borderStrong)),
                 onSelected: (v) {
-                  if (v == 'scan') _service.scanAllSongs(force: true);
+                  if (v == 'select') _enterSelectMode();
+                  else if (v == 'scan') _service.scanAllSongs(force: true);
                   else if (v == 'settings') _openMusicSettings();
                 },
                 itemBuilder: (_) => [
+                  PopupMenuItem(value: 'select', child: ListTile(title: Text('Select songs', style: TextStyle(color: _c.textPrimary, fontSize: 13)), leading: Icon(Icons.checklist_rounded, color: _c.accent))),
                   PopupMenuItem(value: 'scan', child: ListTile(title: Text('Refresh Library', style: TextStyle(color: _c.textPrimary, fontSize: 13)), leading: Icon(Icons.refresh_rounded, color: _c.accent))),
                   PopupMenuItem(value: 'settings', child: ListTile(title: Text('Echo (Music) Settings', style: TextStyle(color: _c.textPrimary, fontSize: 13)), leading: Icon(Icons.settings_rounded, color: _c.accent))),
                 ],
@@ -646,6 +674,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               ],
             ),
           ),
+          if (_selectMode) _selectBar(results),
           Expanded(
             child: query.isEmpty
                 ? Center(child: Text('Type to search your music library', style: TextStyle(color: _c.textSubtle)))
@@ -969,53 +998,87 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   }
 
   Widget _selectBar(List<SongInfo> songs) {
-    return Container(
-      color: _c.surface,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      child: Row(
-        children: [
-          IconButton(
-            icon: Icon(Icons.close, color: _c.textPrimary, size: 20),
-            onPressed: () { setState(() { _selectMode = false; _selectedIds.clear(); }); },
-          ),
-          Text('${_selectedIds.length} Selected', style: TextStyle(color: _c.textPrimary, fontSize: 14)),
-          const Spacer(),
-          if (_selectedIds.isNotEmpty)
-            IconButton(
-              tooltip: 'Delete selected',
-              icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
-              onPressed: () => _deleteSelected(songs),
-            ),
-          PopupMenuButton<String>(
-            icon: Icon(Icons.more_vert, color: _c.accent, size: 20),
-            color: _c.popupBg,
-            onSelected: (v) => _selectAction(v, songs),
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'select_all', child: Text('Select All')),
-              const PopupMenuItem(value: 'play_next', child: Text('Play Next')),
-              const PopupMenuItem(value: 'add_queue', child: Text('Add to Queue')),
-              const PopupMenuItem(value: 'add_playlist', child: Text('Add to Playlist')),
-            ],
-          ),
-        ],
-      ),
+    final selected = songs.where((s) => _selectedIds.contains(s.id)).toList();
+    final hasSel = selected.isNotEmpty;
+    final allSelected = songs.isNotEmpty && selected.length == songs.length;
+    return SelectionActionBar(
+      title: '${selected.length} selected',
+      subtitle: selected.length < songs.length ? 'of ${songs.length} shown' : null,
+      onClose: _exitSelectMode,
+      selectAllLabel: allSelected ? 'Deselect all' : 'Select all',
+      onSelectAll: songs.isEmpty
+          ? null
+          : () => setState(() {
+                if (allSelected) {
+                  _selectedIds.removeAll(songs.map((s) => s.id));
+                } else {
+                  _selectedIds.addAll(songs.map((s) => s.id));
+                }
+              }),
+      actions: [
+        SelectionAction(
+          label: 'Play next',
+          icon: Icons.playlist_play_rounded,
+          tooltip: 'Play next',
+          onTap: hasSel
+              ? () {
+                  for (final s in selected.reversed) {
+                    _service.playNext(s);
+                  }
+                  _exitSelectMode();
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Queue',
+          icon: Icons.playlist_add_rounded,
+          tooltip: 'Add to queue',
+          onTap: hasSel
+              ? () {
+                  for (final s in selected) {
+                    _service.addToQueue(s);
+                  }
+                  _exitSelectMode();
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Playlist',
+          icon: Icons.playlist_add_check_rounded,
+          tooltip: 'Add to playlist',
+          onTap: hasSel
+              ? () {
+                  _addToPlaylistSheet(selected.map((s) => s.id).toList());
+                  _exitSelectMode();
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Share',
+          icon: Icons.share_rounded,
+          tooltip: 'Share selected',
+          onTap: hasSel
+              ? () {
+                  final paths = selected.map((s) => s.filePath).toList();
+                  _exitSelectMode();
+                  BatchShareService.showSheet(
+                    context,
+                    paths: paths,
+                    zipPrefix: 'makaw_music',
+                  );
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'Delete',
+          icon: Icons.delete_outline_rounded,
+          tooltip: 'Delete selected',
+          danger: true,
+          filled: true,
+          onTap: hasSel ? () => _deleteSelected(songs) : null,
+        ),
+      ],
     );
-  }
-
-  void _selectAction(String v, List<SongInfo> songs) {
-    final sel = songs.where((s) => _selectedIds.contains(s.id)).toList();
-    if (v == 'select_all') {
-      setState(() { _selectedIds.addAll(songs.map((s) => s.id)); });
-    } else if (v == 'play_next') {
-      for (final s in sel.reversed) _service.playNext(s);
-      setState(() { _selectMode = false; _selectedIds.clear(); });
-    } else if (v == 'add_queue') {
-      for (final s in sel) _service.addToQueue(s);
-      setState(() { _selectMode = false; _selectedIds.clear(); });
-    } else if (v == 'add_playlist') {
-      if (sel.isNotEmpty) _addToPlaylistSheet(sel.map((s) => s.id).toList());
-      setState(() { _selectMode = false; _selectedIds.clear(); });
-    }
   }
 
   Future<void> _handlePullRefresh() async {
@@ -1026,6 +1089,15 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     } finally {
       if (mounted) setState(() => _isPullRefreshing = false);
     }
+  }
+
+  Future<TrashUndoOutcome> _restoreTrashedSongs(List<String> trashIds) async {
+    final restored = await _trash.restoreFromTrash(trashIds);
+    await _service.scanAllSongs(force: true);
+    return TrashUndoOutcome(
+      restored.summaryMessage,
+      failed: restored.hasFailures,
+    );
   }
 
   void _deleteSelected(List<SongInfo> songs) {
@@ -1054,9 +1126,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   targets.map((s) => s.filePath).toList(),
                   permanent: true,
                   originWorkspace: 'music',
+                  trashService: _trash,
                 );
                 if (!mounted) return;
-                setState(() { _selectedIds.clear(); _selectMode = false; });
+                _exitSelectMode();
                 _toast(res.summaryMessage);
                 await _service.scanAllSongs(force: true);
               },
@@ -1069,11 +1142,28 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   targets.map((s) => s.filePath).toList(),
                   permanent: false,
                   originWorkspace: 'music',
+                  trashService: _trash,
                 );
                 if (!mounted) return;
-                setState(() { _selectedIds.clear(); _selectMode = false; });
-                _toast(res.summaryMessage);
+                _exitSelectMode();
                 await _service.scanAllSongs(force: true);
+                if (!mounted) return;
+                final trashIds = res.results
+                    .where((r) => r.success && r.trashId != null)
+                    .map((r) => r.trashId!)
+                    .toList();
+                showTrashUndoSnackBar(
+                  context,
+                  message: res.summaryMessage,
+                  trashIds: trashIds,
+                  onUndo: _restoreTrashedSongs,
+                  onOpenTrash: () {
+                    if (!mounted) return;
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const TrashPage()),
+                    );
+                  },
+                );
               },
               child: Text('Move to Trash', style: TextStyle(color: dc.accent, fontWeight: FontWeight.w700)),
             ),

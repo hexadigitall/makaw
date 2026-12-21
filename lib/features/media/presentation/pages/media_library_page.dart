@@ -7,10 +7,13 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/platform/android_media_access.dart';
 import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../../core/ui/selection_action_bar.dart';
+import '../../../../core/ui/selection_undo_snack.dart';
 import '../../../../core/widgets/responsive.dart';
 import '../../../../core/widgets/adaptive_container.dart';
 import '../../../documents/data/services/archive_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
+import '../../../documents/data/services/makaw_trash_service.dart';
 import '../../../documents/presentation/pages/trash_page.dart';
 import '../../../music/data/services/music_player_service.dart';
 import '../../../terminal/data/workstation_companion_service.dart';
@@ -38,6 +41,9 @@ class MediaLibraryPage extends StatefulWidget {
   final VoidCallback? onOpenVideoPlayer;
   final MediaCategory initialCategory;
 
+  /// Injectable trash service (host tests point it at a temp root).
+  final MakawTrashService? trashService;
+
   const MediaLibraryPage({
     super.key,
     required this.musicService,
@@ -50,6 +56,7 @@ class MediaLibraryPage extends StatefulWidget {
     this.onOpenMusicPlayer,
     this.onOpenVideoPlayer,
     this.initialCategory = MediaCategory.all,
+    this.trashService,
   });
 
   @visibleForTesting
@@ -71,6 +78,8 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   final Set<String> _selectedPaths = {};
   Timer? _deferredScanTimer;
 
+  MakawTrashService get _trash => widget.trashService ?? MakawTrashService.instance;
+
   void _toggleSelectPath(String path) {
     setState(() {
       if (_selectedPaths.contains(path)) {
@@ -87,6 +96,72 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     _selectMode = false;
     _selectedPaths.clear();
   });
+
+  void _enterSelectMode() => setState(() {
+    _selectMode = true;
+    _selectedPaths.clear();
+  });
+
+  /// Paths currently shown by the active category + search filter. Batch
+  /// actions, Select all and the count are scoped to this visible set so a
+  /// hidden selection can never be deleted by accident.
+  List<String> _selectionScope() {
+    switch (_selectedCategory) {
+      case MediaCategory.all:
+        return [
+          ..._filteredVideos.take(8).map((v) => v.filePath),
+          ..._filteredSongs.take(6).map((s) => s.filePath),
+          ..._filteredImages.take(10).map((i) => i.filePath),
+        ];
+      case MediaCategory.music:
+      case MediaCategory.needsAttention:
+        return _filteredSongs.map((s) => s.filePath).toList();
+      case MediaCategory.video:
+        return _filteredVideos.map((v) => v.filePath).toList();
+      case MediaCategory.photos:
+        return _filteredImages.map((i) => i.filePath).toList();
+    }
+  }
+
+  List<String> _visibleSelectedPaths() {
+    final scope = _selectionScope().toSet();
+    return _selectedPaths.where(scope.contains).toList();
+  }
+
+  void _pruneSelectionToScope() {
+    final scope = _selectionScope().toSet();
+    _selectedPaths.removeWhere((path) => !scope.contains(path));
+    if (_selectMode && _selectedPaths.isEmpty) {
+      _selectMode = false;
+    }
+  }
+
+  void _setCategory(MediaCategory category) {
+    setState(() {
+      _selectedCategory = category;
+      _pruneSelectionToScope();
+    });
+  }
+
+  void _setSearchQuery(String value) {
+    setState(() {
+      _searchQuery = value.trim();
+      _pruneSelectionToScope();
+    });
+  }
+
+  Future<TrashUndoOutcome> _restoreTrashedMedia(List<String> trashIds) async {
+    final restored = await _trash.restoreFromTrash(trashIds);
+    await Future.wait([
+      widget.musicService.scanAllSongs(force: true),
+      widget.videoService.scanAllVideos(force: true),
+      widget.imageService.scanAllImages(force: true),
+    ]);
+    return TrashUndoOutcome(
+      restored.summaryMessage,
+      failed: restored.hasFailures,
+    );
+  }
 
   static const _accent = Color(0xFFF87171); // Media Red / Coral
   Color get _surface => MakawColors.of(context).surface;
@@ -263,6 +338,14 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           ],
         ),
         actions: [
+          IconButton(
+            icon: Icon(
+              _selectMode ? Icons.close_rounded : Icons.checklist_rounded,
+              color: c.textSecondary,
+            ),
+            tooltip: _selectMode ? 'Close selection' : 'Select items',
+            onPressed: _selectMode ? _exitSelectMode : _enterSelectMode,
+          ),
           PopupMenuButton<String>(
             icon: Icon(Icons.more_vert_rounded, color: c.textSecondary),
             tooltip: 'Library options',
@@ -324,66 +407,82 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Widget _buildSelectionActionBar() {
-    final c = MakawColors.of(context);
-    final allSongsSelected = _filteredSongs.where((s) => _selectedPaths.contains(s.filePath)).toList();
-    final allVideosSelected = _filteredVideos.where((v) => _selectedPaths.contains(v.filePath)).toList();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      color: c.surfaceAlt,
-      child: Row(
-        children: [
-          IconButton(
-            icon: Icon(Icons.close_rounded, color: c.textPrimary),
-            onPressed: _exitSelectMode,
-          ),
-          Text('${_selectedPaths.length} selected', style: TextStyle(color: c.textPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
-          const Spacer(),
-          if (allSongsSelected.isNotEmpty)
-            IconButton(
-              icon: Icon(Icons.play_arrow_rounded, color: c.accent),
-              tooltip: 'Play Selected Songs',
-              onPressed: () {
-                widget.onPlaySong(allSongsSelected.first, allSongsSelected);
-                _exitSelectMode();
-              },
-            ),
-          if (allVideosSelected.isNotEmpty && allSongsSelected.isEmpty)
-            IconButton(
-              icon: Icon(Icons.play_arrow_rounded, color: c.accent),
-              tooltip: 'Play First Selected',
-              onPressed: () {
-                widget.onPlayVideo(allVideosSelected.first);
-                _exitSelectMode();
-              },
-            ),
-          IconButton(
-            icon: const Icon(Icons.folder_zip_outlined, color: Color(0xFFFB923C)),
-            tooltip: 'Archive Selected as ZIP',
-            onPressed: _selectedPaths.isEmpty ? null : _zipSelectedMedia,
-          ),
-          IconButton(
-            icon: Icon(Icons.share_rounded, color: c.accentIndigo),
-            tooltip: 'Share Selected',
-            onPressed: _selectedPaths.isEmpty
-                ? null
-                : () => BatchShareService.showSheet(
-                      context,
-                      paths: _selectedPaths.toList(),
-                      zipPrefix: 'makaw_media',
-                    ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
-            tooltip: 'Delete Selected',
-            onPressed: _selectedPaths.isEmpty ? null : _confirmDeleteSelected,
-          ),
-        ],
-      ),
+    final scope = _selectionScope();
+    final selectedPaths = _visibleSelectedPaths();
+    final hasSel = selectedPaths.isNotEmpty;
+    final allSelected = scope.isNotEmpty && selectedPaths.length == scope.length;
+    final selectedSongs = _filteredSongs
+        .where((s) => selectedPaths.contains(s.filePath))
+        .toList();
+    final selectedVideos = _filteredVideos
+        .where((v) => selectedPaths.contains(v.filePath))
+        .toList();
+    final canPlay = selectedSongs.isNotEmpty || selectedVideos.isNotEmpty;
+    final inView = scope.length;
+
+    return SelectionActionBar(
+      title: '${selectedPaths.length} selected',
+      subtitle: selectedPaths.length < inView ? 'of $inView shown' : null,
+      onClose: _exitSelectMode,
+      selectAllLabel: allSelected ? 'Deselect all' : 'Select all',
+      onSelectAll: scope.isEmpty
+          ? null
+          : () => setState(() {
+                if (allSelected) {
+                  _selectedPaths.removeAll(scope);
+                } else {
+                  _selectedPaths.addAll(scope);
+                }
+              }),
+      actions: [
+        SelectionAction(
+          label: 'Play',
+          icon: Icons.play_arrow_rounded,
+          tooltip: 'Play selected',
+          onTap: canPlay
+              ? () {
+                  if (selectedSongs.isNotEmpty) {
+                    widget.onPlaySong(selectedSongs.first, selectedSongs);
+                  } else {
+                    widget.onPlayVideo(selectedVideos.first);
+                  }
+                  _exitSelectMode();
+                }
+              : null,
+        ),
+        SelectionAction(
+          label: 'ZIP',
+          icon: Icons.folder_zip_outlined,
+          tooltip: 'Archive selected as ZIP',
+          onTap: hasSel ? _zipSelectedMedia : null,
+        ),
+        SelectionAction(
+          label: 'Share',
+          icon: Icons.share_rounded,
+          tooltip: 'Share selected',
+          onTap: hasSel
+              ? () => BatchShareService.showSheet(
+                    context,
+                    paths: selectedPaths,
+                    zipPrefix: 'makaw_media',
+                  )
+              : null,
+        ),
+        SelectionAction(
+          label: 'Delete',
+          icon: Icons.delete_outline_rounded,
+          tooltip: 'Delete selected',
+          danger: true,
+          filled: true,
+          onTap: hasSel ? _confirmDeleteSelected : null,
+        ),
+      ],
     );
   }
 
   Future<void> _zipSelectedMedia() async {
-    final paths = _selectedPaths.toList();
+    final paths = _visibleSelectedPaths();
+    if (paths.isEmpty) return;
     final outDir = PlatformPaths.defaultDownloadsHint();
     final outZip = p.join(outDir, 'makaw_media_${DateTime.now().millisecondsSinceEpoch}.zip');
     final res = await ArchiveService.createZip(sourcePaths: paths, outputZipPath: outZip);
@@ -397,8 +496,10 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Future<void> _confirmDeleteSelected() async {
+    final paths = _visibleSelectedPaths();
+    if (paths.isEmpty) return;
     final c = MakawColors.of(context);
-    final count = _selectedPaths.length;
+    final count = paths.length;
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -422,13 +523,14 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         ],
       ),
     );
-    if (choice == null) return;
-    final paths = _selectedPaths.toList();
+    if (choice == null || !mounted) return;
     final res = await FileActionService.deleteItems(
       paths,
       permanent: choice == 'permanent',
       originWorkspace: 'media',
+      trashService: _trash,
     );
+    if (!mounted) return;
     _exitSelectMode();
     await Future.wait([
       widget.musicService.scanAllSongs(force: true),
@@ -436,21 +538,31 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       widget.imageService.scanAllImages(force: true),
     ]);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(res.summaryMessage),
-        behavior: SnackBarBehavior.floating,
-        action: choice == 'trash'
-            ? SnackBarAction(
-                label: 'Open Trash',
-                onPressed: () {
-                  if (!mounted) return;
-                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TrashPage()));
-                },
-              )
-            : null,
-      ),
-    );
+    if (choice == 'trash') {
+      final trashIds = res.results
+          .where((r) => r.success && r.trashId != null)
+          .map((r) => r.trashId!)
+          .toList();
+      showTrashUndoSnackBar(
+        context,
+        message: res.summaryMessage,
+        trashIds: trashIds,
+        onUndo: _restoreTrashedMedia,
+        onOpenTrash: () {
+          if (!mounted) return;
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const TrashPage()),
+          );
+        },
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.summaryMessage),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Widget _buildMiniPlayer(String activeKey) {
@@ -709,14 +821,14 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       border: InputBorder.none,
                       isDense: true,
                     ),
-                    onChanged: (val) => setState(() => _searchQuery = val.trim()),
+                    onChanged: _setSearchQuery,
                   ),
                 ),
                 if (_searchQuery.isNotEmpty)
                   GestureDetector(
                     onTap: () {
                       _searchController.clear();
-                      setState(() => _searchQuery = '');
+                      _setSearchQuery('');
                     },
                     child: Icon(Icons.close_rounded, color: c.textMuted, size: 18),
                   ),
@@ -766,7 +878,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         message: accessibleLabel,
         waitDuration: const Duration(milliseconds: 500),
         child: InkWell(
-      onTap: () => setState(() => _selectedCategory = category),
+      onTap: () => _setCategory(category),
       borderRadius: BorderRadius.circular(20),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
@@ -847,7 +959,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         if (videos.isNotEmpty) ...[
           _buildSectionHeader(
             '${MakawBrand.video} (${videos.length})',
-            widget.onOpenVideoPlayer ?? () => setState(() => _selectedCategory = MediaCategory.video),
+            widget.onOpenVideoPlayer ?? () => _setCategory(MediaCategory.video),
             actionLabel: MakawBrand.videoLabel,
             actionIcon: Icons.smart_display_rounded,
           ),
@@ -866,7 +978,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         if (songs.isNotEmpty) ...[
           _buildSectionHeader(
             '${MakawBrand.music} (${songs.length})',
-            widget.onOpenMusicPlayer ?? () => setState(() => _selectedCategory = MediaCategory.music),
+            widget.onOpenMusicPlayer ?? () => _setCategory(MediaCategory.music),
             actionLabel: MakawBrand.musicLabel,
             actionIcon: Icons.library_music_rounded,
           ),
@@ -875,7 +987,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           const SizedBox(height: 24),
         ],
         if (images.isNotEmpty) ...[
-          _buildSectionHeader('${MakawBrand.gallery} (${images.length})', () => setState(() => _selectedCategory = MediaCategory.photos)),
+          _buildSectionHeader('${MakawBrand.gallery} (${images.length})', () => _setCategory(MediaCategory.photos)),
           const SizedBox(height: 8),
           SizedBox(
             height: 110,
@@ -1013,7 +1125,9 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           width: (selected || isCurrent) ? 1.5 : 1,
         ),
       ),
-      child: ListTile(
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
         onLongPress: () => _toggleSelectPath(song.filePath),
         leading: Stack(
@@ -1126,6 +1240,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                 tooltip: isPlaying ? 'Pause' : 'Play',
               ),
         onTap: () => _selectMode ? _toggleSelectPath(song.filePath) : widget.onPlaySong(song, queue),
+        ),
       ),
     );
   }
@@ -1745,7 +1860,9 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       builder: (context, constraints) => SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          constraints: BoxConstraints(
+            minHeight: constraints.hasBoundedHeight ? constraints.maxHeight : 260,
+          ),
           child: Center(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),

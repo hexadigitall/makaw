@@ -10,6 +10,11 @@ import '../../../../core/utils/stable_path_id.dart';
 export '../../domain/entities/image_file_info.dart';
 
 class ImageViewerService extends ChangeNotifier {
+  /// When set, scans without an explicit root override use these roots
+  /// (host tests point it at temp directories).
+  @visibleForTesting
+  List<String>? debugScanRootsOverride;
+
   List<ImageFileInfo> _allImages = [];
   List<ImageFileInfo> get allImages => _allImages;
 
@@ -91,7 +96,7 @@ class ImageViewerService extends ChangeNotifier {
     }
     final found = <ImageFileInfo>{};
     final seenPaths = <String>{};
-    final dirs = scanRootsOverride ?? PlatformPaths.imageScanRoots();
+    final dirs = scanRootsOverride ?? debugScanRootsOverride ?? PlatformPaths.imageScanRoots();
     for (final dirPath in dirs) {
       await _scanDir(dirPath, found, seenPaths, depth: 0);
     }
