@@ -188,9 +188,7 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
                       setState(() {
                         _genre = g;
                         _searching = false;
-                        _future = widget.discover
-                            .fetchGenre(g)
-                            .then((p) => [p]);
+                        _future = widget.discover.fetchGenrePlaylists(g);
                       });
                     },
                   ),

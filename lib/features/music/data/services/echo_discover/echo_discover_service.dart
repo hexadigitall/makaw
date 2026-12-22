@@ -54,8 +54,9 @@ class EchoDiscoverService {
   }
 
   static const Duration cacheTtl = Duration(hours: 6);
-  // v4: temporary YouTube provider added first — v3 payloads discarded.
-  static const String cachePrefsKey = 'echo_discover_cache_v4';
+  // v5: YouTube category/genre playlists added to the temporary
+  // provider — v4 payloads discarded.
+  static const String cachePrefsKey = 'echo_discover_cache_v5';
   static const String offlineModeKey = 'echo_offline_mode';
   static const String customJsonUrlKey = 'echo_custom_json_url';
 
@@ -262,6 +263,30 @@ class EchoDiscoverService {
     'Ambient',
     'Latin',
   };
+
+  /// Genre view: real YouTube playlists for the genre (each expanded
+  /// into individual tracks) followed by the merged full-track section
+  /// (YouTube search + playlists, Audius, Internet Archive).
+  Future<List<EchoCuratedPlaylist>> fetchGenrePlaylists(String label) async {
+    final out = <EchoCuratedPlaylist>[];
+    final ownsClient = _client == null;
+    final client = _client ?? http.Client();
+    try {
+      out.addAll(await const YouTubeInvidiousProvider().fetchPlaylistCategory(
+        label,
+        client,
+        region: 'Genre',
+        maxPlaylists: 3,
+        maxTracks: 60,
+      ));
+    } catch (e) {
+      debugPrint('[EchoDiscover] genre playlists failed: $e');
+    } finally {
+      if (ownsClient) client.close();
+    }
+    out.add(await fetchGenre(label));
+    return out;
+  }
 
   /// Full-track genre section: Audius trending/search (full streams)
   /// merged with Internet Archive term matches (direct downloads).

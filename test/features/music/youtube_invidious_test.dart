@@ -126,6 +126,122 @@ void main() {
     });
   });
 
+  group('YouTubeInvidiousProvider playlists', () {
+    test('playlist summaries parse id/title/author/count/thumb', () {
+      final out = YouTubeInvidiousProvider.parsePlaylistSummaries([
+        {
+          'type': 'playlist',
+          'playlistId': 'PL123',
+          'title': 'Afrobeats Hits',
+          'author': 'DJ Mix',
+          'videoCount': '50',
+          'playlistThumbnail': 'https://i.ytimg.com/pl.jpg',
+        },
+        {'type': 'video', 'videoId': 'abc', 'title': 'ignored'},
+      ]);
+      expect(out.length, 1);
+      expect(out.single.id, 'PL123');
+      expect(out.single.title, 'Afrobeats Hits');
+      expect(out.single.videoCount, 50);
+      expect(out.single.thumbnail, 'https://i.ytimg.com/pl.jpg');
+    });
+
+    test('expandPlaylist turns videos into individual tracks', () async {
+      final client = MockClient((req) async {
+        if (req.url.path.startsWith('/api/v1/playlists/')) {
+          return http.Response(
+            jsonEncode({
+              'title': 'Naija Mix',
+              'author': 'Makaw DJ',
+              'videos': [
+                {
+                  'type': 'video',
+                  'videoId': 'v1',
+                  'title': 'Track One',
+                  'author': 'Artist One',
+                  'lengthSeconds': 201,
+                },
+                {
+                  'type': 'video',
+                  'videoId': 'v2',
+                  'title': 'Track Two',
+                  'author': 'Artist Two',
+                  'lengthSeconds': 187,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      const provider = YouTubeInvidiousProvider();
+      final pl = await provider.expandPlaylist(
+        (id: 'PL123', title: 'fallback', author: '', videoCount: 2, thumbnail: null),
+        client,
+      );
+      expect(pl, isNotNull);
+      expect(pl!.id, 'yt-pl-PL123');
+      expect(pl.title, 'Naija Mix');
+      expect(pl.tracks.length, 2);
+      expect(pl.tracks.first.id, 'yt-v1');
+      expect(pl.tracks.first.album, 'Naija Mix');
+      expect(pl.tracks.first.canDownloadMp3, isTrue);
+      expect(pl.supportsFullMp3, isTrue);
+    });
+
+    test('fetchCatalogPlaylists expands one playlist per category', () async {
+      final client = MockClient((req) async {
+        final path = req.url.path;
+        if (path.contains('/search')) {
+          final q = req.url.queryParameters['q'] ?? '';
+          return http.Response(
+            jsonEncode([
+              {
+                'type': 'playlist',
+                'playlistId': 'PL-${q.replaceAll(' ', '_')}',
+                'title': 'Playlist for $q',
+                'author': 'Curator',
+                'videoCount': 10,
+              },
+            ]),
+            200,
+          );
+        }
+        if (path.startsWith('/api/v1/playlists/')) {
+          final pid = path.split('/').last;
+          return http.Response(
+            jsonEncode({
+              'title': 'Expanded $pid',
+              'author': 'Curator',
+              'videos': [
+                {
+                  'type': 'video',
+                  'videoId': 'vid-$pid',
+                  'title': 'Song $pid',
+                  'author': 'Artist',
+                  'lengthSeconds': 180,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      const provider = YouTubeInvidiousProvider();
+      final out = await provider.fetchCatalogPlaylists(
+          region: 'Global', client: client);
+      expect(out.length, YouTubeInvidiousProvider.homeCategoriesFor('Global').length);
+      for (final pl in out) {
+        expect(pl.sourceName, 'YouTube');
+        expect(pl.tracks, isNotEmpty);
+        expect(pl.tracks.first.album, startsWith('Expanded '));
+      }
+      expect(out.every((p) => p.category == 'Playlists'), isTrue);
+    });
+  });
+
   group('EchoPlaylistDownloadManager stream resolver', () {
     late Directory root;
 

@@ -63,19 +63,23 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
     Map<String, dynamic> item, {
     required String base,
     String region = 'Global',
+    String album = '',
   }) {
     final videoId = _videoIdOf(item);
     if (videoId.isEmpty) return null;
     final title = item['title']?.toString().trim() ?? '';
     if (title.isEmpty) return null;
     final lengthSeconds = _intOf(item['lengthSeconds']);
+    final thumbnail = _thumbnailOf(item, base) ??
+        'https://i.ytimg.com/vi/$videoId/mqdefault.jpg';
     return EchoCatalogTrack(
       id: 'yt-$videoId',
       title: title,
       artist: item['author']?.toString().trim() ?? 'Unknown Artist',
+      album: album,
       durationSeconds: lengthSeconds,
       sourceName: 'YouTube',
-      coverArtUrl: _thumbnailOf(item, base),
+      coverArtUrl: thumbnail,
       // Sentinel: real googlevideo URLs expire within hours and are
       // resolved lazily at play/download time (see facade resolver).
       previewUrl: 'yt-resolve:$videoId',
@@ -90,6 +94,7 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
     required String base,
     String region = 'Global',
     bool requireDuration = false,
+    String album = '',
   }) {
     final List<dynamic> items;
     if (decoded is List) {
@@ -103,7 +108,8 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
     final out = <EchoCatalogTrack>[];
     for (final raw in items.whereType<Map<String, dynamic>>()) {
       if (raw['type'] != null && raw['type'] != 'video') continue;
-      final track = trackFromVideoItem(raw, base: base, region: region);
+      final track =
+          trackFromVideoItem(raw, base: base, region: region, album: album);
       if (track == null) continue;
       if (requireDuration && track.durationSeconds <= 0) continue;
       out.add(track);
@@ -172,13 +178,224 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
     String playlistId,
     http.Client client, {
     String region = 'Global',
+    String album = '',
   }) async {
     final decoded = await _getJson(
       '/api/v1/playlists/${Uri.encodeComponent(playlistId)}',
       client,
     );
     return parseVideoItems(decoded,
-        base: instanceBases.first, region: region);
+        base: instanceBases.first, region: region, album: album);
+  }
+
+  /// Summaries from `/api/v1/search?type=playlist`: id, title, author,
+  /// video count, thumbnail. Ignores non-playlist entries.
+  static List<
+      ({
+        String id,
+        String title,
+        String author,
+        int videoCount,
+        String? thumbnail
+      })> parsePlaylistSummaries(dynamic decoded) {
+    final List<dynamic> items;
+    if (decoded is List) {
+      items = decoded;
+    } else if (decoded is Map<String, dynamic>) {
+      final p = decoded['playlists'];
+      items = p is List ? p : const [];
+    } else {
+      return const [];
+    }
+    final out = <
+        ({
+          String id,
+          String title,
+          String author,
+          int videoCount,
+          String? thumbnail
+        })>[];
+    for (final raw in items.whereType<Map<String, dynamic>>()) {
+      final id = raw['playlistId']?.toString().trim() ?? '';
+      final title = raw['title']?.toString().trim() ?? '';
+      if (id.isEmpty || title.isEmpty) continue;
+      final thumbRaw =
+          raw['playlistThumbnail'] ?? raw['playlistThumbnails'] ?? raw['thumbnail'];
+      String? thumb;
+      if (thumbRaw is String && thumbRaw.isNotEmpty) {
+        thumb = thumbRaw;
+      } else if (thumbRaw is List && thumbRaw.isNotEmpty) {
+        final first = thumbRaw.first;
+        if (first is Map) thumb = first['url']?.toString();
+      }
+      out.add((
+        id: id,
+        title: title,
+        author: raw['author']?.toString().trim() ?? '',
+        videoCount: _intOf(raw['videoCount']),
+        thumbnail: (thumb != null && thumb.isNotEmpty)
+            ? (thumb.startsWith('http')
+                ? thumb
+                : '${instanceBases.first}$thumb')
+            : null,
+      ));
+    }
+    return out;
+  }
+
+  /// Category → search query for curated individual-track playlists.
+  static const Map<String, String> playlistCategories = {
+    'Afrobeats': 'Afrobeats playlist',
+    'Hip-Hop': 'Hip hop hits playlist',
+    'Pop': 'Pop hits playlist',
+    'R&B': 'R&B hits playlist',
+    'Gospel': 'Gospel worship playlist',
+    'Amapiano': 'Amapiano playlist',
+    'Country': 'Country hits playlist',
+    'Rock': 'Rock hits playlist',
+    'Latin': 'Latin hits playlist',
+    'Dancehall': 'Dancehall playlist',
+    'Electronic': 'Electronic dance music playlist',
+    'Classical': 'Classical music playlist',
+  };
+
+  /// Expands one YouTube playlist into a full `EchoCuratedPlaylist`
+  /// containing its individual tracks (each playable + MP3-downloadable).
+  Future<EchoCuratedPlaylist?> expandPlaylist(
+    ({String id, String title, String author, int videoCount, String? thumbnail}) summary,
+    http.Client client, {
+    int maxTracks = 60,
+    String region = 'Global',
+    String category = 'Playlists',
+  }) async {
+    try {
+      final decoded = await _getJson(
+        '/api/v1/playlists/${Uri.encodeComponent(summary.id)}',
+        client,
+      );
+      final title = (decoded is Map<String, dynamic>
+                  ? decoded['title']?.toString().trim()
+                  : null) ??
+          summary.title;
+      final author = (decoded is Map<String, dynamic>
+                  ? decoded['author']?.toString().trim()
+                  : null) ??
+          summary.author;
+      var tracks = parseVideoItems(
+        decoded,
+        base: instanceBases.first,
+        region: region,
+        album: title,
+      );
+      if (tracks.length > maxTracks) {
+        tracks = tracks.sublist(0, maxTracks);
+      }
+      if (tracks.isEmpty) return null;
+      return EchoCuratedPlaylist(
+        id: 'yt-pl-${summary.id}',
+        title: title,
+        subtitle: author.isEmpty
+            ? '${tracks.length} tracks'
+            : '$author · ${tracks.length} tracks',
+        category: category,
+        region: region,
+        sourceName: 'YouTube',
+        coverArtUrl: summary.thumbnail ?? tracks.first.coverArtUrl,
+        supportsFullMp3: true,
+        tracks: tracks,
+      );
+    } catch (e) {
+      debugPrint('[EchoDiscover] YouTube expandPlaylist failed: $e');
+      return null;
+    }
+  }
+
+  /// Region-appropriate category picks for the Discover home.
+  static List<String> homeCategoriesFor(String region) => switch (region) {
+        EchoRegions.nigeria => const [
+            'Afrobeats',
+            'Amapiano',
+            'Gospel',
+            'Hip-Hop',
+            'Dancehall',
+          ],
+        EchoRegions.us => const [
+            'Hip-Hop',
+            'Pop',
+            'Country',
+            'R&B',
+            'Rock',
+          ],
+        EchoRegions.uk => const [
+            'Pop',
+            'Hip-Hop',
+            'Electronic',
+            'Rock',
+            'R&B',
+          ],
+        _ => const [
+            'Afrobeats',
+            'Hip-Hop',
+            'Pop',
+            'R&B',
+            'Latin',
+          ],
+      };
+
+  /// Playlist section for the Discover home: one real YouTube playlist
+  /// per category (expanded into individual tracks), fetched in
+  /// parallel and de-duplicated by playlist id.
+  Future<List<EchoCuratedPlaylist>> fetchCatalogPlaylists({
+    required String region,
+    required http.Client client,
+  }) async {
+    final categories = homeCategoriesFor(region);
+    final results = await Future.wait([
+      for (final c in categories)
+        fetchPlaylistCategory(c, client,
+            region: region, maxPlaylists: 1, maxTracks: 60),
+    ]);
+    final seenIds = <String>{};
+    final out = <EchoCuratedPlaylist>[];
+    for (final list in results) {
+      for (final pl in list) {
+        if (seenIds.add(pl.id)) out.add(pl);
+      }
+    }
+    debugPrint('[EchoDiscover] YouTube playlists=${out.length} ($region)');
+    return out;
+  }
+
+  /// Searches one playlist per category query, then expands them in
+  /// parallel; empty playlists are dropped. Bounded by [maxPlaylists].
+  Future<List<EchoCuratedPlaylist>> fetchPlaylistCategory(
+    String label,
+    http.Client client, {
+    String region = 'Global',
+    int maxPlaylists = 2,
+    int maxTracks = 60,
+  }) async {
+    final query = playlistCategories[label] ?? '$label playlist';
+    try {
+      final decoded = await _getJson(
+        '/api/v1/search?q=${Uri.encodeQueryComponent(query)}&type=playlist',
+        client,
+      );
+      final summaries = parsePlaylistSummaries(decoded)
+          .where((s) => s.videoCount == 0 || s.videoCount >= 5)
+          .take(maxPlaylists)
+          .toList();
+      if (summaries.isEmpty) return const [];
+      final expanded = await Future.wait([
+        for (final s in summaries)
+          expandPlaylist(s, client,
+              maxTracks: maxTracks, region: region, category: 'Playlists'),
+      ]);
+      return expanded.whereType<EchoCuratedPlaylist>().toList();
+    } catch (e) {
+      debugPrint('[EchoDiscover] YouTube playlist category failed: $e');
+      return const [];
+    }
   }
 
   Future<List<String>> searchPlaylistIds(
@@ -254,20 +471,23 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
       );
     }
     debugPrint('[EchoDiscover] YouTube tracks=${tracks.length} ($region)');
-    if (tracks.isEmpty) return const [];
-    return [
-      EchoCuratedPlaylist(
-        id: 'youtube-trending-$region',
-        title: 'YouTube Trending',
-        subtitle: 'Latest music videos · $region',
-        category: 'Charts',
-        region: region,
-        sourceName: 'YouTube',
-        coverArtUrl: tracks.first.coverArtUrl,
-        supportsFullMp3: true,
-        tracks: tracks,
-      ),
+    final out = <EchoCuratedPlaylist>[
+      if (tracks.isNotEmpty)
+        EchoCuratedPlaylist(
+          id: 'youtube-trending-$region',
+          title: 'YouTube Trending',
+          subtitle: 'Latest music videos · $region',
+          category: 'Charts',
+          region: region,
+          sourceName: 'YouTube',
+          coverArtUrl: tracks.first.coverArtUrl,
+          supportsFullMp3: true,
+          tracks: tracks,
+        ),
     ];
+    out.addAll(
+        await fetchCatalogPlaylists(region: region, client: client));
+    return out;
   }
 
   /// Genre/category section: YouTube video search for [label] merged
@@ -288,10 +508,16 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
 
     addAll(await searchVideos('$label music', client, region: 'Genre'));
     try {
-      final playlistIds = await searchPlaylistIds(label, client, limit: 1);
-      if (playlistIds.isNotEmpty) {
-        addAll(await playlistVideos(playlistIds.first, client,
-            region: 'Genre'));
+      final playlists = await fetchPlaylistCategory(
+        label,
+        client,
+        region: 'Genre',
+        maxPlaylists: 2,
+        maxTracks: 25,
+      );
+      for (final pl in playlists) {
+        addAll(pl.tracks);
+        if (out.length >= maxTracks) break;
       }
     } catch (e) {
       debugPrint('[EchoDiscover] YouTube genre playlist failed: $e');
