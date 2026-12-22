@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 
 /// Centralized service for audio album artwork and video thumbnail extraction
 /// with bounded concurrency and an in-memory LRU cache.
@@ -85,17 +87,59 @@ class MediaThumbnailService {
     try {
       if (Platform.isAndroid) {
         final method = isVideo ? 'extractVideoThumbnail' : 'extractArtwork';
-        final bytes = await _channel.invokeMethod<Uint8List>(method, {'path': filePath});
+        var bytes = await _channel.invokeMethod<Uint8List>(method, {'path': filePath});
+        if (isVideo && (bytes == null || bytes.isEmpty)) {
+          // MediaMetadataRetriever silently fails on many MKV/HEVC files;
+          // fall back to an FFmpeg frame grab (throttled + cached here).
+          bytes = await _ffmpegFrameFallback(filePath);
+        }
         _putCache(filePath, bytes);
         return bytes;
       }
     } catch (_) {
+      if (isVideo) {
+        try {
+          final bytes = await _ffmpegFrameFallback(filePath);
+          _putCache(filePath, bytes);
+          return bytes;
+        } catch (_) {}
+      }
     } finally {
       _inFlight.remove(filePath);
       _releaseSlot();
     }
     _putCache(filePath, null);
     return null;
+  }
+
+  Future<Uint8List?> _ffmpegFrameFallback(String path) async {
+    Directory? tmp;
+    try {
+      tmp = Directory.systemTemp.createTempSync('makaw_thumb_');
+      final out = p.join(tmp.path, 'frame.jpg');
+      final session = await FFmpegKit.executeWithArguments([
+        '-ss', '1',
+        '-i', path,
+        '-frames:v', '1',
+        '-vf', 'scale=320:-1',
+        '-q:v', '4',
+        out,
+      ]);
+      final code = await session.getReturnCode();
+      if (code != null && code.getValue() == 0) {
+        final f = File(out);
+        if (f.existsSync() && f.lengthSync() > 0) {
+          return f.readAsBytesSync();
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        tmp?.deleteSync(recursive: true);
+      } catch (_) {}
+    }
   }
 
   void clearCache() {

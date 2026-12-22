@@ -72,7 +72,10 @@ void main() {
         () {
       expect(src, contains('_buildFolderLeading'));
       expect(src, contains('_posterFileForFolder'));
-      expect(src, contains('VideoLibraryOrganizer.pickFolderPosterFile'));
+      // Sidecar search delegated to SeriesArtResolver (series root +
+      // season folders); picker itself still lives in the organizer.
+      expect(src, contains('SeriesArtResolver.findSidecarPoster'));
+      expect(src, contains('_SeriesMonogramArt'));
       expect(src, contains('VideoFolderKind.privateFolder'));
       expect(src, contains('Icons.tv_rounded'));
     });

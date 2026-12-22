@@ -29,6 +29,7 @@ import '../../application/video_library_organizer.dart';
 import '../../application/video_series_continuity.dart';
 import '../../data/services/video_player_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
+import '../../data/services/series_art_service.dart';
 import '../../../documents/data/services/file_action_service.dart';
 import '../../../documents/data/services/makaw_trash_service.dart';
 import '../../../documents/presentation/pages/trash_page.dart';
@@ -52,10 +53,12 @@ class _ThumbnailView extends StatelessWidget {
   final String filePath;
   final Map<String, String> thumbCache;
   final IconData fallbackIcon;
+  final Widget? fallbackWidget;
   const _ThumbnailView({
     required this.filePath,
     required this.thumbCache,
     this.fallbackIcon = Icons.videocam,
+    this.fallbackWidget,
   });
 
   @override
@@ -66,6 +69,50 @@ class _ThumbnailView extends StatelessWidget {
       fallbackColor: const Color(0xFF1A202C),
       iconColor: const Color(0xFF818CF8),
       fallbackIcon: fallbackIcon,
+      fallback: fallbackWidget,
+    );
+  }
+}
+
+/// Generated series/movie art when no poster file or frame is available:
+/// deterministic gradient + title initials instead of a bare TV icon.
+class _SeriesMonogramArt extends StatelessWidget {
+  final String title;
+  const _SeriesMonogramArt({required this.title});
+
+  static const _palettes = <(Color, Color)>[
+    (Color(0xFF4338CA), Color(0xFF7C3AED)),
+    (Color(0xFF0F766E), Color(0xFF10B981)),
+    (Color(0xFFBE123C), Color(0xFFF97316)),
+    (Color(0xFF0369A1), Color(0xFF2563EB)),
+    (Color(0xFFB45309), Color(0xFFDC2626)),
+    (Color(0xFF047857), Color(0xFF0D9488)),
+    (Color(0xFFA21CAF), Color(0xFF6366F1)),
+    (Color(0xFF334155), Color(0xFF475569)),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final (c1, c2) = _palettes[SeriesArtResolver.paletteIndexFor(title)];
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [c1, c2],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Center(
+        child: Text(
+          SeriesArtResolver.initialsFor(title),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -4846,19 +4893,10 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     return _folderPosterCache.putIfAbsent(f.id, () {
       final cover = f.coverVideo;
       if (cover == null) return null;
-      final dirPath = p.dirname(cover.filePath);
-      try {
-        final dir = Directory(dirPath);
-        if (!dir.existsSync()) return null;
-        final names = dir
-            .listSync(followLinks: false)
-            .whereType<File>()
-            .map((e) => p.basename(e.path));
-        final picked = VideoLibraryOrganizer.pickFolderPosterFile(names);
-        return picked == null ? null : p.join(dirPath, picked);
-      } catch (_) {
-        return null;
-      }
+      return SeriesArtResolver.findSidecarPoster(
+        coverFilePath: cover.filePath,
+        seriesTitle: f.title,
+      );
     });
   }
 
@@ -4914,12 +4952,16 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
   Widget _folderCoverThumb(VideoVirtualFolder f, Widget fallback) {
     final cover = f.coverVideo;
     if (cover == null) return fallback;
+    final isArtKind = f.kind == VideoFolderKind.series ||
+        f.kind == VideoFolderKind.movies;
     return _ThumbnailView(
       filePath: cover.filePath,
       thumbCache: _thumbCache,
       fallbackIcon: f.kind == VideoFolderKind.series
           ? Icons.tv_rounded
           : Icons.movie_creation_outlined,
+      fallbackWidget:
+          isArtKind ? _SeriesMonogramArt(title: f.title) : null,
     );
   }
 
