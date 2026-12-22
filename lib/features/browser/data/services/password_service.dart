@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../application/password_fill_policy.dart';
+import 'password_generator_service.dart';
 
 class PasswordVaultLockedException implements Exception {
   const PasswordVaultLockedException([
@@ -530,29 +531,15 @@ class PasswordService {
   }
 
   /// Generates a cryptographically random strong password containing upper,
-  /// lower, numeric, and (when enabled) symbol characters.
+  /// lower, numeric, and (when enabled) symbol characters. Delegates to
+  /// [PasswordGeneratorService] (Windows `WD-PARITY-PWGEN` spec).
   static String generateStrongPassword({
     int length = 16,
     bool includeSymbols = true,
   }) {
-    final len = length.clamp(8, 64);
-    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    const lower = 'abcdefghijkmnopqrstuvwxyz';
-    const digits = '23456789';
-    const symbols = '!@#\$%^&*()-_=+';
-    final pool = '$upper$lower$digits${includeSymbols ? symbols : ""}';
-    final rng = Random.secure();
-    final chars = <String>[
-      upper[rng.nextInt(upper.length)],
-      lower[rng.nextInt(lower.length)],
-      digits[rng.nextInt(digits.length)],
-      if (includeSymbols) symbols[rng.nextInt(symbols.length)],
-    ];
-    while (chars.length < len) {
-      chars.add(pool[rng.nextInt(pool.length)]);
-    }
-    chars.shuffle(rng);
-    return chars.join();
+    return PasswordGeneratorService().generate(
+      PasswordGeneratorOptions(length: length, symbols: includeSymbols),
+    );
   }
 
   /// Flags short (`< 8` chars) and domain-reused credentials cleanly in memory.

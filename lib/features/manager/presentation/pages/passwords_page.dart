@@ -10,6 +10,7 @@ import '../../../../core/services/privacy_gate_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../browser/data/services/import_service.dart';
+import '../../../browser/data/services/password_generator_service.dart';
 import '../../../browser/data/services/password_service.dart';
 
 class PasswordsPage extends StatefulWidget {
@@ -270,6 +271,9 @@ class _PasswordsPageState extends State<PasswordsPage>
               tooltip: 'Import, export & PIN',
               onSelected: (value) {
                 switch (value) {
+                  case 'audit':
+                    _showSecurityAudit();
+                    break;
                   case 'import_csv':
                     _importFromBrowserCsv();
                     break;
@@ -288,6 +292,16 @@ class _PasswordsPageState extends State<PasswordsPage>
                 }
               },
               itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'audit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.health_and_safety_outlined, size: 19),
+                      SizedBox(width: 10),
+                      Expanded(child: Text('Security audit')),
+                    ],
+                  ),
+                ),
                 const PopupMenuItem(
                   value: 'import_csv',
                   child: Row(
@@ -897,6 +911,142 @@ class _PasswordsPageState extends State<PasswordsPage>
     }
   }
 
+  void _showSecurityAudit() {
+    final audit = PasswordHealthAudit.auditEntries(_entries);
+    final byId = {for (final e in _entries) e.id: e};
+    final httpEntries = _entries.where((e) {
+      try {
+        return Uri.parse(e.url).scheme.toLowerCase() == 'http';
+      } catch (_) {
+        return false;
+      }
+    }).toList();
+    final scoreColor = audit.healthScore >= 80
+        ? const Color(0xFF10B981)
+        : audit.healthScore >= 50
+            ? const Color(0xFFF59E0B)
+            : const Color(0xFFF87171);
+    Widget group(String title, List<String> ids) {
+      final rows = ids
+          .map((id) => byId[id])
+          .whereType<PasswordEntry>()
+          .toList();
+      if (rows.isEmpty) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
+            child: Text(title,
+                style: TextStyle(
+                    color: MakawColors.of(context).textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8)),
+          ),
+          for (final e in rows)
+            ListTile(
+              dense: true,
+              title: Text(e.domain,
+                  style: TextStyle(
+                      color: MakawColors.of(context).textPrimary,
+                      fontSize: 13)),
+              subtitle: Text(e.username,
+                  style: TextStyle(
+                      color: MakawColors.of(context).textMuted,
+                      fontSize: 11.5)),
+              onTap: () {
+                Navigator.of(context).pop();
+                _showEditDialog(e);
+              },
+            ),
+        ],
+      );
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: MakawColors.of(context).surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) {
+        final c = MakawColors.of(ctx);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text('Security audit',
+                            style: TextStyle(
+                                color: c.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800)),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close_rounded, color: c.textMuted),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text('${audit.healthScore}',
+                          style: TextStyle(
+                              color: scoreColor,
+                              fontSize: 40,
+                              fontWeight: FontWeight.w900)),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8, left: 4),
+                        child: Text('/100 vault health',
+                            style: TextStyle(
+                                color: c.textMuted, fontSize: 13)),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
+                  child: Text(audit.summary,
+                      style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        group('WEAK PASSWORDS', audit.weakIds),
+                        group('REUSED PASSWORDS', audit.reusedIds),
+                        group(
+                          'HTTP-ONLY LOGINS',
+                          httpEntries.map((e) => e.id).toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _showAddDialog() async {
     if (_isLocked) return;
     final saved = await showDialog<bool>(
@@ -1317,8 +1467,8 @@ class _PasswordEditorDialogState extends State<_PasswordEditorDialog> {
           const SizedBox(height: 8),
           TextField(
             controller: _passCtl,
-            style: TextStyle(color: c.textPrimary),
             obscureText: _obscurePass,
+            onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               labelText: 'Password',
               labelStyle: TextStyle(color: c.textMuted),
@@ -1351,6 +1501,24 @@ class _PasswordEditorDialogState extends State<_PasswordEditorDialog> {
               ),
             ),
           ),
+          if (_passCtl.text.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Builder(builder: (_) {
+              final strength =
+                  PasswordGeneratorService.classifyStrength(_passCtl.text);
+              final bits = PasswordGeneratorService.estimateEntropyBits(
+                  _passCtl.text);
+              final strengthColor = strength.score >= 3
+                  ? const Color(0xFF10B981)
+                  : strength.score == 2
+                      ? const Color(0xFFF59E0B)
+                      : const Color(0xFFF87171);
+              return Text(
+                'Strength: ${strength.label} · $bits bits',
+                style: TextStyle(color: strengthColor, fontSize: 12),
+              );
+            }),
+          ],
           if (_errorText != null) ...[
             const SizedBox(height: 8),
             Text(

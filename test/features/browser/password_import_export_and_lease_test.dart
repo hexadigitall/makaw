@@ -127,7 +127,7 @@ void main() {
       expect(RegExp(r'[A-Z]').hasMatch(generated), isTrue);
       expect(RegExp(r'[a-z]').hasMatch(generated), isTrue);
       expect(RegExp(r'[0-9]').hasMatch(generated), isTrue);
-      expect(RegExp(r'[!@#$%^&*()\-_=+]').hasMatch(generated), isTrue);
+      expect(RegExp(r'[!@#$%^&*()\-_=+?]').hasMatch(generated), isTrue);
 
       final storage = _InMemorySecureStorage();
       final vault = PasswordService(storage: storage);
