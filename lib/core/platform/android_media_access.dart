@@ -38,4 +38,27 @@ abstract final class AndroidMediaAccess {
       return status?.isGranted == true || status?.isLimited == true;
     }).toSet();
   }
+
+  /// Status-only availability (never shows a permission dialog): kinds
+  /// whose permission is already granted or limited. Used by silent
+  /// background scans when a library page opens; explicit user actions
+  /// (refresh buttons) use [request] instead.
+  static Future<Set<MediaAccessKind>> grantedOnly(
+    Set<MediaAccessKind> kinds,
+  ) async {
+    final int? sdk;
+    try {
+      sdk = await _system.invokeMethod<int>('getAndroidSdkInt');
+    } catch (_) {
+      return {};
+    }
+    if (sdk == null) return {};
+    final result = <MediaAccessKind>{};
+    for (final kind in kinds) {
+      final permission = permissionsFor(sdk, {kind}).single;
+      final status = await permission.status;
+      if (status.isGranted || status.isLimited) result.add(kind);
+    }
+    return result;
+  }
 }

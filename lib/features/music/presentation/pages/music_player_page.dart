@@ -3978,13 +3978,27 @@ class _MusicQueueSheetState extends State<MusicQueueSheet> {
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    s.isShuffled ? 'Shuffled' : 'In Order',
+                                    s.isShuffled ? 'Smart Shuffle' : 'In Order',
                                     style: TextStyle(
                                       color: s.isShuffled ? Colors.white : Colors.white60,
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
+                                  if (s.isShuffled) ...[
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      icon: const Icon(Icons.refresh_rounded,
+                                          size: 16),
+                                      tooltip: 'Reshuffle',
+                                      visualDensity: VisualDensity.compact,
+                                      constraints: const BoxConstraints(
+                                          minWidth: 28, minHeight: 28),
+                                      padding: EdgeInsets.zero,
+                                      color: const Color(0xFF818CF8),
+                                      onPressed: s.reshuffle,
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),

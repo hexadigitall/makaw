@@ -176,6 +176,18 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       if (!mounted) return;
       widget.musicService.scanAllSongs(force: false);
       widget.videoService.scanAllVideos(force: false);
+      // Photos scan silently when access was already granted (no dialog on
+      // open); first-run grants still happen via the explicit Refresh path.
+      unawaited(() async {
+        try {
+          final available = Platform.isAndroid
+              ? await AndroidMediaAccess.grantedOnly({MediaAccessKind.photos})
+              : const {MediaAccessKind.photos};
+          if (available.contains(MediaAccessKind.photos)) {
+            await widget.imageService.scanAllImages(force: false);
+          }
+        } catch (_) {}
+      }());
     });
   }
 

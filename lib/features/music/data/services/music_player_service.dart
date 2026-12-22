@@ -14,6 +14,7 @@ import '../../../../core/utils/stable_path_id.dart';
 import '../../../media/application/media_freshness_tracker.dart';
 import '../../application/audio_tag_editor_service.dart';
 import '../../application/music_smart_mixes.dart';
+import '../../application/smart_shuffle.dart';
 import '../../domain/entities/entities.dart';
 export '../../application/audio_tag_editor_service.dart' show AudioTagMetadata;
 export '../../application/music_smart_mixes.dart' show MusicSmartMix, SmartMixKind;
@@ -47,6 +48,9 @@ class MusicPlayerService extends ChangeNotifier {
       _bassBoost = prefs.getDouble('music_bass_boost') ?? 0.0;
       _loudnessGain = (prefs.getDouble('music_loudness_gain') ?? 0.0).clamp(0.0, 1.0);
       _gaplessEnabled = prefs.getBool('music_gapless') ?? true;
+      // Smart shuffle is the default playback order; serial only when the
+      // user explicitly untaps Shuffle (persisted below).
+      _isShuffled = prefs.getString('music_shuffle_mode') != 'serial';
       await _loadPlayHistory(prefs);
       await loadTagOverrides();
       final savedBands = prefs.getString('music_eq_bands');
@@ -76,6 +80,8 @@ class MusicPlayerService extends ChangeNotifier {
       await prefs.setDouble('music_bass_boost', _bassBoost);
       await prefs.setDouble('music_loudness_gain', _loudnessGain);
       await prefs.setBool('music_gapless', _gaplessEnabled);
+      await prefs.setString(
+          'music_shuffle_mode', _isShuffled ? 'smart' : 'serial');
       await prefs.setString('music_eq_bands', jsonEncode(_eqBandDb));
       await prefs.setDouble('music_speed', player.speed);
     } catch (_) {}
@@ -892,17 +898,45 @@ class MusicPlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Smart-shuffle order for [songs] (see SmartShuffle); [keepFirst] stays
+  /// pinned at the front when set (the tapped/current track keeps playing).
+  List<SongInfo> _smartOrder(List<SongInfo> songs, {SongInfo? keepFirst}) {
+    final rest = keepFirst == null
+        ? songs
+        : songs.where((s) => s.id != keepFirst.id).toList();
+    final ordered = SmartShuffle.order(
+      rest,
+      random: Random(),
+      favoriteIds: _favoriteIds.toSet(),
+      playCounts: _playCounts,
+      lastPlayedMs: _lastPlayedMs,
+    );
+    return keepFirst == null ? ordered : [keepFirst, ...ordered];
+  }
+
   void playSong(int index, {List<SongInfo>? fromList}) {
     final list = fromList ?? _allSongs;
     if (index < 0 || index >= list.length) return;
-    if (fromList != null || _queue.isEmpty) {
+    final picked = list[index];
+    if (_isShuffled) {
+      final inQueue = _queue.indexWhere((s) => s.id == picked.id);
+      if (fromList != null || inQueue < 0) {
+        _savedQueue = List.from(list);
+        _queue = _smartOrder(list, keepFirst: picked);
+        _currentIndex = 0;
+      } else {
+        _currentIndex = inQueue;
+      }
+    } else if (fromList != null || _queue.isEmpty) {
       _queue = List.from(list);
       if (fromList != null) {
-        _isShuffled = false;
         _savedQueue = null;
       }
+      _currentIndex = index;
+    } else {
+      final qi = _queue.indexWhere((s) => s.id == picked.id);
+      _currentIndex = qi >= 0 ? qi : index;
     }
-    _currentIndex = index;
     _playSource(_queue[_currentIndex]);
   }
 
@@ -910,10 +944,19 @@ class MusicPlayerService extends ChangeNotifier {
     if (list.isEmpty) return;
     _savedQueue = List.from(list);
     _isShuffled = true;
-    _queue = List.from(list);
-    _queue.shuffle(Random());
+    _queue = _smartOrder(list);
     _currentIndex = 0;
     _playSource(_queue[_currentIndex]);
+  }
+
+  /// Regenerates the smart order for the current queue; the playing track
+  /// stays put while the upcoming order changes.
+  void reshuffle() {
+    if (!_isShuffled || _queue.isEmpty) return;
+    final cur = currentSong;
+    _queue = _smartOrder(_savedQueue ?? _queue, keepFirst: cur);
+    _currentIndex = 0;
+    notifyListeners();
   }
 
   void playSongInfo(SongInfo song) {
@@ -1001,7 +1044,8 @@ class MusicPlayerService extends ChangeNotifier {
 
   void _ensureQueued() {
     if (_queue.isEmpty && _allSongs.isNotEmpty) {
-      _queue = List.from(_allSongs);
+      _savedQueue = List.from(_allSongs);
+      _queue = _isShuffled ? _smartOrder(_allSongs) : List.from(_allSongs);
       _currentIndex = 0;
     }
   }
@@ -1080,17 +1124,11 @@ class MusicPlayerService extends ChangeNotifier {
       _isShuffled = false;
     } else {
       _savedQueue = List.from(_queue);
-      if (cur != null) {
-        _queue.removeWhere((s) => s.id == cur.id);
-        _queue.shuffle(Random());
-        _queue.insert(0, cur);
-        _currentIndex = 0;
-      } else {
-        _queue.shuffle(Random());
-        _currentIndex = 0;
-      }
+      _queue = _smartOrder(_queue, keepFirst: cur);
+      _currentIndex = 0;
       _isShuffled = true;
     }
+    _saveSettingsPref();
     notifyListeners();
   }
 
