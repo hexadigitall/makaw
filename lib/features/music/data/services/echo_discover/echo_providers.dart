@@ -44,9 +44,11 @@ class DeezerChartCatalogProvider implements EchoCatalogProvider {
 
   static EchoCuratedPlaylist? parseChart(dynamic decoded, {String region = 'Global'}) {
     if (decoded is! Map<String, dynamic>) return null;
+    // /chart/0 nests under tracks.data; /chart/0/tracks returns data[].
     final tracksNode = decoded['tracks'];
-    if (tracksNode is! Map<String, dynamic>) return null;
-    final data = tracksNode['data'];
+    final data = tracksNode is Map<String, dynamic>
+        ? tracksNode['data']
+        : decoded['data'];
     if (data is! List || data.isEmpty) return null;
     final tracks = <EchoCatalogTrack>[];
     for (final item in data.whereType<Map<String, dynamic>>()) {

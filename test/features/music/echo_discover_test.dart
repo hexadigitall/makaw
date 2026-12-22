@@ -102,6 +102,23 @@ void main() {
       expect(t.availabilityBadge, '30s Preview');
     });
 
+    test('Deezer /chart/0/tracks flat data[] shape also parses', () {
+      final pl = DeezerChartCatalogProvider.parseChart({
+        'data': [
+          {
+            'id': 7,
+            'title': 'Flat Song',
+            'duration': 180,
+            'preview': 'https://cdn.example/flat.mp3',
+            'artist': {'name': 'Flat Artist'},
+            'album': {'title': 'Flat Album', 'cover_medium': 'https://img/f.jpg'},
+          },
+        ],
+      });
+      expect(pl!.tracks.single.title, 'Flat Song');
+      expect(pl.tracks.single.artist, 'Flat Artist');
+    });
+
     test('Apple RSS parses storefront feed', () {
       final pl = AppleRssChartProvider.parseFeed({
         'feed': {
