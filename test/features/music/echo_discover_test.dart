@@ -540,6 +540,7 @@ void main() {
             'is_downloadable': false,
             'is_streamable': true,
             'user': {'name': 'Stream Artist'},
+            'stream': {'url': 'https://cdn.example/signed/d2.mp3'},
           },
         ],
       });
@@ -548,7 +549,7 @@ void main() {
       expect(free.downloadUrl, contains('stream/d1.mp3'));
       final streamOnly = pl.tracks[1];
       expect(streamOnly.availability, EchoAvailability.preview30sOnly);
-      expect(streamOnly.previewUrl, contains('/tracks/d2/stream'));
+      expect(streamOnly.previewUrl, 'https://cdn.example/signed/d2.mp3');
       expect(streamOnly.canDownloadMp3, isFalse);
     });
 

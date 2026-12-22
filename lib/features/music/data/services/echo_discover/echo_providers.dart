@@ -268,8 +268,19 @@ class AudiusDownloadableProvider implements EchoCatalogProvider {
       final downloadable =
           item['is_downloadable'] == true || item['downloadable'] == true;
       final streamable = item['is_streamable'] != false;
-      final stream =
-          _str(item['stream']) ?? (streamable ? streamUrlFor(id) : null);
+      // Audius `stream` is null or a {url: <signed CDN>} map. Bare
+      // /stream and /download endpoints are 403-gated for some tracks,
+      // so only payload-signed URLs are used for playback; downloads
+      // fall back to the /download endpoint when no signed URL exists.
+      String? stream;
+      final rawStream = item['stream'];
+      if (rawStream is Map) {
+        stream = _str(rawStream['url']);
+      } else {
+        stream = _str(rawStream);
+      }
+      final downloadEndpoint =
+          'https://discoveryprovider.audius.co/v1/tracks/${Uri.encodeComponent(id)}/download?app_name=Makaw';
       final yearText = _str(item['release_date']) ?? '';
       tracks.add(EchoCatalogTrack(
         id: 'audius-$id',
@@ -282,10 +293,11 @@ class AudiusDownloadableProvider implements EchoCatalogProvider {
         durationSeconds: _intOf(item['duration']),
         sourceName: 'Audius',
         coverArtUrl: cover,
-        // Audius streams are full tracks: always playable in-app;
-        // downloadable ones additionally save offline as MP3.
-        previewUrl: stream,
-        downloadUrl: downloadable ? stream : null,
+        // Signed CDN stream URLs play the full track in-app when the
+        // payload carries one; downloadable tracks save offline (signed
+        // URL preferred, /download endpoint as fallback).
+        previewUrl: streamable ? stream : null,
+        downloadUrl: downloadable ? (stream ?? downloadEndpoint) : null,
         sourceFormat: downloadable ? 'mp3' : null,
         availability: downloadable
             ? EchoAvailability.freeMp3Download
