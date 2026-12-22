@@ -1212,6 +1212,39 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
                 ),
             ],
           ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              ActionChip(
+                label: const Text('Sharpen'),
+                onPressed: () {
+                  final c = _current;
+                  if (c != null) {
+                    _applyOp(IrisImageEditService.sharpen(c));
+                  }
+                },
+              ),
+              ActionChip(
+                label: const Text('Vignette'),
+                onPressed: () {
+                  final c = _current;
+                  if (c != null) {
+                    _applyOp(IrisImageEditService.vignette(c));
+                  }
+                },
+              ),
+              ActionChip(
+                label: const Text('Grain'),
+                onPressed: () {
+                  final c = _current;
+                  if (c != null) {
+                    _applyOp(IrisImageEditService.grain(c));
+                  }
+                },
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
           Row(
             children: [
