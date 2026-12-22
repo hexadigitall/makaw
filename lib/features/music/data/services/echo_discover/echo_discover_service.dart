@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -47,7 +48,9 @@ class EchoDiscoverService {
   }
 
   static const Duration cacheTtl = Duration(hours: 6);
-  static const String cachePrefsKey = 'echo_discover_cache_v1';
+  // v2: parser fixes (Deezer flat shape, Audius is_downloadable, IA
+  // metadata endpoint) — v1 payloads are intentionally discarded.
+  static const String cachePrefsKey = 'echo_discover_cache_v2';
   static const String offlineModeKey = 'echo_offline_mode';
   static const String customJsonUrlKey = 'echo_custom_json_url';
 
@@ -116,9 +119,13 @@ class EchoDiscoverService {
     try {
       final results = await Future.wait([
         for (final provider in _providers)
-          provider
-              .fetchPlaylists(region: region, client: client)
-              .catchError((Object _) => <EchoCuratedPlaylist>[]),
+          provider.fetchPlaylists(region: region, client: client).catchError(
+            (Object e) {
+              debugPrint(
+                  '[EchoDiscover] ${provider.sourceName} failed: $e');
+              return <EchoCuratedPlaylist>[];
+            },
+          ),
       ]);
       return [for (final list in results) ...list];
     } finally {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 
 import '../../../domain/entities/song_info.dart';
@@ -46,6 +47,8 @@ class DeezerChartCatalogProvider implements EchoCatalogProvider {
     }
     final decoded = jsonDecode(res.body);
     final playlist = parseChart(decoded, region: region);
+    debugPrint(
+        '[EchoDiscover] Deezer HTTP ${res.statusCode} body=${res.body.length} tracks=${playlist?.tracks.length}');
     return playlist == null ? const [] : [playlist];
   }
 
@@ -240,6 +243,8 @@ class AudiusDownloadableProvider implements EchoCatalogProvider {
       throw StateError('Audius unavailable (HTTP ${res.statusCode}).');
     }
     final playlist = parseTrending(jsonDecode(res.body), region: region);
+    debugPrint(
+        '[EchoDiscover] Audius HTTP ${res.statusCode} tracks=${playlist?.tracks.length} downloadable=${playlist?.downloadableCount}');
     return playlist == null ? const [] : [playlist];
   }
 
@@ -334,6 +339,7 @@ class InternetArchiveAudioProvider implements EchoCatalogProvider {
       final track = await _trackForIdentifier(doc, client);
       if (track != null) tracks.add(track);
     }
+    debugPrint('[EchoDiscover] InternetArchive tracks=${tracks.length}');
     if (tracks.isEmpty) return const [];
     return [
       EchoCuratedPlaylist(
@@ -659,6 +665,8 @@ class BuiltInOfflineCuratedCatalog implements EchoCatalogProvider {
     required http.Client client,
   }) async {
     final local = localChartsLoader?.call(region);
+    debugPrint(
+        '[EchoDiscover] BuiltIn local charts=${local?.length} loader=${localChartsLoader != null}');
     if (local != null && local.isNotEmpty) return local;
     final ng = region == EchoRegions.nigeria;
     final tracks = ng ? _nigeria() : _global();
