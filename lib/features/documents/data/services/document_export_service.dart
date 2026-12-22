@@ -37,19 +37,31 @@ class DocumentExportService {
     String baseDir = '.',
     String title = '',
   }) {
-    final blocks = _parseBlocks(markdown);
+    final parsed = _parseDocument(markdown);
+    final blocks = parsed.blocks;
     final builder = _DocxBuilder(baseDir);
     final body = StringBuffer();
+    if (parsed.meta.hasTitlePage) {
+      for (final line in parsed.meta.titlePageLines) {
+        body.writeln(builder.paragraph('TitlePage', line));
+      }
+      body.writeln(builder.pageBreak());
+    }
     String? docTitle;
+    var inRefs = false;
     for (final block in blocks) {
       if (block.kind == _BlockKind.title) {
         docTitle ??= _plainText(block.text);
+        inRefs = false;
         body.writeln(builder.paragraph('Title', block.text));
       } else if (block.kind == _BlockKind.heading1) {
+        inRefs = _isReferencesHeading(block.text);
         body.writeln(builder.paragraph('Heading1', block.text));
       } else if (block.kind == _BlockKind.heading2) {
+        inRefs = _isReferencesHeading(block.text);
         body.writeln(builder.paragraph('Heading2', block.text));
       } else if (block.kind == _BlockKind.heading3) {
+        inRefs = _isReferencesHeading(block.text);
         body.writeln(builder.paragraph('Heading3', block.text));
       } else if (block.kind == _BlockKind.bullet) {
         body.writeln(builder.listParagraph(block.text, numbered: false));
@@ -66,11 +78,14 @@ class DocumentExportService {
       } else if (block.kind == _BlockKind.image) {
         body.writeln(builder.imageParagraph(block.text));
       } else {
-        body.writeln(builder.paragraph('Normal', block.text));
+        body.writeln(
+            builder.paragraph(inRefs ? 'Reference' : 'Normal', block.text));
       }
     }
-    final runningHead = _runningHead(docTitle ?? title);
-    return builder.finish(body.toString(), runningHead);
+    final runningHead =
+        _runningHead(docTitle ?? parsed.meta.title ?? title);
+    return builder.finish(body.toString(), runningHead,
+        titlePage: parsed.meta.hasTitlePage);
   }
 
   /// Builds a standalone HTML document from [markdown].
@@ -79,19 +94,35 @@ class DocumentExportService {
     String baseDir = '.',
     String title = '',
   }) {
-    final blocks = _parseBlocks(markdown);
+    final parsed = _parseDocument(markdown);
+    final blocks = parsed.blocks;
     final body = StringBuffer();
+    if (parsed.meta.hasTitlePage) {
+      body.writeln('<div class="title-page">');
+      for (final line in parsed.meta.titlePageLines) {
+        body.writeln('<p>${_inlineHtml(line, baseDir)}</p>');
+      }
+      body.writeln('</div>');
+    }
     String docTitle = title;
+    if (docTitle.isEmpty && parsed.meta.title != null) {
+      docTitle = parsed.meta.title!;
+    }
+    var inRefs = false;
     for (final block in blocks) {
       if (block.kind == _BlockKind.title) {
         final text = _plainText(block.text);
         if (docTitle.isEmpty) docTitle = text;
+        inRefs = false;
         body.writeln('<h1 class="title">${_inlineHtml(block.text, baseDir)}</h1>');
       } else if (block.kind == _BlockKind.heading1) {
+        inRefs = _isReferencesHeading(block.text);
         body.writeln('<h2>${_inlineHtml(block.text, baseDir)}</h2>');
       } else if (block.kind == _BlockKind.heading2) {
+        inRefs = _isReferencesHeading(block.text);
         body.writeln('<h3>${_inlineHtml(block.text, baseDir)}</h3>');
       } else if (block.kind == _BlockKind.heading3) {
+        inRefs = _isReferencesHeading(block.text);
         body.writeln('<h4>${_inlineHtml(block.text, baseDir)}</h4>');
       } else if (block.kind == _BlockKind.bullet) {
         body.writeln('<ul><li>${_inlineHtml(block.text, baseDir)}</li></ul>');
@@ -107,6 +138,9 @@ class DocumentExportService {
         body.writeln('<hr>');
       } else if (block.kind == _BlockKind.image) {
         body.writeln(_imageHtml(block.text, baseDir, block: true));
+      } else if (inRefs) {
+        body.writeln(
+            '<p class="reference">${_inlineHtml(block.text, baseDir)}</p>');
       } else {
         body.writeln('<p>${_inlineHtml(block.text, baseDir)}</p>');
       }
@@ -124,6 +158,8 @@ class DocumentExportService {
       ..writeln('pre{background:#f4f4f4;padding:12px;overflow-x:auto;font-family:Consolas,monospace}')
       ..writeln('blockquote{border-left:3px solid #999;margin-left:0;padding-left:1em;font-style:italic}')
       ..writeln('img{max-width:100%} figure{text-align:center}')
+      ..writeln('.title-page{text-align:center} .title-page p{margin:0}')
+      ..writeln('.reference{padding-left:2em;text-indent:-2em}')
       ..writeln('</style>')
       ..writeln('</head>')
       ..writeln('<body>')
@@ -135,13 +171,34 @@ class DocumentExportService {
 
   // ── Block parsing ─────────────────────────────────────────────────────────
 
-  static List<_Block> _parseBlocks(String markdown) {
-    final lines = markdown
+  static _ParsedDoc _parseDocument(String markdown) {
+    final allLines = markdown
         .split(_lf)
         .map((l) => l.endsWith(String.fromCharCode(13))
             ? l.substring(0, l.length - 1)
             : l)
         .toList();
+    final meta = _ApaMeta();
+    final directive = RegExp(
+      r'^%\s*(title|author|institution|course|instructor|date)\s*:\s*(.+)$',
+      caseSensitive: false,
+    );
+    var start = 0;
+    while (start < allLines.length) {
+      final trimmed = allLines[start].trim();
+      if (trimmed.isEmpty) {
+        start++;
+        continue;
+      }
+      final m = directive.firstMatch(trimmed);
+      if (m == null) break;
+      meta.set(m.group(1)!.toLowerCase(), m.group(2)!.trim());
+      start++;
+    }
+    return _ParsedDoc(_parseBlocks(allLines.sublist(start)), meta);
+  }
+
+  static List<_Block> _parseBlocks(List<String> lines) {
     final blocks = <_Block>[];
     var i = 0;
     var seenTitle = false;
@@ -527,6 +584,63 @@ class _Block {
   const _Block(this.kind, this.text);
 }
 
+/// APA front-matter directives (`%title:`, `%author:`, `%institution:`,
+/// `%course:`, `%instructor:`, `%date:`) parsed from leading lines.
+class _ApaMeta {
+  String? title;
+  String? author;
+  String? institution;
+  String? course;
+  String? instructor;
+  String? date;
+
+  bool get hasTitlePage =>
+      title != null ||
+      author != null ||
+      institution != null ||
+      course != null ||
+      instructor != null ||
+      date != null;
+
+  List<String> get titlePageLines => [
+        if (title != null) title!,
+        if (author != null) author!,
+        if (institution != null) institution!,
+        if (course != null) course!,
+        if (instructor != null) instructor!,
+        if (date != null) date!,
+      ];
+
+  void set(String key, String value) {
+    switch (key) {
+      case 'title':
+        title = value;
+      case 'author':
+        author = value;
+      case 'institution':
+        institution = value;
+      case 'course':
+        course = value;
+      case 'instructor':
+        instructor = value;
+      case 'date':
+        date = value;
+    }
+  }
+}
+
+class _ParsedDoc {
+  final List<_Block> blocks;
+  final _ApaMeta meta;
+  const _ParsedDoc(this.blocks, this.meta);
+}
+
+bool _isReferencesHeading(String text) {
+  final plain =
+      DocumentExportService._plainText(text).trim().toLowerCase();
+  return plain == 'references' || plain == 'reference';
+}
+
 class _Inline {
   final String text;
   final bool bold;
@@ -616,6 +730,8 @@ class _DocxBuilder {
     b.write('</w:p>');
     return b.toString();
   }
+
+  String pageBreak() => '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 
   String horizontalRule() {
     return '<w:p><w:pPr><w:pStyle w:val="Normal"/>'
@@ -784,14 +900,16 @@ class _DocxBuilder {
     return null;
   }
 
-  Uint8List finish(String bodyXml, String runningHead) {
+  Uint8List finish(String bodyXml, String runningHead,
+      {bool titlePage = false}) {
     final archive = Archive();
     void add(String name, List<int> bytes) =>
         archive.addFile(ArchiveFile(name, bytes.length, bytes));
 
     add('[Content_Types].xml', utf8.encode(_contentTypesXml()));
     add('_rels/.rels', utf8.encode(_rootRelsXml));
-    add('word/document.xml', utf8.encode(_documentXml(bodyXml)));
+    add('word/document.xml',
+        utf8.encode(_documentXml(bodyXml, titlePage: titlePage)));
     add('word/styles.xml', utf8.encode(_stylesXml));
     add('word/numbering.xml', utf8.encode(_numberingXml));
     add('word/header1.xml', utf8.encode(_headerXml(runningHead)));
@@ -803,7 +921,7 @@ class _DocxBuilder {
     return Uint8List.fromList(encoded);
   }
 
-  String _documentXml(String bodyXml) {
+  String _documentXml(String bodyXml, {bool titlePage = false}) {
     final b = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
       ..writeln(
@@ -812,6 +930,7 @@ class _DocxBuilder {
       ..write(bodyXml)
       ..writeln(
           '<w:sectPr><w:headerReference w:type="default" r:id="rId3"/>'
+          '${titlePage ? '<w:titlePg/>' : ''}'
           '<w:pgSz w:w="12240" w:h="15840"/>'
           '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
           '<w:cols w:space="720"/><w:docGrid w:linePitch="360"/></w:sectPr>')
@@ -915,6 +1034,10 @@ class _DocxBuilder {
       '<w:rPr><w:i/></w:rPr></w:style>'
       '<w:style w:type="paragraph" w:styleId="ImagePara"><w:name w:val="Image Caption Para"/><w:basedOn w:val="Normal"/>'
       '<w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="120" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr></w:style>'
+      '<w:style w:type="paragraph" w:styleId="Reference"><w:name w:val="Reference"/><w:basedOn w:val="Normal"/>'
+      '<w:pPr><w:jc w:val="left"/><w:spacing w:after="0" w:line="480" w:lineRule="auto"/><w:ind w:left="720" w:hanging="360" w:firstLine="0"/></w:pPr></w:style>'
+      '<w:style w:type="paragraph" w:styleId="TitlePage"><w:name w:val="APA Title Page"/><w:basedOn w:val="Normal"/>'
+      '<w:pPr><w:jc w:val="center"/><w:spacing w:after="0" w:line="480" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr></w:style>'
       '</w:styles>';
 
   static const String _numberingXml =

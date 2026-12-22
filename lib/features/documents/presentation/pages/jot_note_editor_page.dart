@@ -11,6 +11,7 @@ import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../data/services/document_creation_service.dart';
+import '../../data/services/document_ai_transform_service.dart';
 import '../../data/services/document_export_service.dart';
 import '../../data/services/document_state_service.dart';
 import '../../data/services/file_action_service.dart';
@@ -27,7 +28,10 @@ class JotNoteEditorPage extends ConsumerStatefulWidget {
   final FolioCreateKind kind;
   final String? initialDir;
 
-  const JotNoteEditorPage.existing(String path, {super.key})
+  /// Injectable AI transform service (host tests use a fake runner).
+  final DocumentAiTransformService? aiService;
+
+  const JotNoteEditorPage.existing(String path, {super.key, this.aiService})
       : filePath = path,
         kind = FolioCreateKind.note,
         initialDir = null;
@@ -36,6 +40,7 @@ class JotNoteEditorPage extends ConsumerStatefulWidget {
     super.key,
     required this.kind,
     this.initialDir,
+    this.aiService,
   }) : filePath = null;
 
   @override
@@ -47,6 +52,9 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
   final TextEditingController _bodyCtrl = TextEditingController();
   bool _dirty = false;
   bool _saving = false;
+  bool _aiBusy = false;
+  late final DocumentAiTransformService _ai =
+      widget.aiService ?? DocumentAiTransformService();
   bool _initializing = true;
   String? _currentPath;
   String? _loadError;
@@ -308,6 +316,125 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
     }
   }
 
+  Future<void> _runAiTransform(AiTransformKind kind) async {
+    if (_aiBusy) return;
+    final sel = _bodyCtrl.selection;
+    final hasSel = sel.isValid && sel.end > sel.start;
+    final source =
+        hasSel ? _bodyCtrl.text.substring(sel.start, sel.end) : _bodyCtrl.text;
+    if (source.trim().isEmpty) {
+      MakawToast.error(context, 'Write or select some text first.');
+      return;
+    }
+    setState(() => _aiBusy = true);
+    try {
+      final result = await _ai.transform(kind, source);
+      if (!mounted) return;
+      _showAiResult(
+        kind,
+        result,
+        replaceRange: hasSel ? (start: sel.start, end: sel.end) : null,
+      );
+    } catch (e) {
+      if (mounted) {
+        MakawToast.error(context, e is StateError ? e.message : '$e');
+      }
+    } finally {
+      if (mounted) setState(() => _aiBusy = false);
+    }
+  }
+
+  void _showAiResult(
+    AiTransformKind kind,
+    String result, {
+    ({int start, int end})? replaceRange,
+  }) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: _c.surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.75),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text('AI ${kind.label}',
+                          style: TextStyle(
+                              color: _c.textPrimary,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, color: _c.textMuted),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
+                  child: SelectableText(
+                    result,
+                    style: TextStyle(color: _c.textPrimary, fontSize: 14),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 4, 18, 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Text('Discard'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        if (replaceRange != null) {
+                          final text = _bodyCtrl.text.replaceRange(
+                              replaceRange.start, replaceRange.end, result);
+                          _bodyCtrl.value = TextEditingValue(
+                            text: text,
+                            selection: TextSelection.collapsed(
+                                offset: replaceRange.start + result.length),
+                          );
+                        } else {
+                          _bodyCtrl.value = TextEditingValue(
+                            text: result,
+                            selection: TextSelection.collapsed(
+                                offset: result.length),
+                          );
+                        }
+                        if (mounted) {
+                          MakawToast.success(context, 'Applied');
+                        }
+                      },
+                      child: const Text('Apply'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _confirmDiscard() async {
     final discard = await showDialog<bool>(
       context: context,
@@ -385,6 +512,15 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
               )
+            else if (_aiBusy)
+              const Padding(
+                padding: EdgeInsets.all(14),
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
             else
               ...[
                 IconButton(
@@ -402,6 +538,14 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
                       _export(DocumentExportFormat.docx);
                     } else if (value == 'exportHtml') {
                       _export(DocumentExportFormat.html);
+                    } else if (value == 'aiSummarize') {
+                      _runAiTransform(AiTransformKind.summarize);
+                    } else if (value == 'aiShorten') {
+                      _runAiTransform(AiTransformKind.shorten);
+                    } else if (value == 'aiHumanize') {
+                      _runAiTransform(AiTransformKind.humanize);
+                    } else if (value == 'aiProofread') {
+                      _runAiTransform(AiTransformKind.proofread);
                     }
                   },
                   itemBuilder: (_) => [
@@ -422,6 +566,30 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
                             style: TextStyle(color: _c.textPrimary)),
                       ),
                     ],
+                    PopupMenuItem(
+                      value: 'aiSummarize',
+                      enabled: !_aiBusy,
+                      child: Text('AI: Summarize',
+                          style: TextStyle(color: _c.textPrimary)),
+                    ),
+                    PopupMenuItem(
+                      value: 'aiShorten',
+                      enabled: !_aiBusy,
+                      child: Text('AI: Shorten',
+                          style: TextStyle(color: _c.textPrimary)),
+                    ),
+                    PopupMenuItem(
+                      value: 'aiHumanize',
+                      enabled: !_aiBusy,
+                      child: Text('AI: Humanize',
+                          style: TextStyle(color: _c.textPrimary)),
+                    ),
+                    PopupMenuItem(
+                      value: 'aiProofread',
+                      enabled: !_aiBusy,
+                      child: Text('AI: Proofread',
+                          style: TextStyle(color: _c.textPrimary)),
+                    ),
                   ],
                 ),
               ],

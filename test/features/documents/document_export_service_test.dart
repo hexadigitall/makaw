@@ -186,4 +186,63 @@ void main() {
       expect(html.contains('<script>alert'), isFalse);
     });
   });
+
+  group('APA front matter', () {
+    final markdown = _md([
+      '%title: Effects of Sleep on Memory',
+      '%author: Jane Doe',
+      '%institution: University of Example',
+      '%course: PSY 101',
+      '%date: December 2026',
+      '',
+      '# Effects of Sleep on Memory',
+      '',
+      'Body paragraph here.',
+      '',
+      '# References',
+      '',
+      'Doe, J. (2020). Sleep and memory. Journal of Rest.',
+      '',
+      'Smith, A. (2021). More sleep research.',
+      '',
+    ]);
+
+    test('DOCX emits a title page, page break and hanging references', () {
+      final bytes =
+          DocumentExportService.buildDocxBytes(markdown: markdown);
+      final parts = _unzip(bytes);
+      final document = _text(parts, 'word/document.xml');
+      final styles = _text(parts, 'word/styles.xml');
+
+      expect(document, contains('w:val="TitlePage"'));
+      expect(document, contains('Jane Doe'));
+      expect(document, contains('University of Example'));
+      expect(document, contains('w:type="page"'));
+      expect(document, contains('<w:titlePg/>'));
+      expect(document, contains('w:val="Reference"'));
+      expect(styles, contains('w:hanging="360"'));
+      expect(styles, contains('w:styleId="Reference"'));
+
+      final header = _text(parts, 'word/header1.xml');
+      expect(header, contains('EFFECTS OF SLEEP ON MEMORY'));
+    });
+
+    test('HTML emits a title-page block and reference classes', () {
+      final html = DocumentExportService.buildHtml(markdown: markdown);
+      expect(html, contains('class="title-page"'));
+      expect(html, contains('Jane Doe'));
+      expect(html, contains('class="reference"'));
+      expect(html, contains('Sleep and memory. Journal of Rest.'));
+      expect(html, contains('.title-page'));
+    });
+
+    test('without directives there is no title page or titlePg', () {
+      final bytes = DocumentExportService.buildDocxBytes(
+        markdown: '# Plain\n\nBody.\n',
+      );
+      final document = _text(_unzip(bytes), 'word/document.xml');
+      expect(document.contains('<w:titlePg/>'), isFalse);
+      expect(document.contains('w:type="page"'), isFalse);
+    });
+  });
 }

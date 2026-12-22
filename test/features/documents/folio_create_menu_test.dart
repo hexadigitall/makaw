@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/app/providers/service_providers.dart';
+import 'package:makaw/features/documents/data/services/document_ai_transform_service.dart';
 import 'package:makaw/features/documents/data/services/document_service.dart';
 import 'package:makaw/features/documents/domain/document_creation_policy.dart';
 import 'package:makaw/features/documents/presentation/pages/document_page.dart';
@@ -277,6 +278,59 @@ void main() {
 
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Jot AI Shorten previews then applies to the whole body',
+      (tester) async {
+    final root = Directory.systemTemp.createTempSync('makaw_jot_ai_');
+    addTearDown(() {
+      for (var attempt = 0; attempt < 5; attempt++) {
+        try {
+          if (root.existsSync()) root.deleteSync(recursive: true);
+          break;
+        } catch (_) {
+          sleep(const Duration(milliseconds: 100));
+        }
+      }
+    });
+    final file = File('${root.path}${Platform.pathSeparator}note.md')
+      ..writeAsStringSync('# Note\n\none two three four five six');
+    String? capturedPrompt;
+    final fakeAi = DocumentAiTransformService(
+      runner: (prompt) async {
+        capturedPrompt = prompt;
+        return 'SHORT RESULT';
+      },
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: JotNoteEditorPage.existing(file.path, aiService: fakeAi),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI: Shorten'), findsOneWidget);
+
+    await tester.tap(find.text('AI: Shorten'));
+    await tester.pumpAndSettle();
+
+    expect(capturedPrompt, contains('one two three four five six'));
+    expect(find.text('SHORT RESULT'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await tester.pumpAndSettle();
+
+    final body = tester
+        .widget<TextField>(find.byKey(const Key('jot-body-field')))
+        .controller!
+        .text;
+    expect(body, 'SHORT RESULT');
     expect(tester.takeException(), isNull);
   });
 }
