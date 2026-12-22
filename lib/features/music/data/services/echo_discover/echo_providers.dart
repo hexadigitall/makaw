@@ -230,6 +230,37 @@ class AudiusDownloadableProvider implements EchoCatalogProvider {
   static String streamUrlFor(String trackId) =>
       'https://discoveryprovider.audius.co/v1/tracks/${Uri.encodeComponent(trackId)}/stream?app_name=Makaw';
 
+  /// Full-track trending for one Audius genre taxonomy label
+  /// (Electronic, Rock, Pop, Jazz, Classical, Ambient, Latin…).
+  Future<EchoCuratedPlaylist?> fetchGenre(
+    String genre,
+    http.Client client, {
+    required String region,
+  }) async {
+    final res = await client.get(
+      Uri.parse('https://discoveryprovider.audius.co/v1/tracks/trending')
+          .replace(queryParameters: {
+        'app_name': 'Makaw',
+        'limit': '25',
+        'genre': genre,
+      }),
+    );
+    if (res.statusCode != 200) return null;
+    final parsed = parseTrending(jsonDecode(res.body), region: region);
+    if (parsed == null) return null;
+    return EchoCuratedPlaylist(
+      id: 'audius-genre-$genre',
+      title: 'Audius · $genre',
+      subtitle: parsed.subtitle,
+      category: 'Genre',
+      region: region,
+      sourceName: 'Audius',
+      coverArtUrl: parsed.coverArtUrl,
+      supportsFullMp3: true,
+      tracks: parsed.tracks,
+    );
+  }
+
   @override
   Future<List<EchoCuratedPlaylist>> fetchPlaylists({
     required String region,
@@ -332,25 +363,10 @@ class InternetArchiveAudioProvider implements EchoCatalogProvider {
     required String region,
     required http.Client client,
   }) async {
-    final searchUri = Uri.parse(
-      'https://archive.org/advancedsearch.php'
-      '?q=mediatype:audio+AND+collection:(netlabels+OR+audio_music)'
-      '&fl[]=identifier,title,creator&rows=20&page=1&output=json',
+    final tracks = await _collectTracks(
+      client,
+      'mediatype:audio+AND+collection:(netlabels+OR+audio_music)',
     );
-    final res = await client.get(searchUri);
-    if (res.statusCode != 200) {
-      throw StateError(
-          'Internet Archive unavailable (HTTP ${res.statusCode}).');
-    }
-    final docs = parseSearch(jsonDecode(res.body));
-    final tracks = <EchoCatalogTrack>[];
-    var attempts = 0;
-    for (final doc in docs) {
-      if (tracks.length >= 6 || attempts >= 12) break;
-      attempts++;
-      final track = await _trackForIdentifier(doc, client);
-      if (track != null) tracks.add(track);
-    }
     debugPrint('[EchoDiscover] InternetArchive tracks=${tracks.length}');
     if (tracks.isEmpty) return const [];
     return [
@@ -366,6 +382,44 @@ class InternetArchiveAudioProvider implements EchoCatalogProvider {
         tracks: tracks,
       ),
     ];
+  }
+
+  /// Full-length CC/netlabel tracks matching a free-text term
+  /// (genre pills), each with a direct archive.org download URL.
+  Future<List<EchoCatalogTrack>> fetchByTerm(
+      String term, http.Client client) async {
+    return _collectTracks(
+      client,
+      'mediatype:audio+AND+${Uri.encodeComponent(term)}',
+      maxTracks: 10,
+    );
+  }
+
+  Future<List<EchoCatalogTrack>> _collectTracks(
+    http.Client client,
+    String query, {
+    int maxTracks = 6,
+  }) async {
+    final searchUri = Uri.parse(
+      'https://archive.org/advancedsearch.php'
+      '?q=$query'
+      '&fl[]=identifier,title,creator&rows=20&page=1&output=json',
+    );
+    final res = await client.get(searchUri);
+    if (res.statusCode != 200) {
+      throw StateError(
+          'Internet Archive unavailable (HTTP ${res.statusCode}).');
+    }
+    final docs = parseSearch(jsonDecode(res.body));
+    final tracks = <EchoCatalogTrack>[];
+    var attempts = 0;
+    for (final doc in docs) {
+      if (tracks.length >= maxTracks || attempts >= 12) break;
+      attempts++;
+      final track = await _trackForIdentifier(doc, client);
+      if (track != null) tracks.add(track);
+    }
+    return tracks;
   }
 
   static List<({String identifier, String title, String creator})> parseSearch(

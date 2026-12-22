@@ -36,21 +36,23 @@ class EchoDiscoverService {
         _manager = manager {
     _providers = providers ??
         [
-          const DeezerChartCatalogProvider(),
-          const AppleRssChartProvider(),
-          const AudiusDownloadableProvider(),
-          const InternetArchiveAudioProvider(),
-          CustomAndSelfHostedProvider(
-              configLoader: selfHostedLoader ?? _defaultSelfHostedConfig),
+          // Full-track sources first: your library, Audius (full streams),
+          // Internet Archive (direct downloads). Preview charts follow.
           BuiltInOfflineCuratedCatalog(
               localChartsLoader: _localChartsLoader),
+          const AudiusDownloadableProvider(),
+          const InternetArchiveAudioProvider(),
+          const AppleRssChartProvider(),
+          const DeezerChartCatalogProvider(),
+          CustomAndSelfHostedProvider(
+              configLoader: selfHostedLoader ?? _defaultSelfHostedConfig),
         ];
   }
 
   static const Duration cacheTtl = Duration(hours: 6);
-  // v2: parser fixes (Deezer flat shape, Audius is_downloadable, IA
-  // metadata endpoint) — v1 payloads are intentionally discarded.
-  static const String cachePrefsKey = 'echo_discover_cache_v2';
+  // v3: full-track re-scope (provider order + genre sections) — v2
+  // payloads intentionally discarded.
+  static const String cachePrefsKey = 'echo_discover_cache_v3';
   static const String offlineModeKey = 'echo_offline_mode';
   static const String customJsonUrlKey = 'echo_custom_json_url';
 
@@ -219,6 +221,83 @@ class EchoDiscoverService {
       category: 'Search',
       region: 'Search',
       sourceName: 'Discover Search',
+      supportsFullMp3: tracks.any((t) => t.canDownloadMp3),
+      tracks: tracks,
+    );
+    return _resolve([playlist]).single;
+  }
+
+  /// Audius genre taxonomy labels served by the trending endpoint;
+  /// other labels (Afrobeats, Amapiano, Hip-Hop…) use search + IA terms.
+  static const Set<String> genreTaxonomy = {
+    'Electronic',
+    'Rock',
+    'Pop',
+    'Jazz',
+    'Classical',
+    'Ambient',
+    'Latin',
+  };
+
+  /// Full-track genre section: Audius trending/search (full streams)
+  /// merged with Internet Archive term matches (direct downloads).
+  /// Every row plays in full when a signed stream URL exists and
+  /// downloads where the source allows it — no 30 s teasers here.
+  Future<EchoCuratedPlaylist> fetchGenre(String label) async {
+    final ownsClient = _client == null;
+    final client = _client ?? http.Client();
+    final tracks = <EchoCatalogTrack>[];
+    final seen = <String>{};
+    void addAll(List<EchoCatalogTrack> items) {
+      for (final t in items) {
+        if (seen.add('${t.title.toLowerCase()}|${t.artist.toLowerCase()}')) {
+          tracks.add(t);
+        }
+      }
+    }
+
+    try {
+      try {
+        if (genreTaxonomy.contains(label)) {
+          final pl = await const AudiusDownloadableProvider()
+              .fetchGenre(label, client, region: 'Genre');
+          if (pl != null) addAll(pl.tracks);
+        } else {
+          final res = await client.get(
+            Uri.parse('https://discoveryprovider.audius.co/v1/tracks/search')
+                .replace(queryParameters: {
+              'query': label,
+              'app_name': 'Makaw',
+              'limit': '25',
+            }),
+          );
+          if (res.statusCode == 200) {
+            final pl = AudiusDownloadableProvider.parseTrending(
+                jsonDecode(res.body),
+                region: 'Genre');
+            if (pl != null) addAll(pl.tracks);
+          }
+        }
+      } catch (e) {
+        debugPrint('[EchoDiscover] genre Audius failed: $e');
+      }
+      try {
+        addAll(await const InternetArchiveAudioProvider()
+            .fetchByTerm(label, client));
+      } catch (e) {
+        debugPrint('[EchoDiscover] genre IA failed: $e');
+      }
+    } finally {
+      if (ownsClient) client.close();
+    }
+    final playlist = EchoCuratedPlaylist(
+      id: 'genre-$label',
+      title: label,
+      subtitle:
+          '${tracks.length} full tracks · Audius & Internet Archive',
+      category: 'Genre',
+      region: 'Genre',
+      sourceName: 'Audius + Internet Archive',
       supportsFullMp3: tracks.any((t) => t.canDownloadMp3),
       tracks: tracks,
     );

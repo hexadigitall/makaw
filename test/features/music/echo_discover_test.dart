@@ -167,7 +167,7 @@ void main() {
         ],
       });
       expect(pl!.tracks[0].availability, EchoAvailability.freeMp3Download);
-      expect(pl.tracks[0].downloadUrl, contains('/tracks/a1/stream'));
+      expect(pl.tracks[0].downloadUrl, contains('/tracks/a1/download'));
       expect(pl.tracks[0].year, 2024);
       expect(pl.tracks[1].availability, EchoAvailability.preview30sOnly);
       expect(pl.downloadableCount, 1);
@@ -697,6 +697,62 @@ void main() {
       expect(results.tracks.where((t) => t.previewUrl != null).length, 3);
       expect(results.tracks.where((t) => t.canDownloadMp3).length, 1);
       expect(results.title, contains('hit'));
+    });
+
+    test('fetchGenre merges Audius genre trending with IA term matches', () async {
+      SharedPreferences.setMockInitialValues({});
+      final client = MockClient((req) async {
+        final path = req.url.path;
+        if (path.contains('/tracks/trending')) {
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'id': 'g1',
+                  'title': 'Genre Song',
+                  'duration': 200,
+                  'is_downloadable': true,
+                  'user': {'name': 'Genre Artist'},
+                  'stream': {'url': 'https://cdn.example/g1.mp3'},
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (path.contains('advancedsearch')) {
+          return http.Response(
+            jsonEncode({
+              'response': {
+                'docs': [
+                  {
+                    'identifier': 'ia-g1',
+                    'title': 'IA Genre Song',
+                    'creator': 'IA Genre Artist',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (path == '/metadata/ia-g1') {
+          return http.Response(
+            jsonEncode({
+              'files': [
+                {'name': 'ia.mp3', 'size': '4000000'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      final svc = EchoDiscoverService(client: client);
+      final playlist = await svc.fetchGenre('Electronic');
+      expect(playlist.tracks.length, 2);
+      expect(playlist.tracks.where((t) => t.canDownloadMp3).length, 2);
+      expect(playlist.title, 'Electronic');
     });
 
     test('EchoLocalCharts builds playable library charts', () {

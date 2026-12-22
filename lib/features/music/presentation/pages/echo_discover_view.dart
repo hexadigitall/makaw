@@ -32,6 +32,7 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
   late Future<List<EchoCuratedPlaylist>> _future;
   final TextEditingController _searchCtrl = TextEditingController();
   bool _searching = false;
+  String? _genre;
 
   MakawColors get _c => MakawColors.of(context);
 
@@ -56,6 +57,7 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
   void _runSearch(String raw) {
     final query = raw.trim();
     setState(() {
+      _genre = null;
       _searching = query.isNotEmpty;
       _future = query.isEmpty
           ? widget.discover.fetchCharts(_region)
@@ -128,6 +130,7 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
                     setState(() {
                       _region = region;
                       _searching = false;
+                      _genre = null;
                     });
                     _reload();
                   },
@@ -158,6 +161,43 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
                 onPressed: () => _reload(force: true),
               ),
             ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final g in const [
+                  'Electronic',
+                  'Rock',
+                  'Pop',
+                  'Jazz',
+                  'Classical',
+                  'Ambient',
+                  'Latin',
+                  'Afrobeats',
+                  'Amapiano',
+                  'Hip-Hop',
+                ]) ...[
+                  ChoiceChip(
+                    label: Text(g),
+                    selected: _genre == g,
+                    onSelected: (_) {
+                      setState(() {
+                        _genre = g;
+                        _searching = false;
+                        _future = widget.discover
+                            .fetchGenre(g)
+                            .then((p) => [p]);
+                      });
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
           ),
         ),
         if (widget.discover.offlineMode)
