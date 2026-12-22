@@ -20,8 +20,8 @@ class EchoCatalogTrack {
   final int year;
   final int durationSeconds;
   final String sourceName;
-  final String? coverArtUrl;
-  final String? previewUrl;
+  String? coverArtUrl;
+  String? previewUrl;
   final String? downloadUrl;
   final String? sourceFormat;
   EchoAvailability availability;

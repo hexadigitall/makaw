@@ -30,6 +30,8 @@ class EchoDiscoverView extends StatefulWidget {
 class _EchoDiscoverViewState extends State<EchoDiscoverView> {
   String _region = EchoRegions.global;
   late Future<List<EchoCuratedPlaylist>> _future;
+  final TextEditingController _searchCtrl = TextEditingController();
+  bool _searching = false;
 
   MakawColors get _c => MakawColors.of(context);
 
@@ -46,9 +48,73 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
   }
 
   @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _runSearch(String raw) {
+    final query = raw.trim();
+    setState(() {
+      _searching = query.isNotEmpty;
+      _future = query.isEmpty
+          ? widget.discover.fetchCharts(_region)
+          : widget.discover.searchDiscover(query).then((p) => [p]);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Column(
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchCtrl,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: _runSearch,
+                  style: TextStyle(color: _c.textPrimary),
+                  decoration: InputDecoration(
+                    hintText: 'Search songs, artists…',
+                    hintStyle: TextStyle(color: _c.textMuted),
+                    prefixIcon: Icon(Icons.search_rounded,
+                        color: _c.textMuted, size: 19),
+                    filled: true,
+                    fillColor: _c.surfaceAlt,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide(color: _c.borderStrong),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide(color: _c.borderStrong),
+                    ),
+                    contentPadding:
+                        const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                icon: Icon(Icons.search_rounded, color: _c.accentIndigo),
+                tooltip: 'Search',
+                onPressed: () => _runSearch(_searchCtrl.text),
+              ),
+              if (_searching)
+                IconButton(
+                  icon: Icon(Icons.close_rounded, color: _c.textSecondary),
+                  tooltip: 'Clear search',
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    _runSearch('');
+                  },
+                ),
+            ],
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
           child: Row(
@@ -58,7 +124,11 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
                   label: Text(region),
                   selected: _region == region,
                   onSelected: (_) {
-                    setState(() => _region = region);
+                    _searchCtrl.clear();
+                    setState(() {
+                      _region = region;
+                      _searching = false;
+                    });
                     _reload();
                   },
                 ),

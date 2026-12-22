@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
 
+import '../../../domain/entities/song_info.dart';
 import 'echo_catalog.dart';
 
 String? _str(dynamic v) {
@@ -12,6 +13,12 @@ String? _str(dynamic v) {
 }
 
 String _strOr(dynamic v, String fallback) => _str(v) ?? fallback;
+
+int _yearOf(dynamic v) {
+  final s = _str(v) ?? '';
+  if (s.length < 4) return 0;
+  return int.tryParse(s.substring(0, 4)) ?? 0;
+}
 
 int _intOf(dynamic v) {
   if (v is num) return v.toInt();
@@ -102,7 +109,66 @@ class AppleRssChartProvider implements EchoCatalogProvider {
       throw StateError('Apple charts unavailable (HTTP ${res.statusCode}).');
     }
     final playlist = parseFeed(jsonDecode(res.body), region: region);
-    return playlist == null ? const [] : [playlist];
+    if (playlist == null) return const [];
+    await _enrichPreviews(playlist.tracks, client);
+    return [playlist];
+  }
+
+  /// The marketing RSS carries no audio previews; enrich each entry via
+  /// the iTunes Search API (official 30s preview clips + 600px artwork)
+  /// so chart rows are actually playable. Best-effort per track.
+  Future<void> _enrichPreviews(
+      List<EchoCatalogTrack> tracks, http.Client client) async {
+    for (final track in tracks) {
+      if (track.previewUrl != null && track.previewUrl!.isNotEmpty) continue;
+      try {
+        final uri = Uri.parse('https://itunes.apple.com/search').replace(
+          queryParameters: {
+            'term': '${track.title} ${track.artist}',
+            'entity': 'song',
+            'limit': '1',
+          },
+        );
+        final res =
+            await client.get(uri).timeout(const Duration(seconds: 8));
+        if (res.statusCode != 200) continue;
+        final found = parseSearchResults(jsonDecode(res.body));
+        if (found.isEmpty) continue;
+        track.previewUrl = found.first.previewUrl;
+        if (found.first.coverArtUrl != null) {
+          track.coverArtUrl = found.first.coverArtUrl;
+        }
+        if (track.album.isEmpty && found.first.album.isNotEmpty) {
+          // album is final on the catalog model; leave chart album as-is.
+        }
+      } catch (_) {}
+    }
+  }
+
+  /// Parses iTunes Search API song results (previewUrl + artwork).
+  static List<EchoCatalogTrack> parseSearchResults(dynamic decoded) {
+    if (decoded is! Map<String, dynamic>) return const [];
+    final results = decoded['results'];
+    if (results is! List) return const [];
+    final tracks = <EchoCatalogTrack>[];
+    for (final item in results.whereType<Map<String, dynamic>>()) {
+      final artwork = _str(item['artworkUrl100']);
+      tracks.add(EchoCatalogTrack(
+        id: 'itunes-${item['trackId'] ?? tracks.length}',
+        title: _strOr(item['trackName'], 'Unknown title'),
+        artist: _strOr(item['artistName'], 'Unknown Artist'),
+        album: _strOr(item['collectionName'], ''),
+        genre: _strOr(item['primaryGenreName'], ''),
+        year: _yearOf(item['releaseDate']),
+        durationSeconds: _intOf(item['trackTimeMillis']) ~/ 1000,
+        sourceName: 'Apple Music',
+        coverArtUrl:
+            artwork?.replaceAll('100x100bb.jpg', '600x600bb.jpg') ?? artwork,
+        previewUrl: _str(item['previewUrl']),
+        availability: EchoAvailability.preview30sOnly,
+      ));
+    }
+    return tracks;
   }
 
   static EchoCuratedPlaylist? parseFeed(dynamic decoded, {String region = 'Global'}) {
@@ -193,7 +259,12 @@ class AudiusDownloadableProvider implements EchoCatalogProvider {
             _str(artwork['150x150']);
       }
       final id = _strOr(item['id'], 'audius-${tracks.length}');
-      final downloadable = item['downloadable'] == true;
+      // Live API field is `is_downloadable` (older dumps used `downloadable`).
+      final downloadable =
+          item['is_downloadable'] == true || item['downloadable'] == true;
+      final streamable = item['is_streamable'] != false;
+      final stream =
+          _str(item['stream']) ?? (streamable ? streamUrlFor(id) : null);
       final yearText = _str(item['release_date']) ?? '';
       tracks.add(EchoCatalogTrack(
         id: 'audius-$id',
@@ -206,8 +277,10 @@ class AudiusDownloadableProvider implements EchoCatalogProvider {
         durationSeconds: _intOf(item['duration']),
         sourceName: 'Audius',
         coverArtUrl: cover,
-        previewUrl: downloadable ? null : streamUrlFor(id),
-        downloadUrl: downloadable ? streamUrlFor(id) : null,
+        // Audius streams are full tracks: always playable in-app;
+        // downloadable ones additionally save offline as MP3.
+        previewUrl: stream,
+        downloadUrl: downloadable ? stream : null,
         sourceFormat: downloadable ? 'mp3' : null,
         availability: downloadable
             ? EchoAvailability.freeMp3Download
@@ -245,7 +318,7 @@ class InternetArchiveAudioProvider implements EchoCatalogProvider {
     final searchUri = Uri.parse(
       'https://archive.org/advancedsearch.php'
       '?q=mediatype:audio+AND+collection:(netlabels+OR+audio_music)'
-      '&fl[]=identifier,title,creator&rows=8&page=1&output=json',
+      '&fl[]=identifier,title,creator&rows=20&page=1&output=json',
     );
     final res = await client.get(searchUri);
     if (res.statusCode != 200) {
@@ -254,7 +327,10 @@ class InternetArchiveAudioProvider implements EchoCatalogProvider {
     }
     final docs = parseSearch(jsonDecode(res.body));
     final tracks = <EchoCatalogTrack>[];
+    var attempts = 0;
     for (final doc in docs) {
+      if (tracks.length >= 6 || attempts >= 12) break;
+      attempts++;
       final track = await _trackForIdentifier(doc, client);
       if (track != null) tracks.add(track);
     }
@@ -334,7 +410,7 @@ class InternetArchiveAudioProvider implements EchoCatalogProvider {
     try {
       final metaRes = await client.get(
         Uri.parse(
-            'https://archive.org/metadata/${Uri.encodeComponent(doc.identifier)}/files'),
+            'https://archive.org/metadata/${Uri.encodeComponent(doc.identifier)}'),
       );
       if (metaRes.statusCode != 200) return null;
       final picked = pickAudioFile(jsonDecode(metaRes.body));
@@ -567,7 +643,12 @@ class CustomAndSelfHostedProvider implements EchoCatalogProvider {
 /// provider is configured/reachable). Tracks stay playable when matched
 /// to the local library by the resolver.
 class BuiltInOfflineCuratedCatalog implements EchoCatalogProvider {
-  const BuiltInOfflineCuratedCatalog();
+  const BuiltInOfflineCuratedCatalog({this.localChartsLoader});
+
+  /// Builds playable charts from the device's own Echo library
+  /// (most played / recently played / favorites). When it returns
+  /// nothing, the static offline collections below are used instead.
+  final List<EchoCuratedPlaylist> Function(String region)? localChartsLoader;
 
   @override
   String get sourceName => 'Curated Charts';
@@ -577,6 +658,8 @@ class BuiltInOfflineCuratedCatalog implements EchoCatalogProvider {
     required String region,
     required http.Client client,
   }) async {
+    final local = localChartsLoader?.call(region);
+    if (local != null && local.isNotEmpty) return local;
     final ng = region == EchoRegions.nigeria;
     final tracks = ng ? _nigeria() : _global();
     return [
@@ -630,4 +713,62 @@ class BuiltInOfflineCuratedCatalog implements EchoCatalogProvider {
         sourceName: 'Curated Charts',
         availability: EchoAvailability.preview30sOnly,
       );
+}
+
+/// Playable offline charts built from the local Echo library:
+/// Most Played, Recently Played, and Favorites (all resolve to local
+/// files, so every row plays immediately with zero network).
+class EchoLocalCharts {
+  EchoLocalCharts._();
+
+  static List<EchoCuratedPlaylist> build({
+    required List<SongInfo> songs,
+    required Map<String, int> playCounts,
+    required Map<String, int> lastPlayedMs,
+    required List<int> favoriteIds,
+    required String region,
+  }) {
+    if (songs.isEmpty) return const [];
+    EchoCatalogTrack toTrack(SongInfo s) => EchoCatalogTrack(
+          id: 'local-${s.id}',
+          title: s.displayTitle,
+          artist: s.displayArtist,
+          album: s.displayAlbum == 'Unknown Album' ? '' : s.displayAlbum,
+          durationSeconds: s.duration ~/ 1000,
+          sourceName: 'Your Library',
+          resolvedLocalPath: s.filePath,
+          availability: EchoAvailability.inLocalLibrary,
+        );
+
+    EchoCuratedPlaylist chart(String id, String title, List<SongInfo> items) =>
+        EchoCuratedPlaylist(
+          id: id,
+          title: title,
+          subtitle: 'From your library · plays offline',
+          category: 'Your Library',
+          region: region,
+          sourceName: 'Your Library',
+          tracks: items.map(toTrack).toList(),
+        );
+
+    final out = <EchoCuratedPlaylist>[];
+    final mostPlayed = songs.where((s) => (playCounts[s.filePath] ?? 0) > 0).toList()
+      ..sort((a, b) =>
+          (playCounts[b.filePath] ?? 0).compareTo(playCounts[a.filePath] ?? 0));
+    if (mostPlayed.isNotEmpty) {
+      out.add(chart('local-most-played', 'Most Played', mostPlayed.take(25).toList()));
+    }
+    final recent = songs.where((s) => (lastPlayedMs[s.filePath] ?? 0) > 0).toList()
+      ..sort((a, b) => (lastPlayedMs[b.filePath] ?? 0)
+          .compareTo(lastPlayedMs[a.filePath] ?? 0));
+    if (recent.isNotEmpty) {
+      out.add(chart('local-recent', 'Recently Played', recent.take(25).toList()));
+    }
+    final favSet = favoriteIds.toSet();
+    final favorites = songs.where((s) => favSet.contains(s.id)).toList();
+    if (favorites.isNotEmpty) {
+      out.add(chart('local-favorites', 'Favorites', favorites.take(25).toList()));
+    }
+    return out;
+  }
 }

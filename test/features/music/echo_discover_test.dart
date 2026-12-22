@@ -519,4 +519,200 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Discover content fixes', () {
+    test('Audius is_downloadable field drives MP3 saving; streams always playable', () {
+      final pl = AudiusDownloadableProvider.parseTrending({
+        'data': [
+          {
+            'id': 'd1',
+            'title': 'Free Song',
+            'duration': 200,
+            'is_downloadable': true,
+            'is_streamable': true,
+            'user': {'name': 'Free Artist'},
+            'stream': 'https://audius.example/stream/d1.mp3',
+          },
+          {
+            'id': 'd2',
+            'title': 'Stream Only',
+            'duration': 210,
+            'is_downloadable': false,
+            'is_streamable': true,
+            'user': {'name': 'Stream Artist'},
+          },
+        ],
+      });
+      final free = pl!.tracks[0];
+      expect(free.availability, EchoAvailability.freeMp3Download);
+      expect(free.downloadUrl, contains('stream/d1.mp3'));
+      final streamOnly = pl.tracks[1];
+      expect(streamOnly.availability, EchoAvailability.preview30sOnly);
+      expect(streamOnly.previewUrl, contains('/tracks/d2/stream'));
+      expect(streamOnly.canDownloadMp3, isFalse);
+    });
+
+    test('Apple chart entries gain previews via iTunes search enrichment', () async {
+      final client = MockClient((req) async {
+        if (req.url.host.contains('market-sensitive') ||
+            req.url.path.contains('most-played')) {
+          return http.Response(
+            jsonEncode({
+              'feed': {
+                'results': [
+                  {
+                    'id': 'a1',
+                    'name': 'Chart Song',
+                    'artistName': 'Chart Artist',
+                    'artworkUrl100': 'https://img/100x100bb.jpg',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'results': [
+              {
+                'trackId': 55,
+                'trackName': 'Chart Song',
+                'artistName': 'Chart Artist',
+                'previewUrl': 'https://audio.example/preview.m4a',
+                'artworkUrl100': 'https://img2/100x100bb.jpg',
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      const provider = AppleRssChartProvider();
+      final playlists = await provider.fetchPlaylists(
+          region: 'Global', client: client);
+      final track = playlists.single.tracks.single;
+      expect(track.previewUrl, 'https://audio.example/preview.m4a');
+      expect(track.coverArtUrl, contains('600x600bb'));
+      expect(track.availabilityBadge, '30s Preview');
+    });
+
+    test('Internet Archive provider uses /metadata/{id} and finds MP3 files', () async {
+      final client = MockClient((req) async {
+        if (req.url.path.contains('advancedsearch')) {
+          return http.Response(
+            jsonEncode({
+              'response': {
+                'docs': [
+                  {
+                    'identifier': 'song1',
+                    'title': 'IA Song',
+                    'creator': 'IA Artist',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/metadata/song1') {
+          return http.Response(
+            jsonEncode({
+              'files': [
+                {'name': 'notes.txt', 'size': '10'},
+                {'name': 'track.mp3', 'size': '5000000'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      const provider = InternetArchiveAudioProvider();
+      final playlists =
+          await provider.fetchPlaylists(region: 'Global', client: client);
+      expect(playlists.single.tracks.single.downloadUrl,
+          contains('/download/song1/track.mp3'));
+      expect(playlists.single.tracks.single.availability,
+          EchoAvailability.freeMp3Download);
+    });
+
+    test('searchDiscover combines Deezer, Audius and iTunes results', () async {
+      SharedPreferences.setMockInitialValues({});
+      final client = MockClient((req) async {
+        final host = req.url.host;
+        if (host.contains('deezer')) {
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'id': 1,
+                  'title': 'Deezer Hit',
+                  'duration': 200,
+                  'preview': 'https://cdn.example/d.mp3',
+                  'artist': {'name': 'D Artist'},
+                  'album': {'title': 'D Album', 'cover_medium': 'https://img/d.jpg'},
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (host.contains('audius')) {
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'id': 'au1',
+                  'title': 'Audius Hit',
+                  'duration': 180,
+                  'is_downloadable': true,
+                  'user': {'name': 'Au Artist'},
+                  'stream': 'https://audius.example/s.mp3',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'results': [
+              {
+                'trackId': 9,
+                'trackName': 'Apple Hit',
+                'artistName': 'Ap Artist',
+                'previewUrl': 'https://audio.example/ap.m4a',
+                'artworkUrl100': 'https://img/100x100bb.jpg',
+                'trackTimeMillis': 190000,
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final svc = EchoDiscoverService(providers: const [], client: client);
+      final results = await svc.searchDiscover('hit');
+      expect(results.tracks.length, 3);
+      expect(results.tracks.where((t) => t.previewUrl != null).length, 3);
+      expect(results.tracks.where((t) => t.canDownloadMp3).length, 1);
+      expect(results.title, contains('hit'));
+    });
+
+    test('EchoLocalCharts builds playable library charts', () {
+      final songs = [for (var i = 0; i < 5; i++) _localSong(i, 'Local $i', 'Loc Artist')];
+      final charts = EchoLocalCharts.build(
+        songs: songs,
+        playCounts: {songs[0].filePath: 9, songs[1].filePath: 3},
+        lastPlayedMs: {songs[2].filePath: 2000, songs[0].filePath: 1000},
+        favoriteIds: const [3],
+        region: 'Global',
+      );
+      expect(charts.map((c) => c.title).toList(),
+          ['Most Played', 'Recently Played', 'Favorites']);
+      expect(charts.first.tracks.first.resolvedLocalPath, songs[0].filePath);
+      expect(charts.first.tracks.first.availability,
+          EchoAvailability.inLocalLibrary);
+      expect(charts.first.tracks.first.availabilityBadge, 'In Library ✓');
+    });
+  });
 }

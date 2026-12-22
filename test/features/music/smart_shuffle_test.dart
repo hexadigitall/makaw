@@ -183,5 +183,35 @@ void main() {
       expect(svc.isShuffled, isTrue);
       expect(svc.queue.map((s) => s.id).toSet(), songs.map((s) => s.id).toSet());
     });
+
+    test('playSong from a large list sets queue and current song (device regression guard)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final svc = MusicPlayerService()..debugSkipAudioPlayerPlayback = true;
+      await svc.init();
+      final songs = [for (var i = 0; i < 205; i++) _song(i)];
+
+      svc.playSong(0, fromList: songs);
+      expect(svc.hasQueue, isTrue);
+      expect(svc.currentSong?.id, songs.first.id);
+      expect(svc.queue.length, songs.length);
+
+      // Cached songs whose ids all defaulted to 0 must not break playback.
+      final zeroIdSongs = [
+        for (var i = 0; i < 205; i++)
+          SongInfo(
+            id: 0,
+            title: 'Track $i',
+            artist: 'Artist $i',
+            album: 'Album $i',
+            filePath: '/music/track$i.mp3',
+            duration: 200000,
+          ),
+      ];
+      final svc2 = MusicPlayerService()..debugSkipAudioPlayerPlayback = true;
+      await svc2.init();
+      svc2.playSong(0, fromList: zeroIdSongs);
+      expect(svc2.hasQueue, isTrue);
+      expect(svc2.currentSong, isNotNull);
+    });
   });
 }

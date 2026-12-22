@@ -972,15 +972,17 @@ class MusicPlayerService extends ChangeNotifier {
     recordPlay(song);
     _duration = Duration(milliseconds: song.duration);
     _position = Duration.zero;
-    player.setVolume(1.0);
-    player.setAudioSource(
-      song.filePath.startsWith('http://') ||
-              song.filePath.startsWith('https://')
-          ? AudioSource.uri(Uri.parse(song.filePath))
-          : AudioSource.file(song.filePath),
-    );
     _isPlaying = true;
-    player.play();
+    if (!debugSkipAudioPlayerPlayback) {
+      player.setVolume(1.0);
+      player.setAudioSource(
+        song.filePath.startsWith('http://') ||
+                song.filePath.startsWith('https://')
+            ? AudioSource.uri(Uri.parse(song.filePath))
+            : AudioSource.file(song.filePath),
+      );
+      player.play();
+    }
     notifyNowPlaying();
   }
 

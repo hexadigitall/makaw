@@ -41,7 +41,8 @@ class EchoDiscoverService {
           const InternetArchiveAudioProvider(),
           CustomAndSelfHostedProvider(
               configLoader: selfHostedLoader ?? _defaultSelfHostedConfig),
-          const BuiltInOfflineCuratedCatalog(),
+          BuiltInOfflineCuratedCatalog(
+              localChartsLoader: _localChartsLoader),
         ];
   }
 
@@ -128,6 +129,93 @@ class EchoDiscoverService {
   List<EchoCuratedPlaylist> _resolve(List<EchoCuratedPlaylist> playlists) {
     final songs = _music?.allSongs ?? const [];
     return EchoLibraryResolver.resolvePlaylists(playlists, songs);
+  }
+
+  List<EchoCuratedPlaylist> _localChartsLoader(String region) {
+    final music = _music;
+    if (music == null) return const [];
+    return EchoLocalCharts.build(
+      songs: music.allSongs,
+      playCounts: music.playCounts,
+      lastPlayedMs: music.lastPlayedMs,
+      favoriteIds: music.favoriteIds,
+      region: region,
+    );
+  }
+
+  /// Cross-source song search (Deezer + Audius + iTunes): one combined
+  /// result playlist where every row is playable (30s preview for
+  /// commercial catalogs, full stream for Audius) and downloadable
+  /// where the source allows MP3 saving.
+  Future<EchoCuratedPlaylist> searchDiscover(String query) async {
+    final q = query.trim();
+    EchoCuratedPlaylist empty() => EchoCuratedPlaylist(
+          id: 'search-$q',
+          title: q.isEmpty ? 'Results' : 'Results for "$q"',
+          subtitle: '0 tracks',
+          category: 'Search',
+          region: 'Search',
+          sourceName: 'Discover Search',
+          tracks: const [],
+        );
+    if (q.isEmpty) return empty();
+    final ownsClient = _client == null;
+    final client = _client ?? http.Client();
+    final tracks = <EchoCatalogTrack>[];
+    try {
+      try {
+        final res = await client.get(
+          Uri.parse('https://api.deezer.com/search')
+              .replace(queryParameters: {'q': q, 'limit': '25'}),
+        );
+        if (res.statusCode == 200) {
+          final pl = DeezerChartCatalogProvider.parseChart(
+              jsonDecode(res.body),
+              region: 'Search');
+          if (pl != null) tracks.addAll(pl.tracks);
+        }
+      } catch (_) {}
+      try {
+        final res = await client.get(
+          Uri.parse('https://discoveryprovider.audius.co/v1/tracks/search')
+              .replace(queryParameters: {
+            'query': q,
+            'app_name': 'Makaw',
+            'limit': '25',
+          }),
+        );
+        if (res.statusCode == 200) {
+          final pl = AudiusDownloadableProvider.parseTrending(
+              jsonDecode(res.body),
+              region: 'Search');
+          if (pl != null) tracks.addAll(pl.tracks);
+        }
+      } catch (_) {}
+      try {
+        final res = await client.get(
+          Uri.parse('https://itunes.apple.com/search').replace(
+            queryParameters: {'term': q, 'entity': 'song', 'limit': '25'},
+          ),
+        );
+        if (res.statusCode == 200) {
+          tracks.addAll(
+              AppleRssChartProvider.parseSearchResults(jsonDecode(res.body)));
+        }
+      } catch (_) {}
+    } finally {
+      if (ownsClient) client.close();
+    }
+    final playlist = EchoCuratedPlaylist(
+      id: 'search-$q',
+      title: 'Results for "$q"',
+      subtitle: '${tracks.length} tracks · Deezer, Audius & Apple',
+      category: 'Search',
+      region: 'Search',
+      sourceName: 'Discover Search',
+      supportsFullMp3: tracks.any((t) => t.canDownloadMp3),
+      tracks: tracks,
+    );
+    return _resolve([playlist]).single;
   }
 
   Future<EchoPlaylistJob> downloadPlaylist(EchoCuratedPlaylist playlist) =>
