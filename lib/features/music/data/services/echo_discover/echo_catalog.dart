@@ -69,7 +69,7 @@ class EchoCatalogTrack {
         isInLocalLibrary ? 'Free Audio · In Library ✓' : 'Free Audio → MP3',
       EchoAvailability.preview30sOnly =>
         (previewUrl != null && previewUrl!.isNotEmpty)
-            ? '30s Preview'
+            ? (sourceName == 'Audius' ? 'Full Stream' : '30s Preview')
             : 'Chart Entry',
     };
   }

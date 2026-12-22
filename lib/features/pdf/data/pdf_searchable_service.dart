@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show Size;
+
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'package:google_mlkit_commons/google_mlkit_commons.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -132,7 +133,8 @@ class PdfSearchableService {
       List<PdfOcrLine> lines = const [];
       try {
         lines = await ocr(page.rgba, page.width, page.height);
-      } catch (_) {
+      } catch (e) {
+        debugPrint('[PdfSearchable] OCR failed on page ${i + 1}: $e');
         lines = const [];
       }
       final pngBytes = img.encodePng(
@@ -200,26 +202,24 @@ class PdfSearchableService {
   Future<List<PdfOcrLine>> _mlKitOcr(
       Uint8List rgba, int width, int height) async {
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    File? tmp;
     try {
-      // pdfrx renders RGBA; ML Kit bytes mode expects BGRA — swizzle R/B.
-      final bgra = Uint8List(rgba.length);
-      for (var i = 0; i + 3 < rgba.length; i += 4) {
-        bgra[i] = rgba[i + 2];
-        bgra[i + 1] = rgba[i + 1];
-        bgra[i + 2] = rgba[i];
-        bgra[i + 3] = rgba[i + 3];
-      }
-      final result = await recognizer.processImage(
-        InputImage.fromBytes(
-          bytes: bgra,
-          metadata: InputImageMetadata(
-            size: Size(width.toDouble(), height.toDouble()),
-            rotation: InputImageRotation.rotation0deg,
-            format: InputImageFormat.bgra8888,
-            bytesPerRow: width * 4,
-          ),
+      // Proven path (same as Iris OCR): encode a temp PNG and feed ML Kit
+      // a file path. Raw-bytes BGRA mode silently returned no lines on
+      // device, so it is no longer used here.
+      final pngBytes = img.encodePng(
+        img.Image.fromBytes(
+          width: width,
+          height: height,
+          numChannels: 4,
+          bytes: rgba.buffer,
         ),
       );
+      tmp = File(
+          '${Directory.systemTemp.path}/makaw_pdf_ocr_${DateTime.now().microsecondsSinceEpoch}.png')
+        ..writeAsBytesSync(pngBytes, flush: true);
+      final result = await recognizer
+          .processImage(InputImage.fromFilePath(tmp.path));
       final lines = <PdfOcrLine>[];
       for (final block in result.blocks) {
         for (final line in block.lines) {
@@ -236,6 +236,9 @@ class PdfSearchableService {
       return lines;
     } finally {
       await recognizer.close();
+      try {
+        tmp?.deleteSync();
+      } catch (_) {}
     }
   }
 
