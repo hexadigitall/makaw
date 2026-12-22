@@ -119,31 +119,47 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
 
   /// Picks the best audio-only adaptive format: highest-bitrate AAC
   /// (`audio/mp4`) preferred, then highest-bitrate Opus (`audio/webm`).
-  static ({String url, String format, int bitrate})? pickBestAudio(
+  /// Carries the format `itag` so callers can build an Invidious
+  /// proxied stream URL (see [resolveAudio]).
+  static ({String url, String format, int bitrate, int itag})? pickBestAudio(
       dynamic streamsDecoded) {
     if (streamsDecoded is! Map<String, dynamic>) return null;
     final formats = streamsDecoded['adaptiveFormats'];
     if (formats is! List) return null;
-    ({String url, String format, int bitrate})? bestMp4;
-    ({String url, String format, int bitrate})? bestWebm;
+    ({String url, String format, int bitrate, int itag})? bestMp4;
+    ({String url, String format, int bitrate, int itag})? bestWebm;
     for (final raw in formats.whereType<Map<String, dynamic>>()) {
       final type = raw['type']?.toString() ?? '';
       if (!type.startsWith('audio/')) continue;
       final url = raw['url']?.toString() ?? '';
-      if (url.isEmpty) continue;
+      final itag = _intOf(raw['itag']);
+      if (url.isEmpty || itag <= 0) continue;
       final bitrate = _intOf(raw['bitrate']);
       if (type.startsWith('audio/mp4')) {
         if (bestMp4 == null || bitrate > bestMp4.bitrate) {
-          bestMp4 = (url: url, format: 'mp4', bitrate: bitrate);
+          bestMp4 =
+              (url: url, format: 'm4a', bitrate: bitrate, itag: itag);
         }
       } else if (type.startsWith('audio/webm')) {
         if (bestWebm == null || bitrate > bestWebm.bitrate) {
-          bestWebm = (url: url, format: 'opus', bitrate: bitrate);
+          bestWebm =
+              (url: url, format: 'opus', bitrate: bitrate, itag: itag);
         }
       }
     }
     return bestMp4 ?? bestWebm;
   }
+
+  /// Builds the instance-proxied audio URL (`latest_version` with
+  /// `local=true`): avoids googlevideo IP-binding/expiry (direct URLs
+  /// 403 from devices whose egress IP differs from the resolver's).
+  static String proxiedAudioUrl({
+    required String instanceBase,
+    required String videoId,
+    required int itag,
+  }) =>
+      '$instanceBase/latest_version?id=${Uri.encodeComponent(videoId)}'
+      '&itag=$itag&local=true';
 
   Future<dynamic> _getJson(String path, http.Client client) async {
     Object? lastError;
@@ -417,7 +433,10 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
     return out;
   }
 
-  /// Resolves a fresh direct audio URL for [videoId] (playback/download).
+  /// Resolves a fresh playable/downloadable audio URL for [videoId].
+  /// Prefers the instance-proxied stream (stable across client IPs and
+  /// avoids expiring googlevideo URLs); falls back to the direct URL
+  /// only when no itag is available.
   Future<({String url, String format})?> resolveAudio(
     String videoId,
     http.Client client,
@@ -429,7 +448,12 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
       );
       final picked = pickBestAudio(decoded);
       if (picked == null) return null;
-      return (url: picked.url, format: picked.format);
+      final proxied = proxiedAudioUrl(
+        instanceBase: instanceBases.first,
+        videoId: videoId,
+        itag: picked.itag,
+      );
+      return (url: proxied, format: picked.format);
     } catch (e) {
       debugPrint('[EchoDiscover] YouTube resolveAudio failed: $e');
       return null;

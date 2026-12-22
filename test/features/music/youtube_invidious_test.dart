@@ -61,29 +61,40 @@ void main() {
     test('pickBestAudio prefers highest AAC/mp4, falls back to opus', () {
       final picked = YouTubeInvidiousProvider.pickBestAudio({
         'adaptiveFormats': [
-          {'type': 'audio/webm; codecs="opus"', 'bitrate': 154000, 'url': 'https://x/opus.webm'},
-          {'type': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 130000, 'url': 'https://x/aac.m4a'},
-          {'type': 'audio/mp4; codecs="mp4a.40.5"', 'bitrate': 50000, 'url': 'https://x/low.m4a'},
-          {'type': 'video/mp4; codecs="avc1"', 'bitrate': 900000, 'url': 'https://x/v.mp4'},
+          {'type': 'audio/webm; codecs="opus"', 'bitrate': 154000, 'url': 'https://x/opus.webm', 'itag': 251},
+          {'type': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 130000, 'url': 'https://x/aac.m4a', 'itag': 140},
+          {'type': 'audio/mp4; codecs="mp4a.40.5"', 'bitrate': 50000, 'url': 'https://x/low.m4a', 'itag': 139},
+          {'type': 'video/mp4; codecs="avc1"', 'bitrate': 900000, 'url': 'https://x/v.mp4', 'itag': 134},
         ],
       });
       expect(picked?.url, 'https://x/aac.m4a');
-      expect(picked?.format, 'mp4');
+      expect(picked?.format, 'm4a');
+      expect(picked?.itag, 140);
 
       final opusOnly = YouTubeInvidiousProvider.pickBestAudio({
         'adaptiveFormats': [
-          {'type': 'audio/webm; codecs="opus"', 'bitrate': 70000, 'url': 'https://x/o.webm'},
+          {'type': 'audio/webm; codecs="opus"', 'bitrate': 70000, 'url': 'https://x/o.webm', 'itag': 249},
         ],
       });
       // Invidious returns bitrate as a string on some instances.
       final stringBitrate = YouTubeInvidiousProvider.pickBestAudio({
         'adaptiveFormats': [
-          {'type': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': '130666', 'url': 'https://x/s.m4a'},
+          {'type': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': '130666', 'url': 'https://x/s.m4a', 'itag': '140'},
         ],
       });
       expect(stringBitrate?.bitrate, 130666);
       expect(opusOnly?.format, 'opus');
       expect(YouTubeInvidiousProvider.pickBestAudio({'adaptiveFormats': []}), isNull);
+    });
+
+    test('proxiedAudioUrl targets the instance latest_version with local=true', () {
+      final url = YouTubeInvidiousProvider.proxiedAudioUrl(
+        instanceBase: 'https://yt.example',
+        videoId: 'VID1',
+        itag: 140,
+      );
+      expect(url,
+          'https://yt.example/latest_version?id=VID1&itag=140&local=true');
     });
   });
 
@@ -108,12 +119,12 @@ void main() {
       expect(playlists.single.tracks.single.id, 'yt-song9');
     });
 
-    test('resolveAudio extracts the winning stream URL', () async {
+    test('resolveAudio returns the instance-proxied stream URL', () async {
       final client = MockClient((req) async {
         return http.Response(
           jsonEncode({
             'adaptiveFormats': [
-              {'type': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 128000, 'url': 'https://cdn.example/a.m4a'},
+              {'type': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 128000, 'itag': 140, 'url': 'https://cdn.example/a.m4a'},
             ],
           }),
           200,
@@ -121,8 +132,8 @@ void main() {
       });
       const provider = YouTubeInvidiousProvider();
       final resolved = await provider.resolveAudio('abc123', client);
-      expect(resolved?.url, 'https://cdn.example/a.m4a');
-      expect(resolved?.format, 'mp4');
+      expect(resolved?.url, contains('/latest_version?id=abc123&itag=140&local=true'));
+      expect(resolved?.format, 'm4a');
     });
   });
 

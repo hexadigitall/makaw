@@ -514,6 +514,7 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
     }
     var effectiveUrl = track.downloadUrl!;
     var effectiveFormat = track.sourceFormat;
+    var ephemeral = false;
     if (effectiveUrl.startsWith('yt-resolve:')) {
       final videoId = effectiveUrl.substring('yt-resolve:'.length);
       final resolved =
@@ -523,6 +524,7 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
       }
       effectiveUrl = resolved.url;
       effectiveFormat = resolved.format;
+      ephemeral = true;
     }
     final stem = sanitizeEntryStem('${track.artist} - ${track.title}');
     final safeStem = stem.isEmpty ? 'track' : stem;
@@ -551,6 +553,13 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
     try {
       final part = File(partPath);
       var offset = part.existsSync() ? await part.length() : 0;
+      // Ephemeral proxy streams may not honour Range — restart cleanly.
+      if (ephemeral && offset > 0) {
+        try {
+          await part.delete();
+        } catch (_) {}
+        offset = 0;
+      }
       if (offset == 0) track.bytesDone = 0;
       final uri = Uri.parse(effectiveUrl);
       final headers = <String, String>{};
