@@ -279,6 +279,29 @@ class AudioTagEditorService {
     return out.toBytes();
   }
 
+  /// APIC frame (front cover, latin-1 description) for embedded artwork.
+  static Uint8List _encodeApicFrame(List<int> imageBytes, String path) {
+    final mime =
+        path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+    final payload = BytesBuilder(copy: false)
+      ..addByte(0x00) // text encoding: latin-1
+      ..add(ascii.encode(mime))
+      ..addByte(0x00) // MIME terminator
+      ..addByte(0x03) // picture type: cover (front)
+      ..addByte(0x00) // empty description terminator (latin-1)
+      ..add(imageBytes);
+    final body = payload.toBytes();
+    final header = Uint8List.fromList([
+      ...ascii.encode('APIC'),
+      (body.length >> 24) & 0xFF,
+      (body.length >> 16) & 0xFF,
+      (body.length >> 8) & 0xFF,
+      body.length & 0xFF,
+      0x00, 0x00, // frame flags
+    ]);
+    return Uint8List.fromList([...header, ...body]);
+  }
+
   /// Builds an ID3v2.3 header+frames byte array from [tags].
   static Uint8List buildId3v23TagBytes(AudioTagMetadata tags) {
     final frames = BytesBuilder(copy: false);
@@ -299,6 +322,15 @@ class AudioTagEditorService {
     }
     if (tags.trackNumber != null && tags.trackNumber!.trim().isNotEmpty) {
       frames.add(_encodeTextFrame('TRCK', tags.trackNumber!.trim()));
+    }
+    final coverPath = tags.coverPath;
+    if (coverPath != null && coverPath.trim().isNotEmpty) {
+      try {
+        final cover = File(coverPath).readAsBytesSync();
+        if (cover.isNotEmpty) {
+          frames.add(_encodeApicFrame(cover, coverPath));
+        }
+      } catch (_) {}
     }
     final frameBytes = frames.toBytes();
     final header = Uint8List.fromList([

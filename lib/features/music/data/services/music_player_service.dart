@@ -973,7 +973,12 @@ class MusicPlayerService extends ChangeNotifier {
     _duration = Duration(milliseconds: song.duration);
     _position = Duration.zero;
     player.setVolume(1.0);
-    player.setAudioSource(AudioSource.file(song.filePath));
+    player.setAudioSource(
+      song.filePath.startsWith('http://') ||
+              song.filePath.startsWith('https://')
+          ? AudioSource.uri(Uri.parse(song.filePath))
+          : AudioSource.file(song.filePath),
+    );
     _isPlaying = true;
     player.play();
     notifyNowPlaying();
@@ -1287,6 +1292,21 @@ class MusicPlayerService extends ChangeNotifier {
       _sleepTimer = null;
       beginFade(fadeDuration);
     });
+  }
+
+  /// Creates (or merges into) a named playlist with [songIds]; used by
+  /// Echo Discover downloads to register freshly saved tracks.
+  void createPlaylistWithSongs(String name, List<int> songIds) {
+    final existing = _playlists.where((p) => p.name == name).firstOrNull;
+    if (existing != null) {
+      for (final id in songIds) {
+        if (!existing.songIds.contains(id)) existing.songIds.add(id);
+      }
+    } else {
+      _playlists.add(Playlist(name: name, songIds: List<int>.from(songIds)));
+    }
+    _savePlaylists();
+    notifyListeners();
   }
 
   void addToPlaylist(String name, int songId) {

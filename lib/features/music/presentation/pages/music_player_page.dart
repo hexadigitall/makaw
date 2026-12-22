@@ -16,6 +16,9 @@ import '../../application/music_smart_mixes.dart';
 import '../../../documents/data/services/file_action_service.dart';
 import '../../../documents/data/services/makaw_trash_service.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
+import '../../data/services/echo_discover/echo_discover_service.dart';
+import 'echo_discover_view.dart';
+import 'echo_downloads_view.dart';
 import '../../../../app/providers/service_providers.dart';
 import '../../../../core/services/batch_share_service.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
@@ -58,6 +61,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
   final TextEditingController _searchCtrl = TextEditingController();
   final Set<int> _selectedIds = {};
   bool _selectMode = false;
+  String _echoSubMode = 'library';
+  late final EchoDiscoverService _discover =
+      EchoDiscoverService(music: _service);
 
   void _enterSelectMode() => setState(() {
     _selectMode = true;
@@ -474,12 +480,61 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   : Column(
                       children: [
                         _buildHeader(),
-                        Expanded(child: _buildTabs()),
+                        _buildEchoSubModeBar(),
+                        Expanded(
+                          child: _echoSubMode == 'discover'
+                              ? EchoDiscoverView(
+                                  discover: _discover,
+                                  music: _service,
+                                  onOpenDownloads: () => setState(
+                                      () => _echoSubMode = 'downloads'),
+                                )
+                              : _echoSubMode == 'downloads'
+                                  ? EchoDownloadsView(
+                                      manager: _discover.manager,
+                                      music: _service,
+                                    )
+                                  : _buildTabs(),
+                        ),
                         if (_service.hasQueue || _service.currentSong != null) _buildMiniPlayer(),
                         _buildFooter(),
                       ],
                     ),
             ),
+    );
+  }
+
+  Widget _buildEchoSubModeBar() {
+    Widget pill(String key, String label, IconData icon) {
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: ChoiceChip(
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15),
+              const SizedBox(width: 5),
+              Text(label),
+            ],
+          ),
+          selected: _echoSubMode == key,
+          onSelected: (_) => setState(() => _echoSubMode = key),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            pill('library', 'Library', Icons.library_music_rounded),
+            pill('discover', 'Discover & Charts', Icons.explore_rounded),
+            pill('downloads', 'Downloads', Icons.download_rounded),
+          ],
+        ),
+      ),
     );
   }
 

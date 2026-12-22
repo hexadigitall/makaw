@@ -1,0 +1,219 @@
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../music_player_service.dart' show MusicPlayerService;
+import 'echo_catalog.dart';
+import 'echo_library_resolver.dart';
+import 'echo_playlist_download_manager.dart';
+import 'echo_providers.dart';
+
+class _CacheEntry {
+  final DateTime at;
+  final List<EchoCuratedPlaylist> playlists;
+  const _CacheEntry(this.at, this.playlists);
+}
+
+/// Facade over the six catalog providers: 6-hour chart cache per region,
+/// offline mode, library resolution, and playlist downloads. Mirrors the
+/// Windows `EchoDiscoverService` contract (docs §8.5).
+class EchoDiscoverService {
+  EchoDiscoverService({
+    MusicPlayerService? music,
+    http.Client? client,
+    List<EchoCatalogProvider>? providers,
+    DateTime Function()? clock,
+    Future<EchoSelfHostedConfig> Function()? selfHostedLoader,
+    EchoPlaylistDownloadManager? manager,
+    FlutterSecureStorage? secureStorage,
+  })  : _music = music,
+        _client = client,
+        _clock = clock ?? DateTime.now,
+        _secureStorage = secureStorage ?? const FlutterSecureStorage(),
+        _manager = manager {
+    _providers = providers ??
+        [
+          const DeezerChartCatalogProvider(),
+          const AppleRssChartProvider(),
+          const AudiusDownloadableProvider(),
+          const InternetArchiveAudioProvider(),
+          CustomAndSelfHostedProvider(
+              configLoader: selfHostedLoader ?? _defaultSelfHostedConfig),
+          const BuiltInOfflineCuratedCatalog(),
+        ];
+  }
+
+  static const Duration cacheTtl = Duration(hours: 6);
+  static const String cachePrefsKey = 'echo_discover_cache_v1';
+  static const String offlineModeKey = 'echo_offline_mode';
+  static const String customJsonUrlKey = 'echo_custom_json_url';
+
+  final MusicPlayerService? _music;
+  final http.Client? _client;
+  final DateTime Function() _clock;
+  final FlutterSecureStorage _secureStorage;
+  late final List<EchoCatalogProvider> _providers;
+  EchoPlaylistDownloadManager? _manager;
+
+  bool _offlineMode = false;
+  bool _offlineLoaded = false;
+
+  MusicPlayerService? get musicService => _music;
+
+  EchoPlaylistDownloadManager get manager =>
+      _manager ??= EchoPlaylistDownloadManager(
+        onPlaylistReady: _registerDownloadedPlaylist,
+      );
+
+  bool get offlineMode => _offlineMode;
+
+  Future<void> _ensureOfflineLoaded() async {
+    if (_offlineLoaded) return;
+    _offlineLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _offlineMode = prefs.getBool(offlineModeKey) ?? false;
+    } catch (_) {}
+  }
+
+  Future<void> setOfflineMode(bool value) async {
+    _offlineMode = value;
+    _offlineLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(offlineModeKey, value);
+    } catch (_) {}
+  }
+
+  Future<List<EchoCuratedPlaylist>> fetchCharts(
+    String region, {
+    bool forceRefresh = false,
+  }) async {
+    await _ensureOfflineLoaded();
+    final cache = await _readCache(region);
+    final fresh =
+        cache != null && _clock().difference(cache.at) < cacheTtl;
+    if (!forceRefresh && (fresh || _offlineMode)) {
+      if (cache != null) return _resolve(cache.playlists);
+      if (_offlineMode) return const [];
+    }
+    try {
+      final fetched = await _fetchAll(region);
+      await _writeCache(region, fetched);
+      return _resolve(fetched);
+    } catch (_) {
+      if (cache != null) return _resolve(cache.playlists);
+      return const [];
+    }
+  }
+
+  Future<List<EchoCuratedPlaylist>> _fetchAll(String region) async {
+    final ownsClient = _client == null;
+    final client = _client ?? http.Client();
+    try {
+      final results = await Future.wait([
+        for (final provider in _providers)
+          provider
+              .fetchPlaylists(region: region, client: client)
+              .catchError((Object _) => <EchoCuratedPlaylist>[]),
+      ]);
+      return [for (final list in results) ...list];
+    } finally {
+      if (ownsClient) client.close();
+    }
+  }
+
+  List<EchoCuratedPlaylist> _resolve(List<EchoCuratedPlaylist> playlists) {
+    final songs = _music?.allSongs ?? const [];
+    return EchoLibraryResolver.resolvePlaylists(playlists, songs);
+  }
+
+  Future<EchoPlaylistJob> downloadPlaylist(EchoCuratedPlaylist playlist) =>
+      manager.enqueuePlaylist(playlist);
+
+  Future<void> _registerDownloadedPlaylist(
+    String folderPath,
+    String title,
+    List<String> downloadedPaths,
+  ) async {
+    final music = _music;
+    if (music == null || downloadedPaths.isEmpty) return;
+    try {
+      await music.scanAllSongs(force: true);
+      final ids = <int>[];
+      for (final path in downloadedPaths) {
+        final song = music.allSongs
+            .where((s) => s.filePath == path)
+            .firstOrNull;
+        if (song != null) ids.add(song.id);
+      }
+      if (ids.isNotEmpty) music.createPlaylistWithSongs(title, ids);
+    } catch (_) {}
+  }
+
+  Future<EchoSelfHostedConfig> _defaultSelfHostedConfig() async {
+    String? base;
+    String? user;
+    String? pass;
+    String custom = '';
+    try {
+      base = await _secureStorage.read(key: 'echo_subsonic_base');
+      user = await _secureStorage.read(key: 'echo_subsonic_user');
+      pass = await _secureStorage.read(key: 'echo_subsonic_pass');
+    } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      custom = prefs.getString(customJsonUrlKey) ?? '';
+    } catch (_) {}
+    return EchoSelfHostedConfig(
+      baseUrl: base ?? '',
+      username: user ?? '',
+      password: pass ?? '',
+      customJsonUrl: custom,
+    );
+  }
+
+  Future<_CacheEntry?> _readCache(String region) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(cachePrefsKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      final entry = decoded[region];
+      if (entry is! Map<String, dynamic>) return null;
+      final atMs = (entry['atMs'] as num?)?.toInt();
+      final lists = entry['playlists'];
+      if (atMs == null || lists is! List) return null;
+      return _CacheEntry(
+        DateTime.fromMillisecondsSinceEpoch(atMs),
+        lists
+            .whereType<Map<String, dynamic>>()
+            .map(EchoCuratedPlaylist.fromJson)
+            .toList(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeCache(
+    String region,
+    List<EchoCuratedPlaylist> playlists,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(cachePrefsKey);
+      final root = (raw != null && raw.isNotEmpty)
+          ? (jsonDecode(raw) as Map<String, dynamic>? ?? {})
+          : <String, dynamic>{};
+      root[region] = {
+        'atMs': _clock().millisecondsSinceEpoch,
+        'playlists': playlists.map((p) => p.toJson()).toList(),
+      };
+      await prefs.setString(cachePrefsKey, jsonEncode(root));
+    } catch (_) {}
+  }
+}
