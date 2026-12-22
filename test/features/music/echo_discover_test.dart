@@ -75,6 +75,27 @@ EchoCuratedPlaylist _playlist(String id, List<EchoCatalogTrack> tracks) =>
       tracks: tracks,
     );
 
+/// Enqueue completes without file IO so widget tests can exercise the
+/// sheet → sub-mode switch flow under fake async.
+class _InstantManager extends EchoPlaylistDownloadManager {
+  _InstantManager()
+      : super(
+          journalDirOverride: Directory.systemTemp,
+          targetRootOverride: Directory.systemTemp,
+        );
+
+  @override
+  Future<EchoPlaylistJob> enqueuePlaylist(EchoCuratedPlaylist playlist) async {
+    return EchoPlaylistJob(
+      id: 'instant-${playlist.id}',
+      title: playlist.title,
+      folderPath: Directory.systemTemp.path,
+      createdAtMs: 0,
+      tracks: const [],
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -492,6 +513,48 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Free MP3'), findsWidgets);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'Download Playlist in sheet does not crash when view is disposed on sub-mode switch',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final manager = _InstantManager();
+      final fake = _FakeProvider([
+        _playlist('wp', [_track('crash1'), _track('crash2')]),
+      ]);
+      final discover = EchoDiscoverService(
+        providers: [fake],
+        manager: manager,
+        music: MusicPlayerService()..debugSkipAudioPlayerPlayback = true,
+      );
+      var showDiscover = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (ctx, setState) => showDiscover
+                  ? EchoDiscoverView(
+                      discover: discover,
+                      music: MusicPlayerService()
+                        ..debugSkipAudioPlayerPlayback = true,
+                      onOpenDownloads: () => setState(() => showDiscover = false),
+                    )
+                  : const Center(child: Text('Downloads placeholder')),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chart wp'));
+      await tester.pumpAndSettle();
+      // Tap the big CTA (pops sheet, switches sub-mode disposing the view).
+      await tester.tap(find.textContaining('Download Playlist (MP3)'));
+      // Mid-pop frame while the view is already disposed (the crash).
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Downloads placeholder'), findsOneWidget);
     });
 
     testWidgets('Downloads view shows empty state', (tester) async {

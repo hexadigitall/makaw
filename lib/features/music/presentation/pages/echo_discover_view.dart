@@ -306,20 +306,22 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
     );
   }
 
-  Widget _artFallback() => Container(
-        color: _c.surfaceHigh,
-        child: Icon(Icons.music_note_rounded, color: _c.textMuted),
-      );
+  Widget _artFallback([MakawColors? colors]) {
+    final c = colors ?? _c;
+    return Container(
+      color: c.surfaceHigh,
+      child: Icon(Icons.music_note_rounded, color: c.textMuted),
+    );
+  }
 
-  Future<void> _playPreview(EchoCatalogTrack track) async {
+  Future<void> _playPreview(EchoCatalogTrack track, BuildContext rootCtx) async {
     var url = track.previewUrl;
     if (track.id.startsWith('yt-')) {
       final resolved =
           await widget.discover.resolveYouTubeAudio(track.id.substring(3));
-      if (!mounted) return;
       url = resolved?.url;
       if (url == null || url.isEmpty) {
-        MakawToast.error(context, 'Could not load this stream right now');
+        MakawToast.error(rootCtx, 'Could not load this stream right now');
         return;
       }
     }
@@ -343,7 +345,11 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
     if (local != null) widget.music.playSongInfo(local);
   }
 
-  Future<void> _downloadTrack(EchoCatalogTrack track) async {
+  Future<void> _downloadTrack(
+    EchoCatalogTrack track, {
+    required BuildContext toastCtx,
+    bool openDownloads = true,
+  }) async {
     final single = EchoCuratedPlaylist(
       id: 'single-${track.id}',
       title: track.title,
@@ -356,15 +362,21 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
       tracks: [track],
     );
     await widget.discover.downloadPlaylist(single);
-    if (!mounted) return;
-    MakawToast.success(context, 'Added to downloads');
-    widget.onOpenDownloads?.call();
+    MakawToast.success(toastCtx, 'Added to downloads');
+    if (openDownloads) widget.onOpenDownloads?.call();
   }
 
   void _showPlaylistSheet(EchoCuratedPlaylist playlist) {
+    // Capture everything the sheet needs before showing: tapping
+    // Download switches Echo to the Downloads sub-mode, which disposes
+    // this State while the sheet is still animating out. Using the
+    // page's `context`/`_c` from inside the sheet builder then throws
+    // ("Null check operator used on a null value") and white-screens.
+    final c = _c;
+    final rootCtx = Navigator.of(context, rootNavigator: true).context;
     showModalBottomSheet(
       context: context,
-      backgroundColor: _c.surface,
+      backgroundColor: c.surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
@@ -372,7 +384,7 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.82),
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.82),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -389,18 +401,18 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  color: _c.textPrimary,
+                                  color: c.textPrimary,
                                   fontSize: 16,
                                   fontWeight: FontWeight.w800)),
                           Text(
                               '${playlist.sourceBadge} · ${playlist.trackCountBadge}',
                               style: TextStyle(
-                                  color: _c.textMuted, fontSize: 12)),
+                                  color: c.textMuted, fontSize: 12)),
                         ],
                       ),
                     ),
                     IconButton(
-                      icon: Icon(Icons.close_rounded, color: _c.textMuted),
+                      icon: Icon(Icons.close_rounded, color: c.textMuted),
                       onPressed: () => Navigator.of(ctx).pop(),
                     ),
                   ],
@@ -414,8 +426,7 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
                       : () async {
                           Navigator.of(ctx).pop();
                           await widget.discover.downloadPlaylist(playlist);
-                          if (!mounted) return;
-                          MakawToast.success(context,
+                          MakawToast.success(rootCtx,
                               'Downloading ${playlist.downloadableCount} tracks');
                           widget.onOpenDownloads?.call();
                         },
@@ -429,7 +440,8 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
                 child: ListView.builder(
                   shrinkWrap: true,
                   itemCount: playlist.tracks.length,
-                  itemBuilder: (_, i) => _trackRow(playlist.tracks[i]),
+                  itemBuilder: (_, i) => _trackRow(
+                      playlist.tracks[i], c, ctx, rootCtx),
                 ),
               ),
             ],
@@ -439,7 +451,12 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
     );
   }
 
-  Widget _trackRow(EchoCatalogTrack track) {
+  Widget _trackRow(
+    EchoCatalogTrack track,
+    MakawColors c,
+    BuildContext sheetCtx,
+    BuildContext rootCtx,
+  ) {
     final inLibrary = track.isInLocalLibrary;
     return ListTile(
       leading: ClipRRect(
@@ -451,23 +468,23 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
               ? Image.network(
                   track.coverArtUrl!,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => _artFallback(),
+                  errorBuilder: (_, __, ___) => _artFallback(c),
                 )
-              : _artFallback(),
+              : _artFallback(c),
         ),
       ),
       title: Text(track.title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-              color: _c.textPrimary,
+              color: c.textPrimary,
               fontSize: 13.5,
               fontWeight: FontWeight.w600)),
       subtitle: Text(
           '${track.artist}${track.durationSeconds > 0 ? ' · ${track.durationLabel}' : ''} · ${track.availabilityBadge}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: _c.textMuted, fontSize: 11.5)),
+          style: TextStyle(color: c.textMuted, fontSize: 11.5)),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -475,22 +492,25 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
             IconButton(
               icon: const Icon(Icons.play_circle_outline_rounded),
               tooltip: 'Preview',
-              color: _c.accentIndigo,
-              onPressed: () => _playPreview(track),
+              color: c.accentIndigo,
+              onPressed: () => _playPreview(track, rootCtx),
             ),
           if (inLibrary)
             IconButton(
               icon: const Icon(Icons.library_music_rounded),
               tooltip: 'Play from library',
-              color: _c.accentIndigo,
+              color: c.accentIndigo,
               onPressed: () => _playLocal(track),
             )
           else if (track.canDownloadMp3)
             IconButton(
               icon: const Icon(Icons.download_rounded),
               tooltip: 'Download MP3',
-              color: _c.accentIndigo,
-              onPressed: () => _downloadTrack(track),
+              color: c.accentIndigo,
+              onPressed: () {
+                Navigator.of(sheetCtx).pop();
+                _downloadTrack(track, toastCtx: rootCtx);
+              },
             ),
         ],
       ),
