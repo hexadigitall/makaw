@@ -26,6 +26,11 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
     'https://yt.chocolatemoo53.com',
   ];
 
+  static int _intOf(dynamic v) {
+    if (v is num) return v.toInt();
+    return int.tryParse(v?.toString() ?? '') ?? 0;
+  }
+
   static String _videoIdOf(Map<String, dynamic> item) {
     final direct = item['videoId']?.toString().trim() ?? '';
     if (direct.isNotEmpty) return direct;
@@ -40,7 +45,7 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
       Map<String, dynamic>? best;
       var bestWidth = -1;
       for (final t in thumbs.whereType<Map<String, dynamic>>()) {
-        final w = (t['width'] as num?)?.toInt() ?? 0;
+        final w = _intOf(t['width']);
         if (w >= bestWidth) {
           bestWidth = w;
           best = t;
@@ -63,7 +68,7 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
     if (videoId.isEmpty) return null;
     final title = item['title']?.toString().trim() ?? '';
     if (title.isEmpty) return null;
-    final lengthSeconds = (item['lengthSeconds'] as num?)?.toInt() ?? 0;
+    final lengthSeconds = _intOf(item['lengthSeconds']);
     return EchoCatalogTrack(
       id: 'yt-$videoId',
       title: title,
@@ -120,9 +125,7 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
       if (!type.startsWith('audio/')) continue;
       final url = raw['url']?.toString() ?? '';
       if (url.isEmpty) continue;
-      final bitrate = (raw['bitrate'] as num?)?.toInt() ??
-          int.tryParse(raw['bitrate']?.toString() ?? '') ??
-          0;
+      final bitrate = _intOf(raw['bitrate']);
       if (type.startsWith('audio/mp4')) {
         if (bestMp4 == null || bitrate > bestMp4.bitrate) {
           bestMp4 = (url: url, format: 'mp4', bitrate: bitrate);

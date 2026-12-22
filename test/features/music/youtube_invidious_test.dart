@@ -75,6 +75,13 @@ void main() {
           {'type': 'audio/webm; codecs="opus"', 'bitrate': 70000, 'url': 'https://x/o.webm'},
         ],
       });
+      // Invidious returns bitrate as a string on some instances.
+      final stringBitrate = YouTubeInvidiousProvider.pickBestAudio({
+        'adaptiveFormats': [
+          {'type': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': '130666', 'url': 'https://x/s.m4a'},
+        ],
+      });
+      expect(stringBitrate?.bitrate, 130666);
       expect(opusOnly?.format, 'opus');
       expect(YouTubeInvidiousProvider.pickBestAudio({'adaptiveFormats': []}), isNull);
     });
