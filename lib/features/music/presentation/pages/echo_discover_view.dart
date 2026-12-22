@@ -313,8 +313,18 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
         child: Icon(Icons.music_note_rounded, color: _c.textMuted),
       );
 
-  void _playPreview(EchoCatalogTrack track) {
-    final url = track.previewUrl;
+  Future<void> _playPreview(EchoCatalogTrack track) async {
+    var url = track.previewUrl;
+    if (track.id.startsWith('yt-')) {
+      final resolved =
+          await widget.discover.resolveYouTubeAudio(track.id.substring(3));
+      if (!mounted) return;
+      url = resolved?.url;
+      if (url == null || url.isEmpty) {
+        MakawToast.error(context, 'Could not load this stream right now');
+        return;
+      }
+    }
     if (url == null || url.isEmpty) return;
     widget.music.playSongInfo(SongInfo(
       id: track.id.hashCode.abs(),

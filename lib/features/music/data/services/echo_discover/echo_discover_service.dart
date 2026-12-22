@@ -10,6 +10,7 @@ import 'echo_catalog.dart';
 import 'echo_library_resolver.dart';
 import 'echo_playlist_download_manager.dart';
 import 'echo_providers.dart';
+import 'youtube_invidious_provider.dart';
 
 class _CacheEntry {
   final DateTime at;
@@ -36,7 +37,10 @@ class EchoDiscoverService {
         _manager = manager {
     _providers = providers ??
         [
-          // Full-track sources first: your library, Audius (full streams),
+          // TEMPORARY (owner-directed QA, remove before store): YouTube
+          // trending/search first for real-world repertoire variety.
+          const YouTubeInvidiousProvider(),
+          // Full-track sources next: your library, Audius (full streams),
           // Internet Archive (direct downloads). Preview charts follow.
           BuiltInOfflineCuratedCatalog(
               localChartsLoader: _localChartsLoader),
@@ -50,9 +54,8 @@ class EchoDiscoverService {
   }
 
   static const Duration cacheTtl = Duration(hours: 6);
-  // v3: full-track re-scope (provider order + genre sections) — v2
-  // payloads intentionally discarded.
-  static const String cachePrefsKey = 'echo_discover_cache_v3';
+  // v4: temporary YouTube provider added first — v3 payloads discarded.
+  static const String cachePrefsKey = 'echo_discover_cache_v4';
   static const String offlineModeKey = 'echo_offline_mode';
   static const String customJsonUrlKey = 'echo_custom_json_url';
 
@@ -71,7 +74,22 @@ class EchoDiscoverService {
   EchoPlaylistDownloadManager get manager =>
       _manager ??= EchoPlaylistDownloadManager(
         onPlaylistReady: _registerDownloadedPlaylist,
+        onResolveStream: resolveYouTubeAudio,
       );
+
+  /// Resolves a fresh direct audio URL for a YouTube [videoId]
+  /// (playback + download; URLs expire within hours).
+  Future<({String url, String format})?> resolveYouTubeAudio(
+      String videoId) async {
+    final ownsClient = _client == null;
+    final client = _client ?? http.Client();
+    try {
+      return await const YouTubeInvidiousProvider()
+          .resolveAudio(videoId, client);
+    } finally {
+      if (ownsClient) client.close();
+    }
+  }
 
   bool get offlineMode => _offlineMode;
 
@@ -173,6 +191,12 @@ class EchoDiscoverService {
     final tracks = <EchoCatalogTrack>[];
     try {
       try {
+        tracks.addAll(await const YouTubeInvidiousProvider()
+            .searchVideos(q, client, region: 'Search'));
+      } catch (e) {
+        debugPrint('[EchoDiscover] search YouTube failed: $e');
+      }
+      try {
         final res = await client.get(
           Uri.parse('https://api.deezer.com/search')
               .replace(queryParameters: {'q': q, 'limit': '25'}),
@@ -217,7 +241,7 @@ class EchoDiscoverService {
     final playlist = EchoCuratedPlaylist(
       id: 'search-$q',
       title: 'Results for "$q"',
-      subtitle: '${tracks.length} tracks · Deezer, Audius & Apple',
+      subtitle: '${tracks.length} tracks · YouTube, Deezer, Audius & Apple',
       category: 'Search',
       region: 'Search',
       sourceName: 'Discover Search',
@@ -258,6 +282,12 @@ class EchoDiscoverService {
 
     try {
       try {
+        addAll(await const YouTubeInvidiousProvider()
+            .fetchGenreTracks(label, client));
+      } catch (e) {
+        debugPrint('[EchoDiscover] genre YouTube failed: $e');
+      }
+      try {
         if (genreTaxonomy.contains(label)) {
           final pl = await const AudiusDownloadableProvider()
               .fetchGenre(label, client, region: 'Genre');
@@ -294,10 +324,10 @@ class EchoDiscoverService {
       id: 'genre-$label',
       title: label,
       subtitle:
-          '${tracks.length} full tracks · Audius & Internet Archive',
+          '${tracks.length} full tracks · YouTube, Audius & IA',
       category: 'Genre',
       region: 'Genre',
-      sourceName: 'Audius + Internet Archive',
+      sourceName: 'YouTube + Audius + Internet Archive',
       supportsFullMp3: tracks.any((t) => t.canDownloadMp3),
       tracks: tracks,
     );

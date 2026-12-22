@@ -202,6 +202,11 @@ typedef EchoPlaylistReadyCallback = Future<void> Function(
   List<String> downloadedPaths,
 );
 
+/// Resolves a fresh direct stream URL for ephemeral-source tracks
+/// (YouTube googlevideo URLs expire; see `yt-resolve:` sentinels).
+typedef EchoStreamResolver = Future<({String url, String format})?>
+    Function(String videoId);
+
 class _PauseSignal implements Exception {}
 
 /// Bounded (2-worker) offline MP3 playlist downloader with a persistent
@@ -215,12 +220,14 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
     Directory? journalDirOverride,
     Directory? targetRootOverride,
     this.onPlaylistReady,
+    this.onResolveStream,
     this.transcodeBitrateKbps = 192,
   })  : _clientFactory = clientFactory ?? http.Client.new,
         _journalDirOverride = journalDirOverride,
         _targetRootOverride = targetRootOverride;
 
   final EchoPlaylistReadyCallback? onPlaylistReady;
+  final EchoStreamResolver? onResolveStream;
   final int transcodeBitrateKbps;
   final http.Client Function() _clientFactory;
   final Directory? _journalDirOverride;
@@ -474,6 +481,9 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
 
   Future<void> _runTrack(EchoPlaylistJob job, EchoTrackJob track) async {
     final key = _key(job, track);
+    // Flip synchronously before any await (resolver/download) so the
+    // pump can never pick the same track twice concurrently.
+    track.status = EchoTrackJobStatus.downloading;
     try {
       await _downloadTrack(job, track, key);
     } on _PauseSignal {
@@ -502,11 +512,23 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
     if (track.downloadUrl == null || track.downloadUrl!.isEmpty) {
       throw StateError('No download URL for this track.');
     }
+    var effectiveUrl = track.downloadUrl!;
+    var effectiveFormat = track.sourceFormat;
+    if (effectiveUrl.startsWith('yt-resolve:')) {
+      final videoId = effectiveUrl.substring('yt-resolve:'.length);
+      final resolved =
+          onResolveStream == null ? null : await onResolveStream!(videoId);
+      if (resolved == null || resolved.url.isEmpty) {
+        throw StateError('Could not resolve a fresh stream URL.');
+      }
+      effectiveUrl = resolved.url;
+      effectiveFormat = resolved.format;
+    }
     final stem = sanitizeEntryStem('${track.artist} - ${track.title}');
     final safeStem = stem.isEmpty ? 'track' : stem;
-    final sourceExt = track.sourceFormat.toLowerCase().startsWith('.')
-        ? track.sourceFormat.toLowerCase()
-        : '.${track.sourceFormat.toLowerCase()}';
+    final sourceExt = effectiveFormat.toLowerCase().startsWith('.')
+        ? effectiveFormat.toLowerCase()
+        : '.${effectiveFormat.toLowerCase()}';
     var finalPath = p.join(job.folderPath, '$safeStem$sourceExt');
     if (FileExclusionFilter.shouldExclude(finalPath)) {
       throw StateError('That filename is blocked by Makaw safety filters.');
@@ -530,7 +552,7 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
       final part = File(partPath);
       var offset = part.existsSync() ? await part.length() : 0;
       if (offset == 0) track.bytesDone = 0;
-      final uri = Uri.parse(track.downloadUrl!);
+      final uri = Uri.parse(effectiveUrl);
       final headers = <String, String>{};
       if (offset > 0) {
         headers['Range'] = 'bytes=$offset-';
