@@ -147,7 +147,7 @@ void main() {
           url,
           explicitUserName: explicitUserName,
         );
-        for (var i = 0; i < 80; i++) {
+        for (var i = 0; i < 320; i++) {
           if (item.state == DownloadState.completed ||
               item.state == DownloadState.failed) {
             return item;
