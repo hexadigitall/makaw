@@ -62,6 +62,7 @@ dependencies:
   xml: ^7.0.1
   image: ^4.9.2
   google_mlkit_text_recognition: ^1.0.3
+  pdf: ^3.14.0
 msix_config:
   display_name: Makaw
   publisher_display_name: Hexadigitall

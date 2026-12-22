@@ -15,6 +15,7 @@ import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../media/application/media_freshness_tracker.dart';
+import '../../../pdf/data/pdf_searchable_service.dart';
 import '../../../pdf/presentation/pages/pdf_organizer_page.dart';
 import '../../../viewer/presentation/pages/sheet_editor_page.dart';
 import '../../data/services/archive_service.dart';
@@ -671,6 +672,69 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       await _service.scanAllDocuments();
     } catch (e) {
       if (mounted) MakawToast.error(context, 'Export failed: $e');
+    }
+  }
+
+  Future<void> _makePdfSearchable(DocumentFileInfo doc) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _c.popupBg,
+        title: Text('Make searchable?',
+            style: TextStyle(color: _c.textPrimary, fontSize: 16)),
+        content: Text(
+          'Makaw will OCR every page (up to 100) and save a searchable copy beside the original. This can take a while for long PDFs.',
+          style: TextStyle(color: _c.textMuted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Make searchable'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final progress = ValueNotifier<double?>(null);
+    var dialogContext = context;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        dialogContext = ctx;
+        return AlertDialog(
+          backgroundColor: _c.popupBg,
+          title: Text('Making searchable…',
+              style: TextStyle(color: _c.textPrimary, fontSize: 16)),
+          content: ValueListenableBuilder<double?>(
+            valueListenable: progress,
+            builder: (_, v, __) => LinearProgressIndicator(value: v),
+          ),
+        );
+      },
+    );
+    try {
+      final out = await PdfSearchableService().makeSearchable(
+        doc.filePath,
+        onProgress: (done, total) {
+          if (total > 0) progress.value = done / total;
+        },
+      );
+      if (!mounted) return;
+      Navigator.of(dialogContext).pop();
+      MakawToast.success(
+          context, 'Searchable PDF saved: ${p.basename(out.path)}');
+      await _service.scanAllDocuments();
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(dialogContext).pop();
+      MakawToast.error(context, 'OCR failed: $e');
+    } finally {
+      progress.dispose();
     }
   }
 
@@ -2133,6 +2197,9 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             Navigator.of(context).push(MaterialPageRoute(builder: (_) => PdfOrganizerPage(filePath: doc.filePath)));
           }
           break;
+        case 'ocrPdf':
+          await _makePdfSearchable(doc);
+          break;
         case 'reveal':
           widget.onRevealInExplorer?.call(doc.filePath);
           break;
@@ -2235,6 +2302,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     PopupMenuItem(value: 'collect', child: Text('Add to Collection', style: TextStyle(color: _c.textPrimary))),
     if (ext == 'pdf' || ext == 'ai')
       PopupMenuItem(value: 'organize', child: Text('Organize PDF Pages', style: TextStyle(color: _c.textPrimary))),
+    if (ext == 'pdf')
+      PopupMenuItem(value: 'ocrPdf', child: Text('Make searchable (OCR)…', style: TextStyle(color: _c.textPrimary))),
     if (widget.onRevealInExplorer != null)
       PopupMenuItem(value: 'reveal', child: Text('Show in File Explorer', style: TextStyle(color: _c.textPrimary))),
     PopupMenuItem(value: 'copy', child: Text('Copy to…', style: TextStyle(color: _c.textPrimary))),
