@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 /// Centralized service for audio album artwork and video thumbnail extraction
@@ -93,6 +94,15 @@ class MediaThumbnailService {
           // fall back to an FFmpeg frame grab (throttled + cached here).
           bytes = await _ffmpegFrameFallback(filePath);
         }
+        if (isVideo && bytes != null && bytes.isNotEmpty && isNearBlackFrame(bytes)) {
+          // A t=1s retriever frame is often pure black (fade-in); retry
+          // deeper in via FFmpeg, and if that is black too, return null so
+          // tiles fall back to generated monogram art instead of a black box.
+          final alt = await _ffmpegFrameFallback(filePath, seekSeconds: 5);
+          bytes = (alt != null && alt.isNotEmpty && !isNearBlackFrame(alt))
+              ? alt
+              : null;
+        }
         _putCache(filePath, bytes);
         return bytes;
       }
@@ -112,13 +122,40 @@ class MediaThumbnailService {
     return null;
   }
 
-  Future<Uint8List?> _ffmpegFrameFallback(String path) async {
+  /// True when [bytes] decode to a near-black frame (mean sampled
+  /// luminance < 10/255) — retriever frames at t=1s are commonly black
+  /// fade-ins, which render as useless black tiles if accepted.
+  static bool isNearBlackFrame(List<int> bytes) {
+    try {
+      final decoded = img.decodeImage(Uint8List.fromList(bytes));
+      if (decoded == null || decoded.width == 0 || decoded.height == 0) {
+        return false;
+      }
+      var sum = 0.0;
+      var count = 0;
+      final stepX = (decoded.width / 16).ceil().clamp(1, decoded.width);
+      final stepY = (decoded.height / 16).ceil().clamp(1, decoded.height);
+      for (var y = 0; y < decoded.height; y += stepY) {
+        for (var x = 0; x < decoded.width; x += stepX) {
+          final px = decoded.getPixel(x, y);
+          sum += 0.2126 * px.r + 0.587 * px.g + 0.0722 * px.b;
+          count++;
+        }
+      }
+      return count > 0 && (sum / count) < 10;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Uint8List?> _ffmpegFrameFallback(String path,
+      {int seekSeconds = 1}) async {
     Directory? tmp;
     try {
       tmp = Directory.systemTemp.createTempSync('makaw_thumb_');
       final out = p.join(tmp.path, 'frame.jpg');
       final session = await FFmpegKit.executeWithArguments([
-        '-ss', '1',
+        '-ss', '$seekSeconds',
         '-i', path,
         '-frames:v', '1',
         '-vf', 'scale=320:-1',

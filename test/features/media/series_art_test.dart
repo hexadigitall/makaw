@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:makaw/features/media/data/services/media_thumbnail_service.dart';
 import 'package:makaw/features/media/data/services/series_art_service.dart';
 
@@ -104,6 +105,29 @@ void main() {
       final b = SeriesArtResolver.paletteIndexFor('cupertino');
       expect(a, b);
       expect(a, inInclusiveRange(0, 7));
+    });
+  });
+
+  group('MediaThumbnailService.isNearBlackFrame', () {
+    test('detects black frames, passes bright frames, tolerates garbage', () {
+      img.Image solid(int r, int g, int b) {
+        final im = img.Image(width: 16, height: 16, numChannels: 4);
+        for (var y = 0; y < 16; y++) {
+          for (var x = 0; x < 16; x++) {
+            im.setPixelRgba(x, y, r, g, b, 255);
+          }
+        }
+        return im;
+      }
+
+      final black = img.encodePng(solid(0, 0, 0));
+      expect(MediaThumbnailService.isNearBlackFrame(black), isTrue);
+
+      final bright = img.encodePng(solid(220, 30, 30));
+      expect(MediaThumbnailService.isNearBlackFrame(bright), isFalse);
+
+      expect(MediaThumbnailService.isNearBlackFrame(const [1, 2, 3]), isFalse);
+      expect(MediaThumbnailService.isNearBlackFrame(const []), isFalse);
     });
   });
 
