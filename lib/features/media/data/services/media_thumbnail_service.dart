@@ -199,6 +199,10 @@ class MediaArtworkWidget extends StatefulWidget {
   final Color? fallbackColor;
   final Color? iconColor;
 
+  /// Optional remote cover art URL (Discover/streamed tracks). When set and
+  /// [filePath] is not a local file, the network image is shown instead.
+  final String? artworkUrl;
+
   const MediaArtworkWidget({
     super.key,
     required this.filePath,
@@ -211,6 +215,7 @@ class MediaArtworkWidget extends StatefulWidget {
     this.fallbackIcon,
     this.fallbackColor,
     this.iconColor,
+    this.artworkUrl,
   });
 
   @override
@@ -308,7 +313,22 @@ class _MediaArtworkWidgetState extends State<MediaArtworkWidget> {
 
     Widget content;
     final fallbackWidget = widget.fallback ?? _buildFallback(fallbackBg, icon, iconCol);
-    if (_bytes != null && _bytes!.isNotEmpty) {
+    final remote = widget.artworkUrl?.trim() ?? '';
+    final localStream = widget.filePath.startsWith('http://') ||
+        widget.filePath.startsWith('https://') ||
+        widget.filePath.startsWith('yt-resolve:');
+    if (remote.isNotEmpty && localStream) {
+      content = Image.network(
+        remote,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => fallbackWidget,
+        loadingBuilder: (_, child, progress) =>
+            progress == null ? child : fallbackWidget,
+      );
+    } else if (_bytes != null && _bytes!.isNotEmpty) {
       final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
       final decodeW = ((widget.width ?? 160) * dpr).round().clamp(96, 360);
       content = Image.memory(

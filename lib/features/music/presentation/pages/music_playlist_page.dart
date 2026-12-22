@@ -82,15 +82,23 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
     setState(() { _selectMode = false; _selectedIds.clear(); });
   }
 
+  PlaybackContext get _playlistContext => PlaybackContext(
+        playlistId: 'user-playlist:$pn',
+        title: pn,
+        sourceName: 'Makaw Playlist',
+      );
+
   void _playAll() {
     final list = _songs;
-    if (list.isNotEmpty) s.playSong(0, fromList: list);
+    if (list.isNotEmpty) {
+      s.playSong(0, fromList: list, context: _playlistContext);
+    }
   }
 
   void _shufflePlay() {
     final list = _songs;
     if (list.isEmpty) return;
-    s.playShuffled(list);
+    s.playShuffled(list, context: _playlistContext);
   }
 
   void _deleteSelected() {
@@ -199,6 +207,13 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                     originWorkspace: 'music_playlist',
                     trashService: _trash,
                   );
+                  final removedPaths = res.results
+                      .where((r) => r.success)
+                      .map((r) => r.sourcePath)
+                      .toList();
+                  if (removedPaths.isNotEmpty) {
+                    s.removeSongsByPaths(removedPaths);
+                  }
                   await s.scanAllSongs(force: true);
                   if (mounted) {
                     _exitSelectMode();
@@ -216,6 +231,13 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                     originWorkspace: 'music_playlist',
                     trashService: _trash,
                   );
+                  final removedPaths = res.results
+                      .where((r) => r.success)
+                      .map((r) => r.sourcePath)
+                      .toList();
+                  if (removedPaths.isNotEmpty) {
+                    s.removeSongsByPaths(removedPaths);
+                  }
                   await s.scanAllSongs(force: true);
                   if (!mounted) return;
                   _exitSelectMode();
@@ -473,7 +495,8 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
               if (v == 'select') {
                 setState(() { _selectMode = true; _selectedIds.clear(); });
               } else if (v == 'refresh') {
-                if (_songs.isNotEmpty) s.playSong(0, fromList: _songs);
+                if (_songs.isNotEmpty)
+                  s.playSong(0, fromList: _songs, context: _playlistContext);
               }
             },
             itemBuilder: (_) => [
@@ -609,7 +632,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                 else { _selectedIds.add(song.id); }
               });
             } else {
-              s.playSong(index, fromList: _songs);
+              s.playSong(index, fromList: _songs, context: _playlistContext);
             }
           },
           ),
@@ -728,6 +751,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                 children: [
                   MediaArtworkWidget(
                     filePath: song.filePath,
+                    artworkUrl: song.artworkUrl,
                     isVideo: false,
                     width: 44,
                     height: 44,
@@ -761,6 +785,19 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                             fontSize: 12,
                           ),
                         ),
+                        if (s.playContext != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            'Playing from ${s.playContext!.label}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: _c.accent,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

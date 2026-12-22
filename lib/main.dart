@@ -4432,10 +4432,14 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                   Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      onTap: () => _switchToView('music'),
+                      onTap: () {
+                        _musicService.setShowNowPlaying(true);
+                        _switchToView('music');
+                      },
                       borderRadius: BorderRadius.circular(14),
                       child: MediaArtworkWidget(
                         filePath: song.filePath,
+                        artworkUrl: song.artworkUrl,
                         isVideo: false,
                         width: 64,
                         height: 64,
@@ -4451,7 +4455,10 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                     child: Material(
                       color: Colors.transparent,
                       child: InkWell(
-                        onTap: () => _switchToView('music'),
+                        onTap: () {
+                          _musicService.setShowNowPlaying(true);
+                          _switchToView('music');
+                        },
                         borderRadius: BorderRadius.circular(8),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -4470,7 +4477,7 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '${song.displayArtist}${song.displayAlbum.isNotEmpty && song.displayAlbum != "Unknown Album" ? " · ${song.displayAlbum}" : ""}',
+                              '${song.displayArtist}${song.sourceLabel.isNotEmpty ? ' · ${song.sourceLabel}' : (song.displayAlbum.isNotEmpty && song.displayAlbum != "Unknown Album" ? ' · ${song.displayAlbum}' : '')}',
                               style: TextStyle(
                                 color: c.textMuted,
                                 fontSize: 12.5,
@@ -4478,11 +4485,40 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
+                            if (_musicService.playContext != null) ...[
+                              const SizedBox(height: 3),
+                              Row(
+                                children: [
+                                  Icon(
+                                    _musicService.playContext!.isDiscover
+                                        ? Icons.explore_rounded
+                                        : Icons.queue_music_rounded,
+                                    size: 12,
+                                    color: c.accentTeal,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      'Playing from ${_musicService.playContext!.label}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: c.accentTeal,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 6),
                             Row(
                               children: [
-                                if (song.formatBadge.isNotEmpty) ...[
+                                if (song.formatBadge.isNotEmpty ||
+                                    song.sourceBadge.isNotEmpty) ...[
                                   Container(
+                                    constraints: const BoxConstraints(maxWidth: 108),
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
                                       color: c.accentTeal.withValues(alpha: 0.14),
@@ -4490,7 +4526,11 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                                       border: Border.all(color: c.accentTeal.withValues(alpha: 0.35)),
                                     ),
                                     child: Text(
-                                      song.formatBadge,
+                                      song.formatBadge.isNotEmpty
+                                          ? song.formatBadge
+                                          : song.sourceBadge,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         color: c.accentTeal,
                                         fontSize: 9.5,
@@ -4548,8 +4588,11 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
                         icon: Icon(Icons.open_in_full_rounded, color: c.textMuted, size: 16),
                         constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                         padding: EdgeInsets.zero,
-                        tooltip: 'Open Music Player',
-                        onPressed: () => _switchToView('music'),
+                        tooltip: 'Open Now Playing',
+                        onPressed: () {
+                          _musicService.setShowNowPlaying(true);
+                          _switchToView('music');
+                        },
                       ),
                     ],
                   ),
@@ -4801,6 +4844,12 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         service: _musicService,
         onOpenPlayer: () {
           Navigator.of(ctx).pop();
+          _musicService.setShowNowPlaying(true);
+          _switchToView('music');
+        },
+        onOpenSource: () {
+          Navigator.of(ctx).pop();
+          _musicService.setShowNowPlaying(false);
           _switchToView('music');
         },
       ),

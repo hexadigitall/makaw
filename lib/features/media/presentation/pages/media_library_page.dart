@@ -542,6 +542,13 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       originWorkspace: 'media',
       trashService: _trash,
     );
+    final removedMusicPaths = res.results
+        .where((r) => r.success)
+        .map((r) => r.sourcePath)
+        .toList();
+    if (removedMusicPaths.isNotEmpty) {
+      widget.musicService.removeSongsByPaths(removedMusicPaths);
+    }
     if (!mounted) return;
     _exitSelectMode();
     await Future.wait([

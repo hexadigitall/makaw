@@ -10,6 +10,13 @@ class SongInfo {
   final int albumId;
   final int size;
 
+  /// User-facing origin for streamed/Discover tracks (e.g. "Makaw Discover").
+  /// Empty for ordinary local files.
+  final String sourceLabel;
+
+  /// Remote cover art URL for streamed tracks; local files use [filePath].
+  final String? artworkUrl;
+
   SongInfo({
     required this.id,
     required this.title,
@@ -19,22 +26,54 @@ class SongInfo {
     this.duration = 0,
     this.albumId = -1,
     this.size = 0,
+    this.sourceLabel = '',
+    this.artworkUrl,
   });
+
+  bool get isStream =>
+      filePath.startsWith('http://') ||
+      filePath.startsWith('https://') ||
+      filePath.startsWith('yt-resolve:');
 
   String get displayTitle =>
       title.isNotEmpty ? title : filePath.split(Platform.pathSeparator).last.split('.').first;
   String get displayArtist =>
       artist.isNotEmpty && artist != '<unknown>' ? artist : 'Unknown Artist';
-  String get displayAlbum =>
-      album.isNotEmpty && album != '<unknown>' ? album : 'Unknown Album';
-  String get fileName => filePath.split(Platform.pathSeparator).last;
+  String get displayAlbum {
+    final a = album.trim();
+    if (a.isEmpty || a == '<unknown>' || a.startsWith('http://') || a.startsWith('https://')) {
+      return 'Unknown Album';
+    }
+    return a;
+  }
+
+  String get fileName {
+    if (isStream) {
+      final segs = Uri.tryParse(filePath)?.pathSegments;
+      if (segs != null && segs.isNotEmpty) return segs.last;
+    }
+    return filePath.split(Platform.pathSeparator).last;
+  }
+
   String get formatBadge {
+    if (isStream) return '';
     final dot = filePath.lastIndexOf('.');
-    if (dot >= 0 && dot < filePath.length - 1) {
-      return filePath.substring(dot + 1).toUpperCase();
+    final slash = filePath.lastIndexOf('/') > filePath.lastIndexOf('\\')
+        ? filePath.lastIndexOf('/')
+        : filePath.lastIndexOf('\\');
+    if (dot > slash && dot < filePath.length - 1) {
+      final ext = filePath.substring(dot + 1).toUpperCase();
+      if (ext.isNotEmpty && ext.length <= 5 && RegExp(r'^[A-Z0-9]+$').hasMatch(ext)) {
+        return ext;
+      }
     }
     return '';
   }
+
+  String get sourceBadge => sourceLabel.trim().isNotEmpty
+      ? sourceLabel.trim()
+      : (isStream ? 'Stream' : '');
+
   bool get isLossless {
     final ext = formatBadge.toUpperCase();
     return ext == 'FLAC' || ext == 'WAV' || ext == 'ALAC';
@@ -49,6 +88,8 @@ class SongInfo {
     int? duration,
     int? albumId,
     int? size,
+    String? sourceLabel,
+    String? artworkUrl,
   }) {
     return SongInfo(
       id: id ?? this.id,
@@ -59,6 +100,8 @@ class SongInfo {
       duration: duration ?? this.duration,
       albumId: albumId ?? this.albumId,
       size: size ?? this.size,
+      sourceLabel: sourceLabel ?? this.sourceLabel,
+      artworkUrl: artworkUrl ?? this.artworkUrl,
     );
   }
 
@@ -71,6 +114,8 @@ class SongInfo {
     'duration': duration,
     'albumId': albumId,
     'size': size,
+    if (sourceLabel.isNotEmpty) 'sourceLabel': sourceLabel,
+    if (artworkUrl != null && artworkUrl!.isNotEmpty) 'artworkUrl': artworkUrl,
   };
 
   static SongInfo fromJson(Map<String, dynamic> j) => SongInfo(
@@ -82,6 +127,8 @@ class SongInfo {
     duration: j['duration'] ?? 0,
     albumId: j['albumId'] ?? -1,
     size: j['size'] ?? 0,
+    sourceLabel: j['sourceLabel']?.toString() ?? '',
+    artworkUrl: j['artworkUrl']?.toString(),
   );
 
   @override

@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../application/song_title_cleaner.dart';
+import '../../../domain/entities/song_info.dart';
 import '../music_player_service.dart' show MusicPlayerService;
 import 'echo_catalog.dart';
 import 'echo_library_resolver.dart';
@@ -54,9 +57,8 @@ class EchoDiscoverService {
   }
 
   static const Duration cacheTtl = Duration(hours: 6);
-  // v5: YouTube category/genre playlists added to the temporary
-  // provider — v4 payloads discarded.
-  static const String cachePrefsKey = 'echo_discover_cache_v5';
+  // v6: richer templates, cleaned titles and download de-duplication.
+  static const String cachePrefsKey = 'echo_discover_cache_v6';
   static const String offlineModeKey = 'echo_offline_mode';
   static const String customJsonUrlKey = 'echo_custom_json_url';
 
@@ -76,7 +78,82 @@ class EchoDiscoverService {
       _manager ??= EchoPlaylistDownloadManager(
         onPlaylistReady: _registerDownloadedPlaylist,
         onResolveStream: resolveYouTubeAudio,
+        existingDownloadResolver: _findExistingInLibrary,
       );
+
+  Future<String?> _findExistingInLibrary(
+      String trackId, String title, String artist) async {
+    final songs = _music?.allSongs ?? const <SongInfo>[];
+    if (songs.isEmpty) return null;
+    final key = EchoLibraryResolver.normalizeKey(title, artist);
+    for (final s in songs) {
+      final sKey = EchoLibraryResolver.normalizeKey(
+          s.title.trim().isNotEmpty ? s.title : s.displayTitle, s.artist);
+      if (sKey == key && await File(s.filePath).exists()) {
+        return s.filePath;
+      }
+    }
+    return null;
+  }
+
+  /// Builds a playable [SongInfo] for a catalog track: local library file
+  /// when resolved, otherwise the preview/full stream URL (or `yt-resolve:`
+  /// sentinel resolved lazily at play time). Titles/artists are cleaned so
+  /// lyrics lookup and UI labels stay readable.
+  SongInfo songForTrack(EchoCatalogTrack track) {
+    final localPath = track.resolvedLocalPath;
+    if (localPath != null && localPath.isNotEmpty) {
+      final local = _music?.allSongs
+          .where((s) => s.filePath == localPath)
+          .firstOrNull;
+      if (local != null) {
+        final art = track.coverArtUrl;
+        return local.copyWith(
+          artworkUrl: (art != null && art.isNotEmpty)
+              ? art
+              : local.artworkUrl,
+          sourceLabel: 'Makaw Discover',
+        );
+      }
+    }
+    final cleaned =
+        SongTitleCleaner.clean(rawTitle: track.title, rawArtist: track.artist);
+    var path = '';
+    final preview = track.previewUrl?.trim() ?? '';
+    if (preview.isNotEmpty) {
+      path = preview;
+    } else {
+      final dl = track.downloadUrl?.trim() ?? '';
+      if (dl.startsWith('http://') ||
+          dl.startsWith('https://') ||
+          dl.startsWith('yt-resolve:')) {
+        path = dl;
+      }
+    }
+    return SongInfo(
+      id: track.id.hashCode.abs(),
+      title: cleaned.title,
+      artist: cleaned.artist,
+      album: track.album,
+      filePath: path,
+      duration: track.durationSeconds * 1000,
+      artworkUrl: track.coverArtUrl,
+      sourceLabel: 'Makaw Discover',
+    );
+  }
+
+  bool isPlayableTrack(EchoCatalogTrack track) {
+    if (track.resolvedLocalPath != null &&
+        track.resolvedLocalPath!.isNotEmpty) {
+      return true;
+    }
+    final preview = track.previewUrl?.trim() ?? '';
+    if (preview.isNotEmpty) return true;
+    final dl = track.downloadUrl?.trim() ?? '';
+    return dl.startsWith('http://') ||
+        dl.startsWith('https://') ||
+        dl.startsWith('yt-resolve:');
+  }
 
   /// Resolves a fresh direct audio URL for a YouTube [videoId]
   /// (playback + download; URLs expire within hours).
@@ -121,15 +198,15 @@ class EchoDiscoverService {
     final fresh =
         cache != null && _clock().difference(cache.at) < cacheTtl;
     if (!forceRefresh && (fresh || _offlineMode)) {
-      if (cache != null) return _resolve(cache.playlists);
+      if (cache != null) return _resolveAsync(cache.playlists);
       if (_offlineMode) return const [];
     }
     try {
       final fetched = await _fetchAll(region);
       await _writeCache(region, fetched);
-      return _resolve(fetched);
+      return _resolveAsync(fetched);
     } catch (_) {
-      if (cache != null) return _resolve(cache.playlists);
+      if (cache != null) return _resolveAsync(cache.playlists);
       return const [];
     }
   }
@@ -154,9 +231,58 @@ class EchoDiscoverService {
     }
   }
 
+  Future<List<EchoCuratedPlaylist>> _resolveAsync(
+      List<EchoCuratedPlaylist> playlists) async {
+    try {
+      await manager.load().timeout(const Duration(milliseconds: 300));
+    } catch (_) {}
+    return _resolve(playlists);
+  }
+
   List<EchoCuratedPlaylist> _resolve(List<EchoCuratedPlaylist> playlists) {
     final songs = _music?.allSongs ?? const [];
-    return EchoLibraryResolver.resolvePlaylists(playlists, songs);
+    final resolved = EchoLibraryResolver.resolvePlaylists(playlists, songs);
+    _markDownloaded(resolved);
+    return resolved;
+  }
+
+  /// Marks tracks already saved by completed/skipped download jobs and links
+  /// their local path so playback/lyrics use the offline copy immediately.
+  void _markDownloaded(List<EchoCuratedPlaylist> playlists) {
+    final jobs = _manager?.jobs ?? const <EchoPlaylistJob>[];
+    if (jobs.isEmpty) return;
+    final downloadedPaths = <String>{};
+    final downloadedByKey = <String, String>{};
+    for (final job in jobs) {
+      for (final t in job.tracks) {
+        if (t.status != EchoTrackJobStatus.completed &&
+            t.status != EchoTrackJobStatus.skippedExisting) {
+          continue;
+        }
+        final path = t.finalPath;
+        if (path == null || path.isEmpty) continue;
+        if (!File(path).existsSync()) continue;
+        downloadedPaths.add(path);
+        downloadedByKey[EchoLibraryResolver.normalizeKey(t.title, t.artist)] =
+            path;
+      }
+    }
+    if (downloadedPaths.isEmpty) return;
+    for (final playlist in playlists) {
+      for (final track in playlist.tracks) {
+        final local = track.resolvedLocalPath;
+        if (local != null && downloadedPaths.contains(local)) {
+          track.isDownloaded = true;
+          continue;
+        }
+        final path = downloadedByKey[
+            EchoLibraryResolver.normalizeKey(track.title, track.artist)];
+        if (path != null) {
+          track.isDownloaded = true;
+          track.resolvedLocalPath ??= path;
+        }
+      }
+    }
   }
 
   List<EchoCuratedPlaylist> _localChartsLoader(String region) {
@@ -249,7 +375,7 @@ class EchoDiscoverService {
       supportsFullMp3: tracks.any((t) => t.canDownloadMp3),
       tracks: tracks,
     );
-    return _resolve([playlist]).single;
+    return (await _resolveAsync([playlist])).single;
   }
 
   /// Audius genre taxonomy labels served by the trending endpoint;
@@ -263,6 +389,36 @@ class EchoDiscoverService {
     'Ambient',
     'Latin',
   };
+
+  /// Playlist template labels offered as chips on Discover.
+  static Map<String, String> get playlistTemplates =>
+      YouTubeInvidiousProvider.playlistTemplates;
+
+  /// Playlist template view: "Best of <artiste>", "Top <genre> songs of
+  /// <year>", "Award winning songs…" — real YouTube playlists expanded
+  /// into individual tracks, resolved against the local library.
+  Future<List<EchoCuratedPlaylist>> fetchPlaylistTemplate(
+    String template, {
+    String region = EchoRegions.global,
+  }) async {
+    await _ensureOfflineLoaded();
+    if (_offlineMode) return const [];
+    final ownsClient = _client == null;
+    final client = _client ?? http.Client();
+    try {
+      final lists = await const YouTubeInvidiousProvider().fetchTemplate(
+        template,
+        region: region,
+        client: client,
+      );
+      return _resolveAsync(lists);
+    } catch (e) {
+      debugPrint('[EchoDiscover] template $template failed: $e');
+      return const [];
+    } finally {
+      if (ownsClient) client.close();
+    }
+  }
 
   /// Genre view: real YouTube playlists for the genre (each expanded
   /// into individual tracks) followed by the merged full-track section
@@ -356,11 +512,15 @@ class EchoDiscoverService {
       supportsFullMp3: tracks.any((t) => t.canDownloadMp3),
       tracks: tracks,
     );
-    return _resolve([playlist]).single;
+    return (await _resolveAsync([playlist])).single;
   }
 
-  Future<EchoPlaylistJob> downloadPlaylist(EchoCuratedPlaylist playlist) =>
-      manager.enqueuePlaylist(playlist);
+  Future<EchoPlaylistJob> downloadPlaylist(EchoCuratedPlaylist playlist) async {
+    final job = await manager.enqueuePlaylist(playlist);
+    // Reflect immediately-skipped (already downloaded) tracks in the UI.
+    _markDownloaded([playlist]);
+    return job;
+  }
 
   Future<void> _registerDownloadedPlaylist(
     String folderPath,

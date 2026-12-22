@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/session_paths.dart';
+import '../../features/music/application/song_title_cleaner.dart';
 import 'lyric_service.dart';
 
 /// A single timestamped lyric line.
@@ -155,18 +156,34 @@ class LrcStorageService {
       }
     }
 
+    // Clean catalog/video titles ("Artist - Song (Official Video)") so
+    // online lookups and folder matches use the actual song identity.
+    final lookupCandidates =
+        SongTitleCleaner.lyricsCandidates(title, artist);
+    final primary = lookupCandidates.isNotEmpty
+        ? lookupCandidates.first
+        : (title: title.trim(), artist: artist.trim());
+
     // 2. Check MakawLyrics folder (exact + fuzzy filename match)
     try {
       final folder = await lyricsFolderPath();
       final exactName = safeBaseName(artist, title);
       final songStem = songPath.isNotEmpty ? p.basenameWithoutExtension(songPath) : '';
-      final candidates = <String>[
+      final names = <String>{
         if (exactName.isNotEmpty) '$exactName.lrc',
         if (title.trim().isNotEmpty) '${safeBaseName('', title)}.lrc',
         if (songStem.isNotEmpty) '$songStem.lrc',
         if (exactName.isNotEmpty) '$exactName.txt',
-      ];
-      for (final name in candidates) {
+        for (final c in lookupCandidates) ...{
+          if (safeBaseName(c.artist, c.title).isNotEmpty)
+            '${safeBaseName(c.artist, c.title)}.lrc',
+          if (safeBaseName(c.artist, c.title).isNotEmpty)
+            '${safeBaseName(c.artist, c.title)}.txt',
+          if (safeBaseName('', c.title).isNotEmpty)
+            '${safeBaseName('', c.title)}.lrc',
+        },
+      };
+      for (final name in names) {
         final f = File(p.join(folder, name));
         if (await f.exists()) {
           final raw = await f.readAsString();
@@ -189,15 +206,20 @@ class LrcStorageService {
         }
       }
 
-      // Fuzzy match inside MakawLyrics folder
-      final normTitle = _norm(title);
-      if (normTitle.length >= 3) {
+      // Fuzzy match inside MakawLyrics folder (uses cleaned titles too)
+      final normTitles = <String>{
+        _norm(title),
+        for (final c in lookupCandidates.take(3)) _norm(c.title),
+      }.where((t) => t.length >= 3).toList();
+      if (normTitles.isNotEmpty) {
         for (final entity in Directory(folder).listSync()) {
           if (entity is! File) continue;
           final ext = p.extension(entity.path).toLowerCase();
           if (ext != '.lrc' && ext != '.txt') continue;
           final normFile = _norm(p.basenameWithoutExtension(entity.path));
-          if (normFile.contains(normTitle) || normTitle.contains(normFile)) {
+          final matched = normTitles.any(
+              (normTitle) => normFile.contains(normTitle) || normTitle.contains(normFile));
+          if (matched) {
             final raw = await entity.readAsString();
             final parsed = parseLrc(raw);
             if (parsed.isNotEmpty) {
@@ -219,24 +241,29 @@ class LrcStorageService {
     } catch (_) {}
 
     // 3. Check SQLite LyricService offline cache
-    final songId = '$title — $artist';
+    final songIds = <String>{
+      '$title — $artist',
+      for (final c in lookupCandidates) '${c.title} — ${c.artist}',
+    };
     try {
-      final dbLines = await LyricService.linesForSong(songId);
-      if (dbLines.isNotEmpty) {
-        return ResolvedLyrics(
-          syncedLines: dbLines
-              .map((l) => LrcLine(Duration(milliseconds: l.startMs ?? 0), l.text))
-              .toList(),
-          sourceLabel: 'Offline Library Cache',
-        );
-      }
-      final full = await LyricService.fullLyricForSong(songId);
-      if (full != null && full.text.trim().isNotEmpty) {
-        final parsed = parseLrc(full.text);
-        if (parsed.isNotEmpty) {
-          return ResolvedLyrics(syncedLines: parsed, sourceLabel: 'Offline Library Cache');
+      for (final songId in songIds) {
+        final dbLines = await LyricService.linesForSong(songId);
+        if (dbLines.isNotEmpty) {
+          return ResolvedLyrics(
+            syncedLines: dbLines
+                .map((l) => LrcLine(Duration(milliseconds: l.startMs ?? 0), l.text))
+                .toList(),
+            sourceLabel: 'Offline Library Cache',
+          );
         }
-        return ResolvedLyrics(plainText: full.text.trim(), sourceLabel: 'Offline Library Cache');
+        final full = await LyricService.fullLyricForSong(songId);
+        if (full != null && full.text.trim().isNotEmpty) {
+          final parsed = parseLrc(full.text);
+          if (parsed.isNotEmpty) {
+            return ResolvedLyrics(syncedLines: parsed, sourceLabel: 'Offline Library Cache');
+          }
+          return ResolvedLyrics(plainText: full.text.trim(), sourceLabel: 'Offline Library Cache');
+        }
       }
     } catch (_) {}
 
@@ -251,69 +278,82 @@ class LrcStorageService {
       saveOnlineToFolder = prefs.getBool('music_save_lrc_folder') ?? true;
     } catch (_) {}
 
-    final cleanArtist = artist.replaceAll('Unknown Artist', '').trim();
-    final encArtist = Uri.encodeComponent(cleanArtist);
-    final encTitle = Uri.encodeComponent(title);
-
-    // 4a. Online lrclib.net/api/get
-    try {
-      final res = await http.get(
-        Uri.parse('https://lrclib.net/api/get?artist_name=$encArtist&track_name=$encTitle'),
-        headers: {'User-Agent': 'Makaw/1.0'},
-      ).timeout(const Duration(seconds: 8));
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body) as Map<String, dynamic>;
-        final hit = await _consumeOnlinePayload(
-          data,
-          songPath: songPath,
-          title: title,
-          artist: artist,
-          album: album,
-          sourceLabel: 'LRCLIB Synced',
-          saveToFolder: saveOnlineToFolder,
-        );
-        if (hit != null) return hit;
-      }
-    } catch (_) {}
+    // 4a. Online lrclib.net/api/get (cleaned candidates, raw fallback)
+    for (final c in [
+      ...lookupCandidates.take(3),
+      if (lookupCandidates.isEmpty) primary,
+    ]) {
+      try {
+        final cleanArtist =
+            c.artist.replaceAll('Unknown Artist', '').trim();
+        final encArtist = Uri.encodeComponent(cleanArtist);
+        final encTitle = Uri.encodeComponent(c.title);
+        final res = await http.get(
+          Uri.parse('https://lrclib.net/api/get?artist_name=$encArtist&track_name=$encTitle'),
+          headers: {'User-Agent': 'Makaw/1.0'},
+        ).timeout(const Duration(seconds: 8));
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body) as Map<String, dynamic>;
+          final hit = await _consumeOnlinePayload(
+            data,
+            songPath: songPath,
+            title: c.title,
+            artist: c.artist,
+            album: album,
+            sourceLabel: 'LRCLIB Synced',
+            saveToFolder: saveOnlineToFolder,
+          );
+          if (hit != null) return hit;
+        }
+      } catch (_) {}
+    }
 
     // 4b. Online lrclib.net/api/search fallback (handles Missing/Unknown artist tags)
-    try {
-      final q = Uri.encodeComponent(cleanArtist.isNotEmpty ? '$cleanArtist $title' : title);
-      final res = await http.get(
-        Uri.parse('https://lrclib.net/api/search?q=$q'),
-        headers: {'User-Agent': 'Makaw/1.0'},
-      ).timeout(const Duration(seconds: 8));
-      if (res.statusCode == 200) {
-        final list = jsonDecode(res.body);
-        if (list is List && list.isNotEmpty) {
-          // Prefer synced result first
-          Map<String, dynamic>? chosen;
-          for (final item in list) {
-            if (item is Map<String, dynamic> && (item['syncedLyrics']?.toString().isNotEmpty ?? false)) {
-              chosen = item;
-              break;
+    for (final c in lookupCandidates.take(2)) {
+      try {
+        final cleanArtist = c.artist.replaceAll('Unknown Artist', '').trim();
+        final q = Uri.encodeComponent(
+            cleanArtist.isNotEmpty ? '$cleanArtist ${c.title}' : c.title);
+        final res = await http.get(
+          Uri.parse('https://lrclib.net/api/search?q=$q'),
+          headers: {'User-Agent': 'Makaw/1.0'},
+        ).timeout(const Duration(seconds: 8));
+        if (res.statusCode == 200) {
+          final list = jsonDecode(res.body);
+          if (list is List && list.isNotEmpty) {
+            // Prefer synced result first
+            Map<String, dynamic>? chosen;
+            for (final item in list) {
+              if (item is Map<String, dynamic> && (item['syncedLyrics']?.toString().isNotEmpty ?? false)) {
+                chosen = item;
+                break;
+              }
+            }
+            chosen ??= list.first is Map<String, dynamic> ? list.first as Map<String, dynamic> : null;
+            if (chosen != null) {
+              final hit = await _consumeOnlinePayload(
+                chosen,
+                songPath: songPath,
+                title: c.title,
+                artist: c.artist,
+                album: album,
+                sourceLabel: 'LRCLIB Search',
+                saveToFolder: saveOnlineToFolder,
+              );
+              if (hit != null) return hit;
             }
           }
-          chosen ??= list.first is Map<String, dynamic> ? list.first as Map<String, dynamic> : null;
-          if (chosen != null) {
-            final hit = await _consumeOnlinePayload(
-              chosen,
-              songPath: songPath,
-              title: title,
-              artist: artist,
-              album: album,
-              sourceLabel: 'LRCLIB Search',
-              saveToFolder: saveOnlineToFolder,
-            );
-            if (hit != null) return hit;
-          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     // 5. Fallback lyrics.ovh
-    if (cleanArtist.isNotEmpty) {
+    for (final c in lookupCandidates.take(2)) {
+      final cleanArtist = c.artist.replaceAll('Unknown Artist', '').trim();
+      if (cleanArtist.isEmpty) continue;
       try {
+        final encArtist = Uri.encodeComponent(cleanArtist);
+        final encTitle = Uri.encodeComponent(c.title);
         final res = await http.get(Uri.parse('https://api.lyrics.ovh/v1/$encArtist/$encTitle'))
             .timeout(const Duration(seconds: 8));
         if (res.statusCode == 200) {
@@ -324,14 +364,14 @@ class LrcStorageService {
             if (saveOnlineToFolder) {
               savedPath = await saveLyricsForSong(
                 songPath: songPath,
-                title: title,
-                artist: artist,
+                title: c.title,
+                artist: c.artist,
                 album: album,
                 plainText: lyrics,
                 writeSidecar: false,
               );
             } else {
-              await _syncToDb(title: title, artist: artist, plain: lyrics);
+              await _syncToDb(title: c.title, artist: c.artist, plain: lyrics);
             }
             return ResolvedLyrics(
               plainText: lyrics,

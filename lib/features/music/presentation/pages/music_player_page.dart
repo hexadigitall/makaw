@@ -97,6 +97,15 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     super.initState();
     _boundService = ref.read(musicPlayerServiceProvider) ?? MusicPlayerService();
     _service.addListener(_onChange);
+    _service.externalStreamResolver = _discover.resolveYouTubeAudio;
+    final ctx = _service.playContext;
+    if (ctx != null) {
+      if (ctx.isDiscover) {
+        _echoSubMode = 'discover';
+      } else if (ctx.playlistId.startsWith('downloads')) {
+        _echoSubMode = 'downloads';
+      }
+    }
     unawaited(_service.loadLyricsOffsets().then((_) {
       if (!mounted) return;
       final cur = _service.currentSong;
@@ -118,9 +127,91 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
 
   @override
   void dispose() {
+    if (_service.externalStreamResolver == _discover.resolveYouTubeAudio) {
+      _service.externalStreamResolver = null;
+    }
     _service.removeListener(_onChange);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  /// Returns from Now Playing/queue to the tool that owns the current queue
+  /// (Discover playlist, Downloads job, user playlist or Library).
+  void _openSourceContext() {
+    final ctx = _service.playContext;
+    _service.setShowNowPlaying(false);
+    if (!mounted) return;
+    if (ctx == null) return;
+    if (ctx.isDiscover) {
+      setState(() => _echoSubMode = 'discover');
+      return;
+    }
+    if (ctx.playlistId.startsWith('downloads')) {
+      setState(() => _echoSubMode = 'downloads');
+      return;
+    }
+    if (ctx.playlistId.startsWith('user-playlist:') ||
+        ctx.playlistId.startsWith('playlist:')) {
+      _service.setSelectedTab('Playlists');
+    }
+    setState(() => _echoSubMode = 'library');
+  }
+
+  Widget _sourceContextChip({bool dark = false, bool compact = false}) {
+    final ctx = _service.playContext;
+    if (ctx == null) return const SizedBox.shrink();
+    final fg = dark ? Colors.white : _c.textSecondary;
+    final accent = dark ? _accentColor : _c.accentIndigo;
+    final icon = ctx.isDiscover
+        ? Icons.explore_rounded
+        : ctx.playlistId.startsWith('downloads')
+            ? Icons.download_done_rounded
+            : ctx.playlistId == 'video-audio'
+                ? Icons.movie_rounded
+                : Icons.queue_music_rounded;
+    final label = ctx.sourceLabel.isNotEmpty
+        ? '${ctx.sourceLabel} · ${ctx.label}'
+        : ctx.label;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _openSourceContext,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 8 : 10,
+            vertical: compact ? 3 : 5,
+          ),
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: dark ? 0.16 : 0.10),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: accent.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: compact ? 12 : 14, color: accent),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  'Playing from $label',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: compact ? 10.5 : 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 3),
+              Icon(Icons.chevron_right_rounded,
+                  size: compact ? 14 : 16, color: accent),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _onChange() {
@@ -488,11 +579,18 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                                   music: _service,
                                   onOpenDownloads: () => setState(
                                       () => _echoSubMode = 'downloads'),
+                                  onOpenLibrary: () =>
+                                      setState(() => _echoSubMode = 'library'),
+                                  onOpenQueue: _queueSheet,
                                 )
                               : _echoSubMode == 'downloads'
                                   ? EchoDownloadsView(
                                       manager: _discover.manager,
                                       music: _service,
+                                      onOpenLibrary: () =>
+                                          setState(() => _echoSubMode = 'library'),
+                                      onOpenDiscover: () =>
+                                          setState(() => _echoSubMode = 'discover'),
                                     )
                                   : _buildTabs(),
                         ),
@@ -1183,6 +1281,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   originWorkspace: 'music',
                   trashService: _trash,
                 );
+                final removedPaths = res.results
+                    .where((r) => r.success)
+                    .map((r) => r.sourcePath)
+                    .toList();
+                if (removedPaths.isNotEmpty) {
+                  _service.removeSongsByPaths(removedPaths);
+                }
                 if (!mounted) return;
                 _exitSelectMode();
                 _toast(res.summaryMessage);
@@ -1199,6 +1304,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   originWorkspace: 'music',
                   trashService: _trash,
                 );
+                final removedPaths = res.results
+                    .where((r) => r.success)
+                    .map((r) => r.sourcePath)
+                    .toList();
+                if (removedPaths.isNotEmpty) {
+                  _service.removeSongsByPaths(removedPaths);
+                }
                 if (!mounted) return;
                 _exitSelectMode();
                 await _service.scanAllSongs(force: true);
@@ -1314,7 +1426,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 Stack(
                   alignment: Alignment.center,
                   children: [
-                    _thumb(song.filePath),
+                    _thumb(song.filePath, song.artworkUrl),
                     if (isCurrent)
                       Container(
                         width: 44,
@@ -1437,10 +1549,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     );
   }
 
-  Widget _thumb([String? filePath]) {
-    if (filePath != null && filePath.isNotEmpty) {
+  Widget _thumb([String? filePath, String? artworkUrl]) {
+    if ((filePath != null && filePath.isNotEmpty) ||
+        (artworkUrl != null && artworkUrl.isNotEmpty)) {
       return MediaArtworkWidget(
-        filePath: filePath,
+        filePath: filePath ?? '',
+        artworkUrl: artworkUrl,
         isVideo: false,
         width: 44,
         height: 44,
@@ -1595,6 +1709,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     final res = move
         ? await FileActionService.moveItems([song.filePath], dest)
         : await FileActionService.copyItems([song.filePath], dest);
+    if (move) {
+      for (final r in res.results) {
+        if (r.success && (r.destinationPath ?? '').isNotEmpty) {
+          _service.remapSongPath(r.sourcePath, r.destinationPath!);
+        }
+      }
+    }
     if (!mounted) return;
     _toast(res.summaryMessage);
     if (res.succeeded > 0) {
@@ -1624,6 +1745,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   permanent: true,
                   originWorkspace: 'music',
                 );
+                if (res.succeeded > 0) {
+                  _service.removeSongsByPaths([song.filePath]);
+                }
                 if (!mounted) return;
                 _toast(res.summaryMessage);
                 await _service.scanAllSongs(force: true);
@@ -1638,6 +1762,9 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   permanent: false,
                   originWorkspace: 'music',
                 );
+                if (res.succeeded > 0) {
+                  _service.removeSongsByPaths([song.filePath]);
+                }
                 if (!mounted) return;
                 _toast(res.summaryMessage);
                 await _service.scanAllSongs(force: true);
@@ -2185,7 +2312,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   child: Row(
                     children: [
-                      _thumbSmall(s.filePath),
+                      _thumbSmall(s.filePath, s.artworkUrl),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
@@ -2227,6 +2354,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                                 ),
                               ],
                             ),
+                            if (_service.playContext != null) ...[
+                              const SizedBox(height: 4),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: _sourceContextChip(compact: true),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -2294,10 +2428,12 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
     );
   }
 
-  Widget _thumbSmall([String? filePath]) {
-    if (filePath != null && filePath.isNotEmpty) {
+  Widget _thumbSmall([String? filePath, String? artworkUrl]) {
+    if ((filePath != null && filePath.isNotEmpty) ||
+        (artworkUrl != null && artworkUrl.isNotEmpty)) {
       return MediaArtworkWidget(
-        filePath: filePath,
+        filePath: filePath ?? '',
+        artworkUrl: artworkUrl,
         isVideo: false,
         width: 40,
         height: 40,
@@ -2487,6 +2623,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
               fontWeight: FontWeight.w600,
             ),
           ),
+          if (_service.playContext != null) ...[
+            const SizedBox(height: 8),
+            _sourceContextChip(dark: true, compact: true),
+          ],
           const SizedBox(height: 24),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
@@ -2674,6 +2814,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                         ? ClipRRect(borderRadius: BorderRadius.circular(24), child: _buildLyricsView())
                         : MediaArtworkWidget(
                             filePath: song.filePath,
+                            artworkUrl: song.artworkUrl,
                             isVideo: false,
                             width: effectiveArt,
                             height: effectiveArt,
@@ -2689,19 +2830,23 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
           ),
         ),
 
-        if (song.formatBadge.isNotEmpty) ...[
+        if (song.formatBadge.isNotEmpty || song.sourceBadge.isNotEmpty) ...[
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
             decoration: BoxDecoration(
               color: song.isLossless
                   ? const Color(0xFF06B6D4).withValues(alpha: 0.18)
-                  : Colors.white.withValues(alpha: 0.08),
+                  : song.isStream
+                      ? _accentColor.withValues(alpha: 0.18)
+                      : Colors.white.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: song.isLossless
                     ? const Color(0xFF06B6D4)
-                    : Colors.white.withValues(alpha: 0.2),
+                    : song.isStream
+                        ? _accentColor.withValues(alpha: 0.55)
+                        : Colors.white.withValues(alpha: 0.2),
                 width: 1,
               ),
             ),
@@ -2715,11 +2860,17 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 ),
                 const SizedBox(width: 5),
                 Text(
-                  song.isLossless
-                      ? 'LOSSLESS AUDIO \u2022 ${song.formatBadge}'
-                      : 'AUDIO \u2022 ${song.formatBadge}',
+                  song.formatBadge.isNotEmpty
+                      ? (song.isLossless
+                          ? 'LOSSLESS AUDIO \u2022 ${song.formatBadge}'
+                          : 'AUDIO \u2022 ${song.formatBadge}')
+                      : 'STREAMING \u2022 ${song.sourceBadge}',
                   style: TextStyle(
-                    color: song.isLossless ? const Color(0xFF06B6D4) : Colors.white70,
+                    color: song.isLossless
+                        ? const Color(0xFF06B6D4)
+                        : song.isStream
+                            ? _accentColor
+                            : Colors.white70,
                     fontSize: 10.5,
                     fontWeight: FontWeight.bold,
                     letterSpacing: 0.8,
@@ -2761,6 +2912,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                   maxLines: 1,
                   textAlign: TextAlign.center,
                 ),
+              ],
+              if (_service.playContext != null) ...[
+                const SizedBox(height: 8),
+                _sourceContextChip(dark: true, compact: true),
               ],
             ],
           ),
@@ -2919,6 +3074,7 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                         ? ClipRRect(borderRadius: BorderRadius.circular(16), child: _buildLyricsView())
                         : MediaArtworkWidget(
                             filePath: song.filePath,
+                            artworkUrl: song.artworkUrl,
                             isVideo: false,
                             width: artSize,
                             height: artSize,
@@ -2939,6 +3095,10 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                           overflow: TextOverflow.ellipsis, maxLines: 2),
                       const SizedBox(height: 4),
                       Text(song.displayArtist, style: TextStyle(color: _accentColor, fontSize: 14)),
+                      if (_service.playContext != null) ...[
+                        const SizedBox(height: 6),
+                        _sourceContextChip(dark: true, compact: true),
+                      ],
                       const SizedBox(height: 12),
                       _buildActionRow(song, isFav),
                       const SizedBox(height: 12),
@@ -3246,7 +3406,17 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => MusicQueueSheet(service: _service),
+      builder: (sheetCtx) => MusicQueueSheet(
+        service: _service,
+        onOpenPlayer: () {
+          Navigator.pop(sheetCtx);
+          _service.setShowNowPlaying(true);
+        },
+        onOpenSource: () {
+          Navigator.pop(sheetCtx);
+          _openSourceContext();
+        },
+      ),
     );
   }
 
@@ -3807,7 +3977,13 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
 class MusicQueueSheet extends StatefulWidget {
   final MusicPlayerService service;
   final VoidCallback? onOpenPlayer;
-  const MusicQueueSheet({super.key, required this.service, this.onOpenPlayer});
+  final VoidCallback? onOpenSource;
+  const MusicQueueSheet({
+    super.key,
+    required this.service,
+    this.onOpenPlayer,
+    this.onOpenSource,
+  });
 
   @override
   State<MusicQueueSheet> createState() => _MusicQueueSheetState();
@@ -3923,6 +4099,52 @@ class _MusicQueueSheetState extends State<MusicQueueSheet> {
                 ],
               ),
             ),
+
+            // ── Queue source context ──
+            if (s.playContext != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 12, 8),
+                child: Row(
+                  children: [
+                    Icon(
+                      s.playContext!.isDiscover
+                          ? Icons.explore_rounded
+                          : s.playContext!.playlistId.startsWith('downloads')
+                              ? Icons.download_done_rounded
+                              : Icons.queue_music_rounded,
+                      size: 15,
+                      color: const Color(0xFF818CF8),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Playing from ${s.playContext!.sourceLabel.isNotEmpty ? '${s.playContext!.sourceLabel} · ' : ''}${s.playContext!.label}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (widget.onOpenSource != null)
+                      TextButton(
+                        onPressed: widget.onOpenSource,
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF818CF8),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('View',
+                            style: TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w700)),
+                      ),
+                  ],
+                ),
+              ),
 
             // ── Scrollable Content ──
             Expanded(
@@ -4134,6 +4356,7 @@ class _MusicQueueSheetState extends State<MusicQueueSheet> {
                 children: [
                   MediaArtworkWidget(
                     filePath: song.filePath,
+                    artworkUrl: song.artworkUrl,
                     isVideo: false,
                     width: 44,
                     height: 44,

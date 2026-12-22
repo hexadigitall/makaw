@@ -13,7 +13,9 @@ import '../../../../../core/platform/platform_paths.dart';
 import '../../../../documents/data/services/file_action_service.dart';
 import '../../../../documents/domain/document_creation_policy.dart';
 import '../../../application/audio_tag_editor_service.dart';
+import '../../../application/song_title_cleaner.dart';
 import 'echo_catalog.dart';
+import 'echo_library_resolver.dart';
 
 enum EchoTrackJobStatus {
   queued,
@@ -142,6 +144,7 @@ class EchoTrackJob {
 
 class EchoPlaylistJob {
   final String id;
+  final String playlistId;
   final String title;
   final String folderPath;
   final int createdAtMs;
@@ -150,6 +153,7 @@ class EchoPlaylistJob {
 
   EchoPlaylistJob({
     required this.id,
+    this.playlistId = '',
     required this.title,
     required this.folderPath,
     required this.createdAtMs,
@@ -175,6 +179,7 @@ class EchoPlaylistJob {
 
   Map<String, dynamic> toJson() => {
         'id': id,
+        'playlistId': playlistId,
         'title': title,
         'folderPath': folderPath,
         'createdAtMs': createdAtMs,
@@ -186,6 +191,7 @@ class EchoPlaylistJob {
     final raw = json['tracks'];
     return EchoPlaylistJob(
       id: json['id']?.toString() ?? '',
+      playlistId: json['playlistId']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
       folderPath: json['folderPath']?.toString() ?? '',
       createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
@@ -195,6 +201,12 @@ class EchoPlaylistJob {
     )..finalized = json['finalized'] == true;
   }
 }
+
+/// Optional lookup for tracks already available in the user's music library
+/// (e.g. the same song downloaded earlier or present on device). Returning a
+/// non-empty path marks the track as `skippedExisting` without any network.
+typedef EchoExistingDownloadResolver = Future<String?> Function(
+    String trackId, String title, String artist);
 
 typedef EchoPlaylistReadyCallback = Future<void> Function(
   String folderPath,
@@ -221,6 +233,7 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
     Directory? targetRootOverride,
     this.onPlaylistReady,
     this.onResolveStream,
+    this.existingDownloadResolver,
     this.transcodeBitrateKbps = 192,
   })  : _clientFactory = clientFactory ?? http.Client.new,
         _journalDirOverride = journalDirOverride,
@@ -228,6 +241,7 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
 
   final EchoPlaylistReadyCallback? onPlaylistReady;
   final EchoStreamResolver? onResolveStream;
+  final EchoExistingDownloadResolver? existingDownloadResolver;
   final int transcodeBitrateKbps;
   final http.Client Function() _clientFactory;
   final Directory? _journalDirOverride;
@@ -333,41 +347,185 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
     } catch (_) {}
   }
 
+  static const Set<String> _audioExts = {
+    '.mp3',
+    '.m4a',
+    '.mp4',
+    '.webm',
+    '.opus',
+    '.wav',
+    '.flac',
+    '.ogg',
+    '.aac',
+  };
+
+  static String _normTrackKey(String title, String artist) {
+    final cleaned = SongTitleCleaner.clean(rawTitle: title, rawArtist: artist);
+    return EchoLibraryResolver.normalizeKey(cleaned.title, cleaned.artist);
+  }
+
+  static String _safeStemFor(String title, String artist) {
+    final cleaned = SongTitleCleaner.clean(rawTitle: title, rawArtist: artist);
+    final stem = sanitizeEntryStem('${cleaned.artist} - ${cleaned.title}');
+    return stem.isEmpty ? 'track' : stem;
+  }
+
+  static String _normalizeStem(String value) =>
+      value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+
+  Future<String?> _findExistingInFolder(
+    String folderPath,
+    String safeStem,
+    String sourceExt,
+  ) async {
+    final candidates = <String>{
+      '$safeStem.mp3',
+      '$safeStem$sourceExt',
+    };
+    for (final name in candidates) {
+      final f = File(p.join(folderPath, name));
+      if (f.existsSync() && f.lengthSync() > 0) return f.path;
+    }
+    try {
+      final dir = Directory(folderPath);
+      if (!dir.existsSync()) return null;
+      final normStem = _normalizeStem(safeStem);
+      for (final entity in dir.listSync()) {
+        if (entity is! File) continue;
+        final ext = p.extension(entity.path).toLowerCase();
+        if (!_audioExts.contains(ext)) continue;
+        if (_normalizeStem(p.basenameWithoutExtension(entity.path)) ==
+                normStem &&
+            entity.lengthSync() > 0) {
+          return entity.path;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Detects a track already saved for this playlist, in a previous journal
+  /// job (same track id or normalized title/artist), or in the user's music
+  /// library, so playlist downloads never fetch the same song twice.
+  Future<String?> _findExistingDownload(
+    EchoPlaylistJob job,
+    EchoTrackJob track,
+    String safeStem,
+    String sourceExt,
+  ) async {
+    final inFolder =
+        await _findExistingInFolder(job.folderPath, safeStem, sourceExt);
+    if (inFolder != null) return inFolder;
+
+    final key = _normTrackKey(track.title, track.artist);
+    bool matches(EchoTrackJob t) =>
+        t.trackId == track.trackId ||
+        _normTrackKey(t.title, t.artist) == key;
+    bool usable(EchoTrackJob t) =>
+        t.status == EchoTrackJobStatus.completed ||
+        t.status == EchoTrackJobStatus.skippedExisting;
+
+    for (final otherJob in _jobs) {
+      for (final other in otherJob.tracks) {
+        if (identical(other, track) || !usable(other) || !matches(other)) {
+          continue;
+        }
+        final path = other.finalPath;
+        if (path == null || path.isEmpty) continue;
+        final file = File(path);
+        if (file.existsSync() && file.lengthSync() > 0) return path;
+      }
+    }
+
+    final resolver = existingDownloadResolver;
+    if (resolver != null) {
+      try {
+        final path = await resolver(track.trackId, track.title, track.artist);
+        if (path != null && path.isNotEmpty && File(path).existsSync()) {
+          return path;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Future<EchoPlaylistJob> enqueuePlaylist(EchoCuratedPlaylist playlist) async {
     await load();
+    // Never duplicate an active job for the same playlist (e.g. double tap).
+    final existingActive = _jobs
+        .where((j) =>
+            !j.isFinished &&
+            ((playlist.id.isNotEmpty && j.playlistId == playlist.id) ||
+                j.title == playlist.title))
+        .firstOrNull;
+    if (existingActive != null) {
+      _pump();
+      return existingActive;
+    }
     final root = await _targetRoot();
     final folderName = sanitizeEntryStem(playlist.title).isEmpty
         ? 'Playlist'
         : sanitizeEntryStem(playlist.title);
     final folder = Directory(p.join(root.path, folderName));
     folder.createSync(recursive: true);
+    final tracks = <EchoTrackJob>[];
+    final seenKeys = <String>{};
+    for (var i = 0; i < playlist.tracks.length; i++) {
+      final src = playlist.tracks[i];
+      if (!src.canDownloadMp3) continue;
+      final key = _normTrackKey(src.title, src.artist);
+      if (key.isNotEmpty && !seenKeys.add(key)) continue;
+      final jobTrack = EchoTrackJob(
+        trackId: src.id,
+        title: src.title,
+        artist: src.artist,
+        album: src.album,
+        genre: src.genre,
+        year: src.year,
+        trackNumber: i + 1,
+        coverArtUrl: src.coverArtUrl,
+        downloadUrl: src.downloadUrl,
+        sourceFormat: (src.sourceFormat ?? 'mp3').toLowerCase(),
+      );
+      final safeStem = _safeStemFor(src.title, src.artist);
+      final format = jobTrack.sourceFormat.toLowerCase();
+      final sourceExt = format.startsWith('.') ? format : '.$format';
+      final existing = await _findExistingDownload(
+          EchoPlaylistJob(
+            id: '',
+            playlistId: playlist.id,
+            title: playlist.title,
+            folderPath: folder.path,
+            createdAtMs: 0,
+            tracks: tracks,
+          ),
+          jobTrack,
+          safeStem,
+          sourceExt);
+      if (existing != null) {
+        jobTrack.status = EchoTrackJobStatus.skippedExisting;
+        jobTrack.finalPath = existing;
+        try {
+          final len = File(existing).lengthSync();
+          jobTrack.bytesDone = len;
+          jobTrack.bytesTotal = len;
+        } catch (_) {}
+      }
+      tracks.add(jobTrack);
+    }
     final job = EchoPlaylistJob(
       id: 'dl-${DateTime.now().millisecondsSinceEpoch}-${_idSeq++}',
+      playlistId: playlist.id,
       title: playlist.title,
       folderPath: folder.path,
       createdAtMs: DateTime.now().millisecondsSinceEpoch,
-      tracks: [
-        for (var i = 0; i < playlist.tracks.length; i++)
-          if (playlist.tracks[i].canDownloadMp3)
-            EchoTrackJob(
-              trackId: playlist.tracks[i].id,
-              title: playlist.tracks[i].title,
-              artist: playlist.tracks[i].artist,
-              album: playlist.tracks[i].album,
-              genre: playlist.tracks[i].genre,
-              year: playlist.tracks[i].year,
-              trackNumber: i + 1,
-              coverArtUrl: playlist.tracks[i].coverArtUrl,
-              downloadUrl: playlist.tracks[i].downloadUrl,
-              sourceFormat:
-                  (playlist.tracks[i].sourceFormat ?? 'mp3').toLowerCase(),
-            ),
-      ],
+      tracks: tracks,
     );
     _jobs.insert(0, job);
     await _persist(force: true);
     notifyListeners();
     _pump();
+    unawaited(_maybeFinalize(job));
     return job;
   }
 
@@ -414,10 +572,54 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
   void cancelTrack(String jobId, String trackId) {
     _cancelFlags.add('$jobId:$trackId');
     final track = _findTrack(jobId, trackId);
-    if (track != null && track.status == EchoTrackJobStatus.queued) {
+    if (track != null &&
+        (track.status == EchoTrackJobStatus.queued ||
+            track.status == EchoTrackJobStatus.paused)) {
       track.status = EchoTrackJobStatus.cancelled;
       _persist(force: true);
       notifyListeners();
+    }
+  }
+
+  /// Removes one track from its job and deletes its leftover partial
+  /// file. Used by the "delete failed download" action; drops the job
+  /// entirely when its last track is removed.
+  Future<bool> removeTrack(String jobId, String trackId) async {
+    _cancelFlags.add('$jobId:$trackId');
+    final job = _findJob(jobId);
+    if (job == null) return false;
+    final idx = job.tracks.indexWhere((t) => t.trackId == trackId);
+    if (idx < 0) return false;
+    final track = job.tracks.removeAt(idx);
+    await _deleteLeftover(track);
+    if (job.tracks.isEmpty) _jobs.remove(job);
+    await _persist(force: true);
+    notifyListeners();
+    return true;
+  }
+
+  /// Removes a whole job from the queue and deletes its leftover
+  /// partial files. Completed downloads on disk are kept.
+  Future<bool> removeJob(String jobId) async {
+    final idx = _jobs.indexWhere((j) => j.id == jobId);
+    if (idx < 0) return false;
+    final job = _jobs.removeAt(idx);
+    for (final track in job.tracks) {
+      _cancelFlags.add('${job.id}:${track.trackId}');
+      await _deleteLeftover(track);
+    }
+    await _persist(force: true);
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> _deleteLeftover(EchoTrackJob track) async {
+    for (final path in [track.partPath]) {
+      if (path == null || path.isEmpty) continue;
+      try {
+        final f = File(path);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
     }
   }
 
@@ -515,6 +717,24 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
     var effectiveUrl = track.downloadUrl!;
     var effectiveFormat = track.sourceFormat;
     var ephemeral = false;
+    final safeStem = _safeStemFor(track.title, track.artist);
+    final sourceExt = effectiveFormat.toLowerCase().startsWith('.')
+        ? effectiveFormat.toLowerCase()
+        : '.${effectiveFormat.toLowerCase()}';
+    // Detect already-downloaded tracks BEFORE resolving ephemeral streams or
+    // hitting the network (same folder, earlier jobs, or local library).
+    final existing = await _findExistingDownload(
+        job, track, safeStem, sourceExt);
+    if (existing != null) {
+      track.finalPath = existing;
+      track.status = EchoTrackJobStatus.skippedExisting;
+      try {
+        final len = File(existing).lengthSync();
+        track.bytesDone = len;
+        track.bytesTotal = len;
+      } catch (_) {}
+      return;
+    }
     if (effectiveUrl.startsWith('yt-resolve:')) {
       final videoId = effectiveUrl.substring('yt-resolve:'.length);
       final resolved =
@@ -526,12 +746,10 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
       effectiveFormat = resolved.format;
       ephemeral = true;
     }
-    final stem = sanitizeEntryStem('${track.artist} - ${track.title}');
-    final safeStem = stem.isEmpty ? 'track' : stem;
-    final sourceExt = effectiveFormat.toLowerCase().startsWith('.')
+    final resolvedExt = effectiveFormat.toLowerCase().startsWith('.')
         ? effectiveFormat.toLowerCase()
         : '.${effectiveFormat.toLowerCase()}';
-    var finalPath = p.join(job.folderPath, '$safeStem$sourceExt');
+    var finalPath = p.join(job.folderPath, '$safeStem$resolvedExt');
     if (FileExclusionFilter.shouldExclude(finalPath)) {
       throw StateError('That filename is blocked by Makaw safety filters.');
     }
@@ -721,8 +939,12 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
       await AudioTagEditorService.writeMp3Id3Tags(
         File(finalPath),
         AudioTagMetadata(
-          title: track.title,
-          artist: track.artist,
+          title: SongTitleCleaner.clean(
+                  rawTitle: track.title, rawArtist: track.artist)
+              .title,
+          artist: SongTitleCleaner.clean(
+                  rawTitle: track.title, rawArtist: track.artist)
+              .artist,
           album: track.album.isNotEmpty ? track.album : job.title,
           year: track.year > 0 ? '${track.year}' : null,
           genre: track.genre.isNotEmpty ? track.genre : null,
@@ -740,30 +962,56 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
   }
 
   Future<void> _fetchLrc(String finalPath, EchoTrackJob track) async {
+    final candidates = SongTitleCleaner.lyricsCandidates(
+        track.title, track.artist);
+    if (candidates.isEmpty) return;
+    final client = _clientFactory();
     try {
-      final uri = Uri.parse('https://lrclib.net/api/get').replace(
-        queryParameters: {
-          'track_name': track.title,
-          'artist_name': track.artist,
-        },
-      );
-      final client = _clientFactory();
-      try {
-        final res = await client.get(
-          uri,
-          headers: {'User-Agent': 'Makaw/1.0.31 (Android)'},
-        ).timeout(const Duration(seconds: 15));
-        if (res.statusCode != 200) return;
-        final decoded = jsonDecode(res.body);
-        if (decoded is! Map<String, dynamic>) return;
-        final synced = decoded['syncedLyrics']?.toString().trim() ?? '';
-        if (synced.isEmpty) return;
+      for (final c in candidates.take(2)) {
+        try {
+          final uri = Uri.parse('https://lrclib.net/api/get').replace(
+            queryParameters: {
+              'track_name': c.title,
+              'artist_name': c.artist,
+            },
+          );
+          final res = await client.get(
+            uri,
+            headers: {'User-Agent': 'Makaw/1.0.31 (Android)'},
+          ).timeout(const Duration(seconds: 15));
+          if (res.statusCode != 200) continue;
+          final decoded = jsonDecode(res.body);
+          if (decoded is! Map<String, dynamic>) continue;
+          final synced = decoded['syncedLyrics']?.toString().trim() ?? '';
+          if (synced.isEmpty) continue;
+          final lrcPath = '${p.withoutExtension(finalPath)}.lrc';
+          File(lrcPath).writeAsStringSync(synced, flush: true);
+          return;
+        } catch (_) {}
+      }
+      // Search fallback (e.g. unknown/cleaned artist mismatch).
+      final c = candidates.first;
+      final q = Uri.encodeQueryComponent(
+          c.artist.isNotEmpty ? '${c.artist} ${c.title}' : c.title);
+      final res = await client.get(
+        Uri.parse('https://lrclib.net/api/search?q=$q'),
+        headers: {'User-Agent': 'Makaw/1.0.31 (Android)'},
+      ).timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return;
+      final list = jsonDecode(res.body);
+      if (list is! List) return;
+      for (final item in list) {
+        if (item is! Map<String, dynamic>) continue;
+        final synced = item['syncedLyrics']?.toString().trim() ?? '';
+        if (synced.isEmpty) continue;
         final lrcPath = '${p.withoutExtension(finalPath)}.lrc';
         File(lrcPath).writeAsStringSync(synced, flush: true);
-      } finally {
-        client.close();
+        return;
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      client.close();
+    }
   }
 
   Future<void> _maybeFinalize(EchoPlaylistJob job) async {

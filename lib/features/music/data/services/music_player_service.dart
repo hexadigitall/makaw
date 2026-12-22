@@ -20,6 +20,49 @@ export '../../application/audio_tag_editor_service.dart' show AudioTagMetadata;
 export '../../application/music_smart_mixes.dart' show MusicSmartMix, SmartMixKind;
 export '../../domain/entities/entities.dart';
 
+/// Identifies where the current playback queue came from (Discover playlist,
+/// user playlist, Downloads, Music Library, Cinema) so the player, mini
+/// player and queue sheet can always show "Playing from <title>" and offer
+/// one-tap navigation back to the source tool.
+class PlaybackContext {
+  final String playlistId;
+  final String title;
+  final String sourceName;
+  final bool isDiscover;
+
+  const PlaybackContext({
+    required this.playlistId,
+    required this.title,
+    this.sourceName = '',
+    this.isDiscover = false,
+  });
+
+  static const PlaybackContext library = PlaybackContext(
+    playlistId: 'library',
+    title: 'Music Library',
+    sourceName: 'Makaw Music',
+  );
+
+  String get label => title.trim().isNotEmpty ? title.trim() : 'Music';
+  String get sourceLabel => sourceName.trim();
+
+  @override
+  bool operator ==(Object other) =>
+      other is PlaybackContext &&
+      other.playlistId == playlistId &&
+      other.title == title &&
+      other.sourceName == sourceName &&
+      other.isDiscover == isDiscover;
+
+  @override
+  int get hashCode => Object.hash(playlistId, title, sourceName, isDiscover);
+}
+
+/// Resolves an ephemeral stream sentinel (`yt-resolve:<videoId>`) to a fresh
+/// playable audio URL right before playback.
+typedef ExternalStreamResolver = Future<({String url, String format})?>
+    Function(String videoId);
+
 class MusicPlayerService extends ChangeNotifier {
   static MusicPlayerService? shared;
 
@@ -170,6 +213,12 @@ class MusicPlayerService extends ChangeNotifier {
   bool _isShuffled = false;
   bool get isShuffled => _isShuffled;
   List<SongInfo>? _savedQueue;
+
+  PlaybackContext? _playContext;
+  PlaybackContext? get playContext => _playContext;
+
+  ExternalStreamResolver? externalStreamResolver;
+  int _playGeneration = 0;
 
   LoopMode _loopMode = LoopMode.all;
   LoopMode get loopMode => _loopMode;
@@ -706,26 +755,157 @@ class MusicPlayerService extends ChangeNotifier {
         )
         .toList();
     if (deleted.isEmpty) return;
-    final deletedPaths = deleted.map((s) => s.filePath).toSet();
-    final deletedIds = deleted.map((s) => s.id).toSet();
-    final currentPath = currentSong?.filePath;
-    final currentWasDeleted =
-        currentPath != null && deletedPaths.contains(currentPath);
-    _queue.removeWhere((s) => deletedPaths.contains(s.filePath));
-    _savedQueue?.removeWhere((s) => deletedPaths.contains(s.filePath));
-    if (currentWasDeleted) {
-      _currentIndex = -1;
-      _isPlaying = false;
-      unawaited(player.stop().then((_) {}, onError: (_) {}));
-    } else if (_currentIndex >= 0 && currentPath != null) {
-      _currentIndex = _queue.indexWhere((s) => s.filePath == currentPath);
-    }
-    _favoriteIds.removeWhere(deletedIds.contains);
+    _applyRemovedTracks(
+      removedPaths: deleted.map((s) => s.filePath).toSet(),
+      removedIds: deleted.map((s) => s.id).toSet(),
+      removeFromAllPlaylists: true,
+    );
+  }
+
+  /// Keeps catalog, queue, favorites, playlists and persisted metadata in
+  /// sync when a song file is moved or renamed in place (no playback stop).
+  void remapSongPath(String oldPath, String newPath) {
+    if (oldPath == newPath) return;
+    final oldId = stableIdForPath(oldPath);
+    final newId = stableIdForPath(newPath);
+    SongInfo remap(SongInfo s) => s.filePath == oldPath
+        ? s.copyWith(id: newId, filePath: newPath)
+        : s;
+    _allSongs = _allSongs.map(remap).toList();
+    _queue = _queue.map(remap).toList();
+    _savedQueue = _savedQueue?.map(remap).toList();
+    _favoriteIds = _favoriteIds
+        .map((id) => id == oldId ? newId : id)
+        .toSet()
+        .toList();
     for (final pl in _playlists) {
-      pl.songIds.removeWhere(deletedIds.contains);
+      for (var i = 0; i < pl.songIds.length; i++) {
+        if (pl.songIds[i] == oldId) pl.songIds[i] = newId;
+      }
     }
+    final ov = _tagOverrides.remove(oldPath);
+    if (ov != null) _tagOverrides[newPath] = ov;
+    final offset = _lyricsOffsets.remove(oldPath);
+    if (offset != null) _lyricsOffsets[newPath] = offset;
+    final plays = _playCounts.remove(oldPath);
+    if (plays != null) _playCounts[newPath] = plays;
+    final lastMs = _lastPlayedMs.remove(oldPath);
+    if (lastMs != null) _lastPlayedMs[newPath] = lastMs;
+    unawaited(_saveSongsToCache());
     unawaited(_saveFavorites());
     unawaited(_savePlaylists());
+    unawaited(_saveLyricsOffsets());
+    unawaited(_savePlayHistory());
+    notifyListeners();
+  }
+
+  /// Immediately removes deleted files from the catalog, queue, favorites,
+  /// playlists and playback history. When the currently playing song was
+  /// removed, playback resumes from the next surviving queue track.
+  /// Call this right after a delete so UI and playback update before the
+  /// asynchronous rescan finishes.
+  void removeSongsByPaths(Iterable<String> paths) {
+    final pathSet = paths.map((p) => p.trim()).where((p) => p.isNotEmpty).toSet();
+    if (pathSet.isEmpty) return;
+    final removed = _allSongs
+        .where((s) => pathSet.contains(s.filePath))
+        .toList();
+    final ids = <int>{
+      ...removed.map((s) => s.id),
+      ..._queue
+          .where((s) => pathSet.contains(s.filePath))
+          .map((s) => s.id),
+      for (final s in _savedQueue ?? const <SongInfo>[])
+        if (pathSet.contains(s.filePath)) s.id,
+    };
+    _allSongs.removeWhere((s) => pathSet.contains(s.filePath));
+    _playCounts.removeWhere((k, _) => pathSet.contains(k));
+    _lastPlayedMs.removeWhere((k, _) => pathSet.contains(k));
+    _applyRemovedTracks(
+      removedPaths: pathSet,
+      removedIds: ids,
+      removeFromAllPlaylists: true,
+    );
+    _rebuildMultiFormatKeys(_allSongs);
+    _applySort();
+    unawaited(_saveSongsToCache());
+    unawaited(_savePlayHistory());
+    notifyListeners();
+  }
+
+  void _applyRemovedTracks({
+    required Set<String> removedPaths,
+    required Set<int> removedIds,
+    required bool removeFromAllPlaylists,
+    bool persist = true,
+  }) {
+    bool isRemoved(SongInfo s) =>
+        removedPaths.contains(s.filePath) || removedIds.contains(s.id);
+    final current = currentSong;
+    final currentRemoved = current != null && isRemoved(current);
+    SongInfo? nextTrack;
+    if (currentRemoved) {
+      // Pick the next surviving track in queue order (wrapping for Repeat
+      // All); never repeat the removed track.
+      for (var i = _currentIndex + 1; i < _queue.length; i++) {
+        if (!isRemoved(_queue[i])) {
+          nextTrack = _queue[i];
+          break;
+        }
+      }
+      if (nextTrack == null && _loopMode == LoopMode.all) {
+        for (var i = 0; i < _currentIndex && i < _queue.length; i++) {
+          if (!isRemoved(_queue[i])) {
+            nextTrack = _queue[i];
+            break;
+          }
+        }
+      }
+    }
+    _queue.removeWhere(isRemoved);
+    _savedQueue?.removeWhere(isRemoved);
+
+    if (currentRemoved) {
+      if (nextTrack != null) {
+        final nt = nextTrack;
+        final idx = _queue.indexWhere(
+          (s) => s.id == nt.id && s.filePath == nt.filePath,
+        );
+        if (idx >= 0) {
+          _currentIndex = idx;
+          _playSource(_queue[_currentIndex]);
+        } else {
+          _currentIndex = -1;
+          _isPlaying = false;
+          _playContext = null;
+          _playGeneration++;
+          unawaited(player.stop().then((_) {}, onError: (_) {}));
+        }
+      } else {
+        _currentIndex = -1;
+        _isPlaying = false;
+        _playContext = null;
+        _playGeneration++;
+        unawaited(player.stop().then((_) {}, onError: (_) {}));
+      }
+    } else if (current != null) {
+      final idx = _queue.indexWhere((s) => s.filePath == current.filePath);
+      if (idx >= 0) {
+        _currentIndex = idx;
+      }
+    }
+
+    _favoriteIds.removeWhere(removedIds.contains);
+    if (removeFromAllPlaylists) {
+      for (final pl in _playlists) {
+        pl.songIds.removeWhere(removedIds.contains);
+      }
+    }
+    if (persist) {
+      unawaited(_saveFavorites());
+      unawaited(_savePlaylists());
+    }
+    notifyListeners();
   }
 
   Future<void> _performScanAllSongs({
@@ -914,7 +1094,11 @@ class MusicPlayerService extends ChangeNotifier {
     return keepFirst == null ? ordered : [keepFirst, ...ordered];
   }
 
-  void playSong(int index, {List<SongInfo>? fromList}) {
+  void playSong(
+    int index, {
+    List<SongInfo>? fromList,
+    PlaybackContext? context,
+  }) {
     final list = fromList ?? _allSongs;
     if (index < 0 || index >= list.length) return;
     final picked = list[index];
@@ -937,15 +1121,60 @@ class MusicPlayerService extends ChangeNotifier {
       final qi = _queue.indexWhere((s) => s.id == picked.id);
       _currentIndex = qi >= 0 ? qi : index;
     }
+    if (context != null) {
+      _playContext = context;
+    } else if (fromList != null || _savedQueue == null) {
+      _playContext = PlaybackContext.library;
+    }
     _playSource(_queue[_currentIndex]);
   }
 
-  void playShuffled(List<SongInfo> list) {
+  void playShuffled(List<SongInfo> list, {PlaybackContext? context}) {
     if (list.isEmpty) return;
     _savedQueue = List.from(list);
     _isShuffled = true;
     _queue = _smartOrder(list);
     _currentIndex = 0;
+    _playContext = context ?? PlaybackContext.library;
+    _playSource(_queue[_currentIndex]);
+  }
+
+  /// Starts a whole playlist/context queue at [startIndex]. The tapped track
+  /// plays immediately, the remaining tracks are smart-shuffled by default
+  /// (anti-clustering, no repeats) unless [shuffle] is false. Repeat-one is
+  /// only honoured when the user explicitly selected it.
+  void playContextQueue({
+    required List<SongInfo> tracks,
+    required int startIndex,
+    required PlaybackContext context,
+    bool shuffle = true,
+  }) {
+    if (tracks.isEmpty || startIndex < 0 || startIndex >= tracks.length) {
+      return;
+    }
+    final picked = tracks[startIndex];
+    // Remove duplicate identities so a queue never repeats the same track.
+    final seen = <String>{};
+    final unique = <SongInfo>[];
+    for (final t in tracks) {
+      final key = '${t.id}|${t.filePath}';
+      if (seen.add(key)) unique.add(t);
+    }
+    if (unique.isEmpty) return;
+    final pickedIndex = unique.indexWhere(
+      (t) => t.id == picked.id && t.filePath == picked.filePath,
+    );
+    _savedQueue = List.from(unique);
+    _isShuffled = shuffle;
+    if (shuffle) {
+      _queue = _smartOrder(unique, keepFirst: picked);
+      _currentIndex = 0;
+    } else {
+      _queue = List.from(unique);
+      _currentIndex = pickedIndex >= 0 ? pickedIndex : 0;
+    }
+    _playContext = context;
+    unawaited(_saveSettingsPref());
     _playSource(_queue[_currentIndex]);
   }
 
@@ -973,15 +1202,53 @@ class MusicPlayerService extends ChangeNotifier {
     _duration = Duration(milliseconds: song.duration);
     _position = Duration.zero;
     _isPlaying = true;
+    final generation = ++_playGeneration;
     if (!debugSkipAudioPlayerPlayback) {
       player.setVolume(1.0);
-      player.setAudioSource(
-        song.filePath.startsWith('http://') ||
-                song.filePath.startsWith('https://')
-            ? AudioSource.uri(Uri.parse(song.filePath))
-            : AudioSource.file(song.filePath),
-      );
-      player.play();
+      if (song.filePath.startsWith('yt-resolve:')) {
+        final videoId = song.filePath.substring('yt-resolve:'.length);
+        final resolver = externalStreamResolver;
+        if (resolver == null) {
+          _isPlaying = false;
+        } else {
+          unawaited(resolver(videoId).then((resolved) {
+            if (_disposed || generation != _playGeneration) return;
+            final url = resolved?.url ?? '';
+            if (url.isEmpty) {
+              _isPlaying = false;
+              notifyNowPlaying();
+              return;
+            }
+            unawaited(player.setAudioSource(AudioSource.uri(Uri.parse(url)))
+                .then((_) {
+              if (_disposed || generation != _playGeneration) return;
+              unawaited(player.play());
+            }).catchError((_) {
+              if (_disposed || generation != _playGeneration) return null;
+              _isPlaying = false;
+              notifyNowPlaying();
+              return null;
+            }));
+          }).catchError((_) {
+            if (_disposed || generation != _playGeneration) return;
+            _isPlaying = false;
+            notifyNowPlaying();
+          }));
+        }
+      } else {
+        player.setAudioSource(
+          song.filePath.startsWith('http://') ||
+                  song.filePath.startsWith('https://')
+              ? AudioSource.uri(Uri.parse(song.filePath))
+              : AudioSource.file(song.filePath),
+        ).catchError((_) {
+          if (_disposed || generation != _playGeneration) return null;
+          _isPlaying = false;
+          notifyNowPlaying();
+          return null;
+        });
+        player.play();
+      }
     }
     notifyNowPlaying();
   }
@@ -1014,6 +1281,11 @@ class MusicPlayerService extends ChangeNotifier {
     );
     _queue = [track];
     _currentIndex = 0;
+    _playContext = const PlaybackContext(
+      playlistId: 'video-audio',
+      title: 'Play as Audio',
+      sourceName: 'Cinema',
+    );
     _duration = duration;
     _position = startPosition;
     _isPlaying = true;
@@ -1332,15 +1604,44 @@ class MusicPlayerService extends ChangeNotifier {
 
   void removeSongsFromPlaylist(String name, List<int> songIds) {
     if (name.toLowerCase() == 'favourites' || name.toLowerCase() == 'favorites') {
-      for (final id in songIds) {
+      final removed = songIds.where(_favoriteIds.contains).toSet();
+      if (removed.isEmpty) return;
+      for (final id in removed) {
         if (_favoriteIds.contains(id)) toggleFavorite(id);
       }
+      _applyRemovalForPlaylistContext(name, removed);
       return;
     }
     final pl = _playlists.where((p) => p.name == name).firstOrNull;
     if (pl == null) return;
-    pl.songIds.removeWhere((id) => songIds.contains(id));
-    _savePlaylists(); notifyListeners();
+    final removed = songIds.where(pl.songIds.contains).toSet();
+    if (removed.isEmpty) return;
+    pl.songIds.removeWhere(removed.contains);
+    _savePlaylists();
+    _applyRemovalForPlaylistContext(name, removed);
+    notifyListeners();
+  }
+
+  /// When songs are removed from the playlist that currently owns playback,
+  /// drop them from the queue too and immediately advance to the next track
+  /// if the current song was one of them.
+  void _applyRemovalForPlaylistContext(String name, Set<int> removedIds) {
+    if (removedIds.isEmpty) return;
+    final ctx = _playContext;
+    if (ctx == null) return;
+    final matches = ctx.playlistId == 'user-playlist:$name' ||
+        ctx.playlistId == 'playlist:$name' ||
+        (!ctx.isDiscover &&
+            ctx.title == name &&
+            (ctx.playlistId == 'library' ||
+                ctx.playlistId.startsWith('user-playlist:')));
+    if (!matches) return;
+    _applyRemovedTracks(
+      removedPaths: const <String>{},
+      removedIds: removedIds,
+      removeFromAllPlaylists: false,
+      persist: false,
+    );
   }
 
   void addSongsToPlaylist(String name, List<int> songIds) {
@@ -1409,7 +1710,14 @@ class MusicPlayerService extends ChangeNotifier {
     if (index >= 0 && index < _queue.length && index != _currentIndex) { _queue.removeAt(index); notifyListeners(); }
   }
 
-  void clearQueue() { _queue.clear(); _currentIndex = -1; player.stop(); notifyListeners(); }
+  void clearQueue() {
+    _queue.clear();
+    _currentIndex = -1;
+    _playContext = null;
+    _playGeneration++;
+    player.stop();
+    notifyListeners();
+  }
 
   void reorderQueue(int oldIndex, int newIndex) {
     if (newIndex > oldIndex) newIndex--;
@@ -1625,39 +1933,16 @@ class MusicPlayerService extends ChangeNotifier {
     }
 
     final updated = song.copyWith(filePath: newPath);
-    for (int i = 0; i < _allSongs.length; i++) {
-      if (_allSongs[i].filePath == oldPath) _allSongs[i] = updated;
-    }
-    for (int i = 0; i < _queue.length; i++) {
-      if (_queue[i].filePath == oldPath) _queue[i] = updated;
-    }
+    final ov = _tagOverrides[oldPath];
+    remapSongPath(oldPath, newPath);
+    final finalSong = updated.copyWith(id: stableIdForPath(newPath));
 
-    final ov = _tagOverrides.remove(oldPath);
     if (ov != null) {
-      _tagOverrides[newPath] = ov;
       await AudioTagEditorService.clearOverride(oldPath);
       await AudioTagEditorService.saveOverride(newPath, ov);
     }
-    final offset = _lyricsOffsets.remove(oldPath);
-    if (offset != null) {
-      _lyricsOffsets[newPath] = offset;
-      await _saveLyricsOffsets();
-    }
-    final plays = _playCounts.remove(oldPath);
-    if (plays != null) {
-      _playCounts[newPath] = plays;
-    }
-    final lastMs = _lastPlayedMs.remove(oldPath);
-    if (lastMs != null) {
-      _lastPlayedMs[newPath] = lastMs;
-    }
-    if (plays != null || lastMs != null) {
-      unawaited(_savePlayHistory());
-    }
 
-    unawaited(_saveSongsToCache());
-    notifyListeners();
-    return updated;
+    return finalSong;
   }
 
   /// Returns saved per-track lyric timing offset in milliseconds (`MP5`).

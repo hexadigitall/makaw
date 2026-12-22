@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 
 import 'echo_catalog.dart';
+import '../../../application/song_title_cleaner.dart';
 
 /// TEMPORARY QA SOURCE — owner-directed 2026-12-22, remove before any
 /// store submission (see COORDINATION Dec 22 removal checklist).
@@ -67,15 +68,18 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
   }) {
     final videoId = _videoIdOf(item);
     if (videoId.isEmpty) return null;
-    final title = item['title']?.toString().trim() ?? '';
-    if (title.isEmpty) return null;
+    final rawTitle = item['title']?.toString().trim() ?? '';
+    if (rawTitle.isEmpty) return null;
+    final rawAuthor = item['author']?.toString().trim() ?? 'Unknown Artist';
+    final cleaned =
+        SongTitleCleaner.clean(rawTitle: rawTitle, rawArtist: rawAuthor);
     final lengthSeconds = _intOf(item['lengthSeconds']);
     final thumbnail = _thumbnailOf(item, base) ??
         'https://i.ytimg.com/vi/$videoId/mqdefault.jpg';
     return EchoCatalogTrack(
       id: 'yt-$videoId',
-      title: title,
-      artist: item['author']?.toString().trim() ?? 'Unknown Artist',
+      title: cleaned.title,
+      artist: cleaned.artist,
       album: album,
       durationSeconds: lengthSeconds,
       sourceName: 'YouTube',
@@ -324,6 +328,277 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
       debugPrint('[EchoDiscover] YouTube expandPlaylist failed: $e');
       return null;
     }
+  }
+
+  /// Popular artistes per region for "Best of <artiste>" playlist picks.
+  static Map<String, List<String>> get regionArtistes => const {
+        'Nigeria': [
+          'Burna Boy',
+          'Wizkid',
+          'Davido',
+          'Rema',
+          'Asake',
+          'Ayra Starr',
+          'Tems',
+          'Fireboy DML',
+          'Olamide',
+          'Seyi Vibez',
+          'Omah Lay',
+          'Adekunle Gold',
+          'Tiwa Savage',
+          'Kizz Daniel',
+        ],
+        'US': [
+          'Taylor Swift',
+          'Drake',
+          'Kendrick Lamar',
+          'The Weeknd',
+          'Billie Eilish',
+          'Ariana Grande',
+          'Bruno Mars',
+          'Beyoncé',
+          'Rihanna',
+          'Post Malone',
+          'SZA',
+          'Morgan Wallen',
+          'Sabrina Carpenter',
+          'Travis Scott',
+        ],
+        'UK': [
+          'Adele',
+          'Ed Sheeran',
+          'Central Cee',
+          'Dua Lipa',
+          'Coldplay',
+          'Stormzy',
+          'Harry Styles',
+          'Sam Smith',
+          'Dave',
+          'Little Simz',
+          'Lewis Capaldi',
+          'Charli XCX',
+          'PinkPantheress',
+          'Arlo Parks',
+        ],
+        'Global': [
+          'Burna Boy',
+          'Wizkid',
+          'Davido',
+          'Rema',
+          'Tems',
+          'Taylor Swift',
+          'Drake',
+          'The Weeknd',
+          'Billie Eilish',
+          'Bad Bunny',
+          'Rihanna',
+          'Bruno Mars',
+          'Kendrick Lamar',
+          'SZA',
+        ],
+      };
+
+  static const Map<String, String> regionLabels = {
+    'Nigeria': 'Nigeria',
+    'US': 'United States',
+    'UK': 'United Kingdom',
+    'Global': 'World',
+  };
+
+  static const Map<String, String> regionContinents = {
+    'Nigeria': 'Africa',
+    'US': 'North America',
+    'UK': 'Europe',
+    'Global': 'World',
+  };
+
+  static const List<String> topYearGenres = [
+    'Afrobeats',
+    'Amapiano',
+    'Gospel',
+    'Hip-Hop',
+    'Pop',
+    'R&B',
+    'Country',
+    'Rock',
+    'Latin',
+    'Dancehall',
+    'Electronic',
+    'Classical',
+    'Jazz',
+    'Ambient',
+    'Highlife',
+    'Reggae',
+  ];
+
+  static String _monthName(int month) => const [
+        'January',
+        'February',
+        'March',
+        'April',
+        'May',
+        'June',
+        'July',
+        'August',
+        'September',
+        'October',
+        'November',
+        'December',
+      ][(month - 1).clamp(0, 11)];
+
+  /// Award-show / best-of-the-year queries per region for the
+  /// "Award Winning" playlist template (country/continent/genre/year aware).
+  static List<String> awardQueries(String region, {int? year}) {
+    final y = year ?? DateTime.now().year;
+    final prev = y - 1;
+    final continent = regionContinents[region] ?? 'World';
+    return switch (region) {
+      EchoRegions.nigeria => [
+          'Headies award winning songs $y playlist',
+          'Award winning Afrobeats songs in Nigeria in $y playlist',
+          'Grammy winning African songs $y playlist',
+          'AFRIMMA award winning songs $y playlist',
+          'Award winning gospel songs in Nigeria in $y playlist',
+          'Award winning songs in Africa in $prev playlist',
+        ],
+      EchoRegions.us => [
+          'Grammy winning songs $y playlist',
+          'Billboard award winning songs $y playlist',
+          'BET award winning songs $y playlist',
+          'Award winning pop songs in United States in $y playlist',
+          'Award winning hip hop songs in United States in $y playlist',
+          'American Music Award winning songs $prev playlist',
+        ],
+      EchoRegions.uk => [
+          'BRIT award winning songs $y playlist',
+          'Mercury Prize winning songs $prev playlist',
+          'MOBO award winning songs $y playlist',
+          'Award winning songs in United Kingdom in $y playlist',
+          'Award winning pop songs in Europe in $y playlist',
+          'Grammy winning UK songs $y playlist',
+        ],
+      _ => [
+          'Grammy winning songs $y playlist',
+          'Billboard award winning songs $y playlist',
+          'BET award winning songs $y playlist',
+          'Award winning songs in $continent in $y playlist',
+          'MTV VMA winning songs $y playlist',
+          'Award winning songs in World in $prev playlist',
+        ],
+    };
+  }
+
+  /// Playlist-search templates offered as chips on Discover. Queries embed
+  /// the current year/month so refreshes keep surfacing current playlists.
+  static const Map<String, String> playlistTemplates = {
+    'best_of': 'Best of Artistes',
+    'top_year': 'Top Songs of Year',
+    'awards': 'Award Winning',
+    'trending': 'Trending Now',
+    'new_releases': 'New Releases',
+    'essentials': 'Timeless Hits',
+  };
+
+  Future<EchoCuratedPlaylist?> _topPlaylistForQuery(
+    String query,
+    http.Client client, {
+    required String region,
+    int maxTracks = 60,
+  }) async {
+    try {
+      final decoded = await _getJson(
+        '/api/v1/search?q=${Uri.encodeQueryComponent(query)}&type=playlist',
+        client,
+      );
+      final summaries = parsePlaylistSummaries(decoded)
+          .where((s) => s.videoCount == 0 || s.videoCount >= 5)
+          .toList();
+      for (final summary in summaries) {
+        final expanded = await expandPlaylist(
+          summary,
+          client,
+          maxTracks: maxTracks,
+          region: region,
+          category: 'Playlists',
+        );
+        if (expanded != null && expanded.tracks.isNotEmpty) return expanded;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('[EchoDiscover] playlist query failed ($query): $e');
+      return null;
+    }
+  }
+
+  /// Resolves a playlist template into real expanded playlists of individual
+  /// tracks (one per query, parallel, de-duplicated). Supports continuously
+  /// refreshed Best of / Top of year / Award winning / Trending / New
+  /// releases / Timeless hits families.
+  Future<List<EchoCuratedPlaylist>> fetchTemplate(
+    String template, {
+    required String region,
+    required http.Client client,
+  }) async {
+    final now = DateTime.now();
+    final year = now.year;
+    final month = _monthName(now.month);
+    final label = regionLabels[region] ?? 'World';
+    final List<String> queries;
+    switch (template) {
+      case 'best_of':
+        final artistes = regionArtistes[region] ?? regionArtistes['Global']!;
+        queries = [
+          for (final a in artistes.take(8)) 'Best of $a playlist $year',
+        ];
+      case 'top_year':
+        queries = [
+          for (final g in topYearGenres.take(8))
+            'Top $g songs of $year playlist',
+        ];
+      case 'awards':
+        queries = awardQueries(region, year: year);
+      case 'trending':
+        queries = [
+          'Trending songs $label $month $year playlist',
+          'Top hits $month $year playlist',
+          'Viral songs $year playlist',
+          'Trending Afrobeats songs $year playlist',
+          'Trending pop songs $year playlist',
+          'Trending hip hop songs $year playlist',
+        ];
+      case 'new_releases':
+        queries = [
+          'New songs $month $year playlist',
+          'New music $year playlist',
+          'New Afrobeats songs $year playlist',
+          'New pop songs $year playlist',
+          'New R&B songs $year playlist',
+          'New hip hop songs $year playlist',
+        ];
+      case 'essentials':
+        queries = [
+          'Classic hits playlist',
+          'Throwback hits playlist',
+          '90s 2000s hits playlist',
+          'Best love songs playlist',
+          'Party hits playlist',
+          'Road trip songs playlist',
+        ];
+      default:
+        queries = ['$template playlist $year'];
+    }
+    final results = await Future.wait([
+      for (final q in queries)
+        _topPlaylistForQuery(q, client, region: region),
+    ]);
+    final seen = <String>{};
+    final out = <EchoCuratedPlaylist>[];
+    for (final pl in results.whereType<EchoCuratedPlaylist>()) {
+      if (seen.add(pl.id)) out.add(pl);
+    }
+    debugPrint(
+        '[EchoDiscover] YouTube template $template → ${out.length} playlists ($region)');
+    return out;
   }
 
   /// Region-appropriate category picks for the Discover home.

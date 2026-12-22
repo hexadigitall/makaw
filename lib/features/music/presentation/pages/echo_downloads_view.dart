@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../application/audio_tag_editor_service.dart';
+import '../../application/song_title_cleaner.dart';
 import '../../data/services/echo_discover/echo_playlist_download_manager.dart';
 import '../../data/services/music_player_service.dart';
-import '../../domain/entities/song_info.dart';
 
 /// Echo Downloads drawer (`AN-PARITY-ECHODISCOVER`): live playlist jobs
 /// from the persisted queue journal with per-track pause/resume/retry/
@@ -15,11 +15,15 @@ import '../../domain/entities/song_info.dart';
 class EchoDownloadsView extends StatefulWidget {
   final EchoPlaylistDownloadManager manager;
   final MusicPlayerService music;
+  final VoidCallback? onOpenLibrary;
+  final VoidCallback? onOpenDiscover;
 
   const EchoDownloadsView({
     super.key,
     required this.manager,
     required this.music,
+    this.onOpenLibrary,
+    this.onOpenDiscover,
   });
 
   @override
@@ -41,27 +45,74 @@ class _EchoDownloadsViewState extends State<EchoDownloadsView> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
-  void _playCompleted(EchoTrackJob track) {
-    final path = track.finalPath;
-    if (path == null) return;
-    var title = track.title;
-    var artist = track.artist;
-    var album = track.album;
-    try {
-      final tags = AudioTagEditorService.readMp3Id3Tags(File(path));
-      if (tags != null) {
-        if (tags.title.isNotEmpty) title = tags.title;
-        if (tags.artist.isNotEmpty) artist = tags.artist;
-        if (tags.album.isNotEmpty) album = tags.album;
+  List<SongInfo> _playableJobSongs(EchoPlaylistJob job) {
+    final out = <SongInfo>[];
+    for (final track in job.tracks) {
+      final path = track.finalPath;
+      if (path == null || path.isEmpty) continue;
+      if (track.status != EchoTrackJobStatus.completed &&
+          track.status != EchoTrackJobStatus.skippedExisting) {
+        continue;
       }
-    } catch (_) {}
-    widget.music.playSongInfo(SongInfo(
-      id: path.hashCode.abs(),
-      title: title,
-      artist: artist,
-      album: album,
-      filePath: path,
-    ));
+      if (!File(path).existsSync()) continue;
+      var title = track.title;
+      var artist = track.artist;
+      var album = track.album;
+      try {
+        final tags = AudioTagEditorService.readMp3Id3Tags(File(path));
+        if (tags != null) {
+          if (tags.title.isNotEmpty) title = tags.title;
+          if (tags.artist.isNotEmpty) artist = tags.artist;
+          if (tags.album.isNotEmpty) album = tags.album;
+        }
+      } catch (_) {}
+      final cleaned =
+          SongTitleCleaner.clean(rawTitle: title, rawArtist: artist);
+      out.add(SongInfo(
+        id: path.hashCode.abs(),
+        title: cleaned.title,
+        artist: cleaned.artist,
+        album: album,
+        filePath: path,
+        artworkUrl: track.coverArtUrl,
+        sourceLabel: 'Makaw Downloads',
+      ));
+    }
+    return out;
+  }
+
+  void _playJob(EchoPlaylistJob job, {String? startTrackId}) {
+    final songs = _playableJobSongs(job);
+    if (songs.isEmpty) {
+      MakawToast.warning(context, 'No completed downloads to play yet');
+      return;
+    }
+    var startIndex = 0;
+    if (startTrackId != null) {
+      final idx = job.tracks.indexWhere((t) => t.trackId == startTrackId);
+      if (idx >= 0) {
+        final path = job.tracks[idx].finalPath;
+        final match = songs.indexWhere((s) => s.filePath == path);
+        if (match >= 0) startIndex = match;
+      }
+    }
+    widget.music.playContextQueue(
+      tracks: songs,
+      startIndex: startIndex,
+      context: PlaybackContext(
+        playlistId: 'downloads-${job.id}',
+        title: job.title,
+        sourceName: 'Makaw Downloads',
+      ),
+      shuffle: false,
+    );
+    MakawToast.info(
+      context,
+      '${songs.length} offline tracks',
+      title: 'Playing from ${job.title}',
+      actionLabel: 'Player',
+      onAction: () => widget.music.setShowNowPlaying(true),
+    );
   }
 
   @override
@@ -90,6 +141,14 @@ class _EchoDownloadsViewState extends State<EchoDownloadsView> {
                       'Songs you save from Discover & Charts land here for offline listening.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: _c.textMuted, fontSize: 12)),
+                  if (widget.onOpenDiscover != null) ...[
+                    const SizedBox(height: 14),
+                    OutlinedButton.icon(
+                      onPressed: widget.onOpenDiscover,
+                      icon: const Icon(Icons.explore_rounded, size: 17),
+                      label: const Text('Browse Discover'),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -138,6 +197,13 @@ class _EchoDownloadsViewState extends State<EchoDownloadsView> {
                     ],
                   ),
                 ),
+                if (job.doneCount > 0)
+                  IconButton(
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    tooltip: 'Play downloaded tracks',
+                    color: _c.accentIndigo,
+                    onPressed: () => _playJob(job),
+                  ),
                 IconButton(
                   icon: const Icon(Icons.pause_circle_outline_rounded),
                   tooltip: 'Pause all',
@@ -149,6 +215,16 @@ class _EchoDownloadsViewState extends State<EchoDownloadsView> {
                   tooltip: 'Resume all',
                   color: _c.accentIndigo,
                   onPressed: () => widget.manager.resumeAll(job.id),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  tooltip: 'Delete playlist download',
+                  color: _c.textMuted,
+                  onPressed: () async {
+                    final removed = await widget.manager.removeJob(job.id);
+                    if (!mounted || !removed) return;
+                    MakawToast.success(context, 'Download entry deleted');
+                  },
                 ),
               ],
             ),
@@ -196,6 +272,7 @@ class _EchoDownloadsViewState extends State<EchoDownloadsView> {
     return ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,
+      onTap: playable ? () => _playJob(job, startTrackId: track.trackId) : null,
       leading: Icon(statusIcon, color: statusColor, size: 20),
       title: Text(track.title,
           maxLines: 1,
@@ -225,7 +302,7 @@ class _EchoDownloadsViewState extends State<EchoDownloadsView> {
               icon: const Icon(Icons.play_circle_outline_rounded, size: 20),
               tooltip: 'Play in Echo',
               color: _c.accentIndigo,
-              onPressed: () => _playCompleted(track),
+              onPressed: () => _playJob(job, startTrackId: track.trackId),
             ),
           if (active || status == EchoTrackJobStatus.queued)
             IconButton(
@@ -242,16 +319,30 @@ class _EchoDownloadsViewState extends State<EchoDownloadsView> {
               onPressed: () => widget.manager.resumeTrack(job.id, track.trackId),
             ),
           if (status == EchoTrackJobStatus.failed ||
-              status == EchoTrackJobStatus.cancelled)
+              status == EchoTrackJobStatus.cancelled) ...[
             IconButton(
               icon: const Icon(Icons.refresh_rounded, size: 18),
               tooltip: 'Retry',
               color: _c.accentIndigo,
               onPressed: () => widget.manager.retryTrack(job.id, track.trackId),
             ),
-          if (status != EchoTrackJobStatus.completed &&
-              status != EchoTrackJobStatus.skippedExisting &&
-              status != EchoTrackJobStatus.cancelled)
+            IconButton(
+              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              tooltip: 'Delete',
+              color: _c.textMuted,
+              onPressed: () async {
+                final removed =
+                    await widget.manager.removeTrack(job.id, track.trackId);
+                if (!mounted || !removed) return;
+                MakawToast.success(context, 'Failed download removed');
+              },
+            ),
+          ],
+          if (status == EchoTrackJobStatus.queued ||
+              status == EchoTrackJobStatus.downloading ||
+              status == EchoTrackJobStatus.transcoding ||
+              status == EchoTrackJobStatus.tagging ||
+              status == EchoTrackJobStatus.paused)
             IconButton(
               icon: const Icon(Icons.close_rounded, size: 18),
               tooltip: 'Cancel',

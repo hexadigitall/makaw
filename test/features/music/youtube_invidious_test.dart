@@ -7,7 +7,6 @@ import 'package:http/testing.dart';
 import 'package:makaw/features/music/data/services/echo_discover/echo_catalog.dart';
 import 'package:makaw/features/music/data/services/echo_discover/echo_playlist_download_manager.dart';
 import 'package:makaw/features/music/data/services/echo_discover/youtube_invidious_provider.dart';
-import 'package:path/path.dart' as p;
 
 Map<String, dynamic> _videoItem({
   String id = 'abc123',
@@ -250,6 +249,130 @@ void main() {
         expect(pl.tracks.first.album, startsWith('Expanded '));
       }
       expect(out.every((p) => p.category == 'Playlists'), isTrue);
+    });
+  });
+
+  group('YouTubeInvidiousProvider templates', () {
+    test('template tables are region-aware', () {
+      expect(YouTubeInvidiousProvider.playlistTemplates.keys,
+          containsAll(['best_of', 'top_year', 'awards']));
+      expect(YouTubeInvidiousProvider.regionArtistes['Nigeria'],
+          contains('Burna Boy'));
+      expect(YouTubeInvidiousProvider.regionArtistes['UK'], contains('Adele'));
+      expect(
+          YouTubeInvidiousProvider.awardQueries('Nigeria', year: 2026).first,
+          contains('Headies'));
+      expect(YouTubeInvidiousProvider.awardQueries('US', year: 2026).first,
+          contains('Grammy'));
+      expect(
+          YouTubeInvidiousProvider.awardQueries('Global', year: 2026)
+              .every((q) => q.contains('2026') || q.contains('2025')),
+          isTrue);
+    });
+
+    test('fetchTemplate best_of expands one playlist per region artiste',
+        () async {
+      final queries = <String>[];
+      final client = MockClient((req) async {
+        if (req.url.path.contains('/search')) {
+          final q = req.url.queryParameters['q'] ?? '';
+          queries.add(q);
+          return http.Response(
+            jsonEncode([
+              {
+                'type': 'playlist',
+                'playlistId': 'PL-${queries.length}',
+                'title': 'For $q',
+                'author': 'Curator',
+                'videoCount': 8,
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.url.path.startsWith('/api/v1/playlists/')) {
+          final pid = req.url.path.split('/').last;
+          return http.Response(
+            jsonEncode({
+              'title': 'Expanded $pid',
+              'author': 'Curator',
+              'videos': [
+                {
+                  'type': 'video',
+                  'videoId': 'v-$pid',
+                  'title': 'Song $pid',
+                  'author': 'Artist',
+                  'lengthSeconds': 180,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      const provider = YouTubeInvidiousProvider();
+      final out = await provider.fetchTemplate('best_of',
+          region: 'Nigeria', client: client);
+      expect(queries.length, 8);
+      expect(queries.first, contains('Burna Boy'));
+      expect(out.length, 8);
+      expect(out.every((p) => p.sourceName == 'YouTube'), isTrue);
+      expect(out.first.tracks.single.id, startsWith('yt-v-PL-'));
+      expect(out.first.supportsFullMp3, isTrue);
+    });
+
+    test('fetchTemplate awards and top_year use their query families',
+        () async {
+      final queries = <String>[];
+      final client = MockClient((req) async {
+        if (req.url.path.contains('/search')) {
+          final q = req.url.queryParameters['q'] ?? '';
+          queries.add(q);
+          return http.Response(
+            jsonEncode([
+              {
+                'type': 'playlist',
+                'playlistId': 'PL-${queries.length}',
+                'title': 'For $q',
+                'author': 'Curator',
+                'videoCount': 10,
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.url.path.startsWith('/api/v1/playlists/')) {
+          final pid = req.url.path.split('/').last;
+          return http.Response(
+            jsonEncode({
+              'title': 'Expanded $pid',
+              'author': 'Curator',
+              'videos': [
+                {
+                  'type': 'video',
+                  'videoId': 'v-$pid',
+                  'title': 'Song $pid',
+                  'author': 'Artist',
+                  'lengthSeconds': 200,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      const provider = YouTubeInvidiousProvider();
+      final awards = await provider.fetchTemplate('awards',
+          region: 'US', client: client);
+      expect(awards.length, 6);
+      expect(queries.any((q) => q.contains('Grammy')), isTrue);
+      queries.clear();
+      final top = await provider.fetchTemplate('top_year',
+          region: 'Global', client: client);
+      expect(top.length, 8);
+      expect(queries.first, contains('Top Afrobeats songs of'));
     });
   });
 
