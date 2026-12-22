@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -149,6 +150,382 @@ class IrisImageEditService {
     }
     return out;
   }
+
+  /// One-tap auto enhance: per-channel black/white stretch plus a mild
+  /// saturation lift. Deterministic; safe on already-well-exposed photos.
+  static img.Image autoEnhance(img.Image src) {
+    final mins = [255, 255, 255];
+    final maxs = [0, 0, 0];
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        final channels = [p.r.toInt(), p.g.toInt(), p.b.toInt()];
+        for (var c = 0; c < 3; c++) {
+          if (channels[c] < mins[c]) mins[c] = channels[c];
+          if (channels[c] > maxs[c]) maxs[c] = channels[c];
+        }
+      }
+    }
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: src.numChannels);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        final values = [p.r.toDouble(), p.g.toDouble(), p.b.toDouble()];
+        var sum = 0.0;
+        for (var c = 0; c < 3; c++) {
+          final range = (maxs[c] - mins[c]).clamp(1, 255);
+          var v = (values[c] - mins[c]) * 255.0 / range;
+          // Gentle S-curve toward the stretched value.
+          v = v + (v - values[c]) * 0.25;
+          values[c] = v.clamp(0.0, 255.0);
+          sum += values[c];
+        }
+        final gray = sum / 3;
+        for (var c = 0; c < 3; c++) {
+          values[c] = (gray + (values[c] - gray) * 1.12).clamp(0.0, 255.0);
+        }
+        out.setPixelRgba(x, y, values[0].round(), values[1].round(),
+            values[2].round(), p.a.toInt());
+      }
+    }
+    return out;
+  }
+
+  /// Exposure/shadow/highlight/vibrance/tint tone adjustment.
+  /// Sliders are in −1.0…1.0 (exposure in stops −2…2 via [exposureStops]).
+  static img.Image toneAdjust(
+    img.Image src, {
+    double exposureStops = 0,
+    double shadows = 0,
+    double highlights = 0,
+    double vibrance = 0,
+    double tint = 0,
+  }) {
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: src.numChannels);
+    final exposureFactor = pow(2.0, exposureStops).toDouble();
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        var r = p.r.toDouble() * exposureFactor;
+        var g = p.g.toDouble() * exposureFactor;
+        var b = p.b.toDouble() * exposureFactor;
+        final lum = (0.2126 * r + 0.587 * g + 0.0722 * b) / 255.0;
+        if (shadows != 0) {
+          final lift = shadows * 36.0 * (1 - lum) * (1 - lum);
+          r += lift;
+          g += lift;
+          b += lift;
+        }
+        if (highlights != 0) {
+          final lum2 = (0.2126 * r + 0.587 * g + 0.0722 * b) / 255.0;
+          final lift = highlights * 36.0 * lum2 * lum2;
+          r += lift;
+          g += lift;
+          b += lift;
+        }
+        if (vibrance != 0) {
+          final gray = (r + g + b) / 3;
+          final spread = (max(max(r, g), b) - min(min(r, g), b)) / 255.0;
+          final boost = 1.0 + vibrance * 0.9 * (1.0 - spread.clamp(0.0, 1.0));
+          r = gray + (r - gray) * boost;
+          g = gray + (g - gray) * boost;
+          b = gray + (b - gray) * boost;
+        }
+        if (tint != 0) {
+          r *= 1.0 + 0.10 * tint;
+          b *= 1.0 - 0.10 * tint;
+        }
+        out.setPixelRgba(
+          x,
+          y,
+          r.round().clamp(0, 255),
+          g.round().clamp(0, 255),
+          b.round().clamp(0, 255),
+          p.a.toInt(),
+        );
+      }
+    }
+    return out;
+  }
+
+  /// Gaussian blur on a copy, radius clamped to the image size
+  /// (the separable kernel throws when radius exceeds the frame).
+  static img.Image _blurredCopy(img.Image src, int radius) {
+    final maxR = (min(src.width, src.height) / 2).floor().clamp(1, 1024);
+    final r = radius.clamp(1, maxR);
+    return img.gaussianBlur(img.Image.from(src), radius: r);
+  }
+
+  /// Unsharp-mask sharpening: src + amount·(src − gaussianBlur(src)).
+  static img.Image sharpen(img.Image src, {double amount = 0.6}) {
+    final blurred = _blurredCopy(src, 2);
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: src.numChannels);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        final bp = blurred.getPixel(x, y);
+        int ch(num v, num bv) =>
+            (v + (v - bv) * amount).round().clamp(0, 255);
+        out.setPixelRgba(
+            x, y, ch(p.r, bp.r), ch(p.g, bp.g), ch(p.b, bp.b), p.a.toInt());
+      }
+    }
+    return out;
+  }
+
+  /// Radial darkening toward the corners ([strength] 0…1).
+  static img.Image vignette(img.Image src, {double strength = 0.5}) {
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: src.numChannels);
+    final cx = src.width / 2;
+    final cy = src.height / 2;
+    final maxDist = sqrt(cx * cx + cy * cy);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        final dx = (x - cx) / maxDist;
+        final dy = (y - cy) / maxDist;
+        final d = sqrt(dx * dx + dy * dy).clamp(0.0, 1.0);
+        final t = ((d - 0.55) / 0.45).clamp(0.0, 1.0);
+        final smooth = t * t * (3 - 2 * t);
+        final factor = 1.0 - strength * 0.8 * smooth;
+        out.setPixelRgba(
+          x,
+          y,
+          (p.r * factor).round().clamp(0, 255),
+          (p.g * factor).round().clamp(0, 255),
+          (p.b * factor).round().clamp(0, 255),
+          p.a.toInt(),
+        );
+      }
+    }
+    return out;
+  }
+
+  /// Deterministic film grain ([seed] fixes the pattern for tests).
+  static img.Image grain(img.Image src, {int amount = 18, int seed = 42}) {
+    final random = Random(seed);
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: src.numChannels);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        final delta = (random.nextDouble() * 2 - 1) * amount;
+        int ch(num v) => (v + delta).round().clamp(0, 255);
+        out.setPixelRgba(x, y, ch(p.r), ch(p.g), ch(p.b), p.a.toInt());
+      }
+    }
+    return out;
+  }
+
+  /// Rotates by [degrees] (−45…45 typical) and center-crops back to the
+  /// original aspect/dimensions so corners never invent content area.
+  static img.Image straighten(img.Image src, double degrees) {
+    if (degrees.abs() < 0.01) return src;
+    final rotated = img.copyRotate(src, angle: degrees);
+    final aspect = src.width / src.height;
+    var cropW = min(rotated.width.toDouble(), rotated.height * aspect);
+    var cropH = cropW / aspect;
+    if (cropH > rotated.height) {
+      cropH = rotated.height.toDouble();
+      cropW = cropH * aspect;
+    }
+    final x = ((rotated.width - cropW) / 2).round().clamp(0, rotated.width - 1);
+    final y =
+        ((rotated.height - cropH) / 2).round().clamp(0, rotated.height - 1);
+    final cropped = img.copyCrop(
+      rotated,
+      x: x,
+      y: y,
+      width: cropW.round().clamp(1, rotated.width - x),
+      height: cropH.round().clamp(1, rotated.height - y),
+    );
+    if (cropped.width == src.width && cropped.height == src.height) {
+      return cropped;
+    }
+    return img.copyResize(cropped, width: src.width, height: src.height);
+  }
+
+  /// Center-crops to the [ratioW]:[ratioH] aspect (e.g. 9:16, 4:5, 3:2).
+  static img.Image cropToAspect(img.Image src, int ratioW, int ratioH) {
+    final aspect = ratioW / ratioH;
+    var w = src.width.toDouble();
+    var h = src.height.toDouble();
+    if (w / h > aspect) {
+      w = h * aspect;
+    } else {
+      h = w / aspect;
+    }
+    final x = ((src.width - w) / 2).round().clamp(0, src.width - 1);
+    final y = ((src.height - h) / 2).round().clamp(0, src.height - 1);
+    return img.copyCrop(
+      src,
+      x: x,
+      y: y,
+      width: w.round().clamp(1, src.width - x),
+      height: h.round().clamp(1, src.height - y),
+    );
+  }
+
+  /// Downscales so the longest edge is at most [maxEdge] (no upscale).
+  static img.Image resizeToMaxEdge(img.Image src, int maxEdge) {
+    if (max(src.width, src.height) <= maxEdge) return src;
+    if (src.width >= src.height) {
+      return img.copyResize(src, width: maxEdge);
+    }
+    return img.copyResize(src, height: maxEdge);
+  }
+
+  /// Gaussian-blurs only [rect] (redaction), leaving the rest untouched.
+  static img.Image blurRegion(
+    img.Image src,
+    int x,
+    int y,
+    int width,
+    int height, {
+    int radius = 12,
+  }) {
+    final blurred = _blurredCopy(src, radius);
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: src.numChannels);
+    for (var j = 0; j < src.height; j++) {
+      for (var i = 0; i < src.width; i++) {
+        final inRect = i >= x && i < x + width && j >= y && j < y + height;
+        final p = inRect ? blurred.getPixel(i, j) : src.getPixel(i, j);
+        out.setPixelRgba(
+            i, j, p.r.toInt(), p.g.toInt(), p.b.toInt(), p.a.toInt());
+      }
+    }
+    return out;
+  }
+
+  /// Draws [text] bottom-right in white with a soft shadow.
+  static img.Image watermark(img.Image src, String text) {
+    final out = img.Image.from(src);
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return out;
+    img.drawString(
+      out,
+      trimmed,
+      font: img.arial24,
+      x: out.width - 18,
+      y: out.height - 44,
+      rightJustify: true,
+      color: img.ColorRgba8(0, 0, 0, 140),
+    );
+    img.drawString(
+      out,
+      trimmed,
+      font: img.arial24,
+      x: out.width - 20,
+      y: out.height - 46,
+      rightJustify: true,
+      color: img.ColorRgba8(255, 255, 255, 205),
+    );
+    return out;
+  }
+
+  /// Composites an alpha-carrying image (typically after background
+  /// removal) over a fill: transparent / solid white / studio dark /
+  /// blurred self (portrait blur).
+  static img.Image compositeBackground(
+      img.Image src, IrisBgFill mode) {
+    if (mode == IrisBgFill.transparent) return src;
+    img.Image background;
+    switch (mode) {
+      case IrisBgFill.transparent:
+        background = src;
+      case IrisBgFill.solidWhite:
+        background = img.Image(
+            width: src.width, height: src.height, numChannels: 4);
+        for (var y = 0; y < src.height; y++) {
+          for (var x = 0; x < src.width; x++) {
+            background.setPixelRgba(x, y, 255, 255, 255, 255);
+          }
+        }
+      case IrisBgFill.studioDark:
+        background = img.Image(
+            width: src.width, height: src.height, numChannels: 4);
+        for (var y = 0; y < src.height; y++) {
+          for (var x = 0; x < src.width; x++) {
+            background.setPixelRgba(x, y, 31, 36, 48, 255);
+          }
+        }
+      case IrisBgFill.portraitBlur:
+        if (!hasAlpha(src)) return src;
+        background = _blurredCopy(src, 14);
+    }
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: 4);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final fg = src.getPixel(x, y);
+        final bk = background.getPixel(x, y);
+        final a = fg.a.toDouble() / 255.0;
+        int blend(num f, num b) => (f * a + b * (1 - a)).round().clamp(0, 255);
+        out.setPixelRgba(
+          x,
+          y,
+          blend(fg.r, bk.r),
+          blend(fg.g, bk.g),
+          blend(fg.b, bk.b),
+          255,
+        );
+      }
+    }
+    return out;
+  }
+
+  /// Named filter presets (Windows Iris Pro parity): warm/cool tone
+  /// shaping built from the same primitives as the sliders.
+  static img.Image applyPreset(img.Image src, IrisPreset preset) {
+    return switch (preset) {
+      IrisPreset.goldenHour =>
+        toneAdjust(src, exposureStops: 0.35, vibrance: 0.3, tint: 0.6),
+      IrisPreset.vivid => adjust(src, contrast: 0.12, saturation: 0.35),
+      IrisPreset.fadedFilm =>
+        toneAdjust(src, shadows: 0.55, vibrance: -0.25),
+      IrisPreset.monoContrast => adjust(grayscale(src), contrast: 0.25),
+      IrisPreset.coolTone =>
+        toneAdjust(src, exposureStops: 0.1, tint: -0.6, vibrance: 0.1),
+      IrisPreset.vintageSoft =>
+        toneAdjust(sepia(src), shadows: 0.3, exposureStops: 0.15),
+    };
+  }
+}
+
+enum IrisBgFill { transparent, solidWhite, studioDark, portraitBlur }
+
+extension IrisBgFillX on IrisBgFill {
+  String get label => switch (this) {
+        IrisBgFill.transparent => 'Cut-out',
+        IrisBgFill.solidWhite => 'White',
+        IrisBgFill.studioDark => 'Studio dark',
+        IrisBgFill.portraitBlur => 'Portrait blur',
+      };
+}
+
+enum IrisPreset {
+  goldenHour,
+  vivid,
+  fadedFilm,
+  monoContrast,
+  coolTone,
+  vintageSoft,
+}
+
+extension IrisPresetX on IrisPreset {
+  String get label => switch (this) {
+        IrisPreset.goldenHour => 'Golden Hour',
+        IrisPreset.vivid => 'Vivid',
+        IrisPreset.fadedFilm => 'Faded',
+        IrisPreset.monoContrast => 'Mono',
+        IrisPreset.coolTone => 'Cool',
+        IrisPreset.vintageSoft => 'Vintage',
+      };
 }
 
 /// Visual filters offered by the Iris editor.

@@ -217,11 +217,169 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.text('Text'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Text'));
       await tester.pumpAndSettle();
 
       expect(find.text('Hello OCR'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Iris Pro operations', () {
+    img.Image solid(int w, int h, int r, int g, int b) {
+      final im = img.Image(width: w, height: h, numChannels: 4);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          im.setPixelRgba(x, y, r, g, b, 255);
+        }
+      }
+      return im;
+    }
+
+    test('autoEnhance stretches a narrow dark range', () {
+      final im = solid(16, 16, 50, 50, 50);
+      im.setPixelRgba(0, 0, 40, 40, 40, 255);
+      im.setPixelRgba(15, 15, 60, 60, 60, 255);
+      final out = IrisImageEditService.autoEnhance(im);
+      expect(_px(out, 0, 0).r, lessThanOrEqualTo(12));
+      expect(_px(out, 15, 15).r, greaterThanOrEqualTo(240));
+    });
+
+    test('toneAdjust: exposure, shadows, vibrance and tint directionals', () {
+      final gray = solid(4, 4, 100, 100, 100);
+      final exposed = IrisImageEditService.toneAdjust(gray, exposureStops: 1);
+      expect(_px(exposed, 0, 0).r, inInclusiveRange(185, 215));
+
+      final half = solid(4, 4, 60, 60, 60);
+      half.setPixelRgba(0, 0, 220, 220, 220, 255);
+      final lifted =
+          IrisImageEditService.toneAdjust(half, shadows: 1, highlights: 0);
+      final darkLift = _px(lifted, 2, 2).r - 60;
+      final brightLift = _px(lifted, 0, 0).r - 220;
+      expect(darkLift, greaterThan(brightLift));
+
+      final muted = IrisImageEditService.toneAdjust(
+        solid(2, 2, 120, 100, 100),
+        vibrance: 1,
+      );
+      final mp = _px(muted, 0, 0);
+      expect(mp.r - mp.g, greaterThan(20));
+
+      final warm = IrisImageEditService.toneAdjust(
+        solid(2, 2, 120, 110, 130),
+        tint: 1,
+      );
+      final wp = _px(warm, 0, 0);
+      expect(wp.r - wp.b, greaterThan(120 - 130));
+    });
+
+    test('sharpen widens an edge step', () {
+      final im = solid(16, 4, 100, 100, 100);
+      for (var y = 0; y < 4; y++) {
+        for (var x = 8; x < 16; x++) {
+          im.setPixelRgba(x, y, 156, 156, 156, 255);
+        }
+      }
+      final out = IrisImageEditService.sharpen(im, amount: 0.8);
+      expect(_px(out, 7, 2).r, lessThan(100));
+      expect(_px(out, 8, 2).r, greaterThan(156));
+    });
+
+    test('vignette darkens corners relative to center', () {
+      final out = IrisImageEditService.vignette(solid(32, 32, 180, 180, 180),
+          strength: 0.6);
+      expect(_px(out, 0, 0).r, lessThan(_px(out, 16, 16).r - 20));
+    });
+
+    test('grain is deterministic per seed and non-zero', () {
+      final src = solid(8, 8, 128, 128, 128);
+      final a = IrisImageEditService.grain(src, amount: 20, seed: 7);
+      final b = IrisImageEditService.grain(src, amount: 20, seed: 7);
+      expect(_px(a, 3, 3).r, _px(b, 3, 3).r);
+      var diffs = 0;
+      for (var y = 0; y < 8; y++) {
+        for (var x = 0; x < 8; x++) {
+          if (_px(a, x, y).r != 128) diffs++;
+        }
+      }
+      expect(diffs, greaterThan(40));
+    });
+
+    test('straighten preserves dimensions', () {
+      final out = IrisImageEditService.straighten(solid(40, 20, 90, 90, 90), 10);
+      expect(out.width, 40);
+      expect(out.height, 20);
+    });
+
+    test('cropToAspect and resizeToMaxEdge produce exact sizes', () {
+      final cropped =
+          IrisImageEditService.cropToAspect(solid(100, 50, 1, 2, 3), 9, 16);
+      expect(cropped.height, 50);
+      expect((cropped.width / cropped.height), closeTo(9 / 16, 0.03));
+
+      final resized =
+          IrisImageEditService.resizeToMaxEdge(solid(100, 50, 1, 2, 3), 40);
+      expect(resized.width, 40);
+      expect(resized.height, 20);
+    });
+
+    test('composites: white fill and portrait blur keep the subject', () {
+      final cut = IrisImageEditService.removeSolidBackground(_bgFixture(),
+          tolerance: 8);
+      final white = IrisImageEditService.compositeBackground(
+          cut, IrisBgFill.solidWhite);
+      expect(_px(white, 0, 0).a, 255);
+      expect(_px(white, 0, 0).r, 255);
+      expect(_px(white, 3, 3).r, 255);
+
+      final blurred = IrisImageEditService.compositeBackground(
+          cut, IrisBgFill.portraitBlur);
+      expect(_px(blurred, 0, 0).a, 255);
+      expect(_px(blurred, 3, 3).r, greaterThan(200));
+      expect(_px(blurred, 3, 3).a, 255);
+    });
+
+    test('blurRegion softens only the region', () {
+      final im = img.Image(width: 16, height: 16, numChannels: 4);
+      for (var y = 0; y < 16; y++) {
+        for (var x = 0; x < 16; x++) {
+          final v = ((x ~/ 2) + (y ~/ 2)) % 2 == 0 ? 0 : 255;
+          im.setPixelRgba(x, y, v, v, v, 255);
+        }
+      }
+      final out = IrisImageEditService.blurRegion(im, 4, 4, 8, 8, radius: 6);
+      final inside = _px(out, 8, 8).r;
+      expect(inside, inInclusiveRange(70, 185));
+      // Outside untouched: pure black corner cell stays black.
+      expect(_px(out, 0, 0).r, 0);
+    });
+
+    test('watermark draws light text bottom-right', () {
+      final out = IrisImageEditService.watermark(
+          solid(120, 80, 20, 20, 20), 'TEST');
+      var bright = 0;
+      for (var y = 50; y < 80; y++) {
+        for (var x = 60; x < 120; x++) {
+          if (_px(out, x, y).r > 150) bright++;
+        }
+      }
+      expect(bright, greaterThan(20));
+    });
+
+    test('presets shift pixels in the expected directions', () {
+      final src = solid(4, 4, 120, 110, 130);
+      final golden =
+          IrisImageEditService.applyPreset(src, IrisPreset.goldenHour);
+      final gp = _px(golden, 0, 0);
+      expect(gp.r - gp.b, greaterThan(120 - 130));
+
+      final mono =
+          IrisImageEditService.applyPreset(src, IrisPreset.monoContrast);
+      final mp = _px(mono, 0, 0);
+      expect(mp.r, mp.g);
+      expect(mp.g, mp.b);
     });
   });
 }

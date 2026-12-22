@@ -60,7 +60,14 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
   double _brightness = 0;
   double _contrast = 0;
   double _saturation = 0;
+  double _exposure = 0;
+  double _shadows = 0;
+  double _highlights = 0;
+  double _vibrance = 0;
+  double _tint = 0;
   img.Image? _adjustBase;
+  bool _blurMode = false;
+  IrisBgFill _bgMode = IrisBgFill.transparent;
   IrisFilter _filter = IrisFilter.none;
 
   MakawColors get _c => MakawColors.of(context);
@@ -127,6 +134,11 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     _brightness = 0;
     _contrast = 0;
     _saturation = 0;
+    _exposure = 0;
+    _shadows = 0;
+    _highlights = 0;
+    _vibrance = 0;
+    _tint = 0;
     _adjustBase = null;
     _filter = IrisFilter.none;
     _dirty = _savedPng == null ||
@@ -309,7 +321,9 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     final current = _current;
     if (current == null) return;
     var tol = 48.0;
-    final applied = await showModalBottomSheet<double>(
+    var mode = _bgMode;
+    final applied =
+        await showModalBottomSheet<({double tol, IrisBgFill mode})>(
       context: context,
       backgroundColor: _c.surface,
       shape: const RoundedRectangleBorder(
@@ -332,6 +346,19 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
                 Text(
                     'Floods transparency inward from the edges. Best for subjects on solid backdrops; busy photos are unaffected.',
                     style: TextStyle(color: _c.textMuted, fontSize: 12)),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final m in IrisBgFill.values)
+                      ChoiceChip(
+                        label: Text(m.label),
+                        selected: mode == m,
+                        onSelected: (_) => setSheetState(() => mode = m),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 Slider(
                   value: tol,
                   min: 4,
@@ -343,7 +370,8 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: FilledButton(
-                    onPressed: () => Navigator.of(ctx).pop(tol),
+                    onPressed: () =>
+                        Navigator.of(ctx).pop((tol: tol, mode: mode)),
                     child: const Text('Remove background'),
                   ),
                 ),
@@ -354,12 +382,137 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
       ),
     );
     if (applied == null || !mounted) return;
-    _applyOp(IrisImageEditService.removeSolidBackground(current,
-        tolerance: applied.round()));
+    setState(() => _bgMode = applied.mode);
+    final removed = IrisImageEditService.removeSolidBackground(
+      current,
+      tolerance: applied.tol.round(),
+    );
+    _applyOp(IrisImageEditService.compositeBackground(removed, applied.mode));
     MakawToast.success(context, 'Solid background removed');
   }
 
   // ── OCR ────────────────────────────────────────────────────────────────────
+
+  Future<void> _straightenFlow() async {
+    final current = _current;
+    if (current == null) return;
+    var angle = 0.0;
+    final applied = await showModalBottomSheet<double>(
+      context: context,
+      backgroundColor: _c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Straighten',
+                    style: TextStyle(
+                        color: _c.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text('Rotate ${angle.toStringAsFixed(1)}°',
+                    style: TextStyle(color: _c.textMuted, fontSize: 12)),
+                Slider(
+                  value: angle,
+                  min: -45,
+                  max: 45,
+                  divisions: 90,
+                  onChanged: (v) => setSheetState(() => angle = v),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(angle),
+                    child: const Text('Apply straighten'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (applied == null || !mounted) return;
+    _applyOp(IrisImageEditService.straighten(current, applied));
+  }
+
+  Future<void> _watermarkFlow() async {
+    final current = _current;
+    if (current == null) return;
+    final ctrl = TextEditingController(text: '© Makaw');
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _c.popupBg,
+        title: Text('Watermark text',
+            style: TextStyle(color: _c.textPrimary, fontSize: 16)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: TextStyle(color: _c.textPrimary),
+          decoration: InputDecoration(
+            hintText: 'e.g. © Makaw, your name, a brand',
+            hintStyle: TextStyle(color: _c.textMuted),
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: const Text('Insert'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    _applyOp(IrisImageEditService.watermark(current, text.trim()));
+  }
+
+  Future<void> _resizeFlow() async {
+    final current = _current;
+    if (current == null) return;
+    final edge = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: _c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text('Resize longest edge',
+                  style: TextStyle(
+                      color: _c.textPrimary, fontWeight: FontWeight.w700)),
+            ),
+            for (final e in const [512, 1024, 2048])
+              ListTile(
+                leading: const Icon(Icons.photo_size_select_large_rounded),
+                title: Text('$e px'),
+                subtitle: Text(
+                    'Current: ${current.width} × ${current.height}'),
+                onTap: () => Navigator.of(ctx).pop(e),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (edge == null || !mounted) return;
+    _applyOp(IrisImageEditService.resizeToMaxEdge(current, edge));
+  }
 
   Future<void> _extractText() async {
     final current = _current;
@@ -740,14 +893,20 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     if (w == current.width && h == current.height && x == 0 && y == 0) {
       setState(() {
         _cropMode = false;
+        _blurMode = false;
         _cropStart = null;
         _cropCurrent = null;
       });
       return;
     }
-    _applyOp(IrisImageEditService.crop(current, x, y, w, h));
+    if (_blurMode) {
+      _applyOp(IrisImageEditService.blurRegion(current, x, y, w, h));
+    } else {
+      _applyOp(IrisImageEditService.crop(current, x, y, w, h));
+    }
     setState(() {
       _cropMode = false;
+        _blurMode = false;
       _cropStart = null;
       _cropCurrent = null;
     });
@@ -799,6 +958,7 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
                   if (_showAdjust) {
                     _showFilters = false;
                     _cropMode = false;
+        _blurMode = false;
                   }
                 });
               }, active: _showAdjust),
@@ -808,9 +968,35 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
                   if (_showFilters) {
                     _showAdjust = false;
                     _cropMode = false;
+        _blurMode = false;
+                    _blurMode = false;
                   }
                 });
               }, active: _showFilters),
+              _tool(Icons.auto_awesome_rounded, 'Enhance', () {
+                final c = _current;
+                if (c != null) {
+                  _applyOp(IrisImageEditService.autoEnhance(c));
+                }
+              }),
+              _tool(Icons.straighten_rounded, 'Straighten', _straightenFlow),
+              _tool(Icons.blur_on_rounded, 'Blur', () {
+                setState(() {
+                  _blurMode = !_blurMode;
+                  _cropStart = null;
+                  _cropCurrent = null;
+                  if (_blurMode) {
+                    _cropMode = true;
+                    _showAdjust = false;
+                    _showFilters = false;
+                  } else {
+                    _cropMode = false;
+        _blurMode = false;
+                  }
+                });
+              }, active: _blurMode),
+              _tool(Icons.branding_watermark_rounded, 'Mark', _watermarkFlow),
+              _tool(Icons.aspect_ratio_rounded, 'Resize', _resizeFlow),
               _tool(Icons.person_off_outlined, 'Remove BG',
                   _removeBackgroundFlow),
               _tool(Icons.text_fields_rounded, 'Text', _extractText,
@@ -893,6 +1079,11 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
                     _brightness = 0;
                     _contrast = 0;
                     _saturation = 0;
+                    _exposure = 0;
+                    _shadows = 0;
+                    _highlights = 0;
+                    _vibrance = 0;
+                    _tint = 0;
                     _adjustBase = null;
                   });
                 },
@@ -909,6 +1100,16 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
           _sliderRow('Contrast', _contrast, (v) => _contrast = v,
               () => _applyAdjust()),
           _sliderRow('Color', _saturation, (v) => _saturation = v,
+              () => _applyAdjust()),
+          _sliderRow('Exposure', _exposure, (v) => _exposure = v,
+              () => _applyAdjust()),
+          _sliderRow('Shadows', _shadows, (v) => _shadows = v,
+              () => _applyAdjust()),
+          _sliderRow('Highlights', _highlights, (v) => _highlights = v,
+              () => _applyAdjust()),
+          _sliderRow('Vibrance', _vibrance, (v) => _vibrance = v,
+              () => _applyAdjust()),
+          _sliderRow('Tint', _tint, (v) => _tint = v,
               () => _applyAdjust()),
         ],
       ),
@@ -954,12 +1155,26 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     final base = _adjustBase;
     if (base == null) return;
     _adjustBase = null;
-    final next = IrisImageEditService.adjust(
+    var next = IrisImageEditService.adjust(
       base,
       brightness: _brightness,
       contrast: _contrast,
       saturation: _saturation,
     );
+    if (_exposure != 0 ||
+        _shadows != 0 ||
+        _highlights != 0 ||
+        _vibrance != 0 ||
+        _tint != 0) {
+      next = IrisImageEditService.toneAdjust(
+        next,
+        exposureStops: _exposure * 2,
+        shadows: _shadows,
+        highlights: _highlights,
+        vibrance: _vibrance,
+        tint: _tint,
+      );
+    }
     _applyOp(next);
   }
 
@@ -970,37 +1185,68 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
         color: _c.surface,
         border: Border(top: BorderSide(color: _c.border)),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Filter',
+          Text('Presets',
               style: TextStyle(
                   color: _c.textPrimary,
                   fontSize: 13,
                   fontWeight: FontWeight.w700)),
-          const Spacer(),
-          for (final f in const [
-            IrisFilter.mono,
-            IrisFilter.sepia,
-            IrisFilter.invert,
-          ])
-            Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: ChoiceChip(
-                label: Text(f.label),
-                selected: _filter == f,
-                onSelected: (_) {
-                  if (_filter == f) {
-                    _undo();
-                  } else {
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final preset in IrisPreset.values)
+                ChoiceChip(
+                  label: Text(preset.label),
+                  selected: false,
+                  onSelected: (_) {
                     final c = _current;
                     if (c != null) {
-                      _applyOp(f.apply(c));
-                      setState(() => _filter = f);
+                      _applyOp(IrisImageEditService.applyPreset(c, preset));
                     }
-                  }
-                },
-              ),
-            ),
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text('Filter',
+                  style: TextStyle(
+                      color: _c.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700)),
+              const Spacer(),
+              for (final f in const [
+                IrisFilter.mono,
+                IrisFilter.sepia,
+                IrisFilter.invert,
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: ChoiceChip(
+                    label: Text(f.label),
+                    selected: _filter == f,
+                    onSelected: (_) {
+                      if (_filter == f) {
+                        _undo();
+                        setState(() => _filter = IrisFilter.none);
+                      } else {
+                        final c = _current;
+                        if (c != null) {
+                          _applyOp(f.apply(c));
+                          setState(() => _filter = f);
+                        }
+                      }
+                    },
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -1008,31 +1254,78 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
 
   Widget _buildCropPanel() {
     final hasRect = _normalizedCropRect() != null;
+    const aspects = <(String, int, int)>[
+      ('1:1', 1, 1),
+      ('4:3', 4, 3),
+      ('3:2', 3, 2),
+      ('16:9', 16, 9),
+      ('9:16', 9, 16),
+      ('4:5', 4, 5),
+    ];
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
       decoration: BoxDecoration(
         color: _c.surface,
         border: Border(top: BorderSide(color: _c.border)),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Text('Drag on the photo to select the crop area.',
-                style: TextStyle(color: _c.textSecondary, fontSize: 12)),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                    _blurMode
+                        ? 'Drag on the photo to select the area to blur.'
+                        : 'Drag on the photo to select the crop area.',
+                    style:
+                        TextStyle(color: _c.textSecondary, fontSize: 12)),
+              ),
+              TextButton(
+                onPressed: () => setState(() {
+                  _cropMode = false;
+                  _blurMode = false;
+                  _cropStart = null;
+                  _cropCurrent = null;
+                }),
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 6),
+              FilledButton(
+                onPressed: hasRect ? _applyCrop : null,
+                child: Text(_blurMode ? 'Apply blur' : 'Apply crop'),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => setState(() {
-              _cropMode = false;
-              _cropStart = null;
-              _cropCurrent = null;
-            }),
-            child: const Text('Cancel'),
-          ),
-          const SizedBox(width: 6),
-          FilledButton(
-            onPressed: hasRect ? _applyCrop : null,
-            child: const Text('Apply crop'),
-          ),
+          if (!_blurMode) ...[
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final (label, rw, rh) in aspects) ...[
+                    ChoiceChip(
+                      label: Text(label),
+                      selected: false,
+                      onSelected: (_) {
+                        final c = _current;
+                        if (c == null) return;
+                        _applyOp(IrisImageEditService.cropToAspect(c, rw, rh));
+                        setState(() {
+                          _cropMode = false;
+                          _blurMode = false;
+                          _cropStart = null;
+                          _cropCurrent = null;
+                        });
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
