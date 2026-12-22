@@ -487,19 +487,10 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
     );
   }
 
-  bool _isNewSong(SongInfo song) {
-    try {
-      final f = File(song.filePath);
-      if (!f.existsSync()) return false;
-      final modified = f.statSync().modified;
-      if (DateTime.now().difference(modified).inHours < 72) return true;
-      final p = song.filePath.toLowerCase();
-      if (p.contains('download') || p.contains('downloads')) {
-        return DateTime.now().difference(modified).inDays < 7;
-      }
-    } catch (_) {}
-    return false;
-  }
+  /// Delegates to the shared freshness tracker (48h arrival + 24h sighted
+  /// ceilings, cleared once played) — replaces the old local 72h/7-day
+  /// download-folder rule that kept stale songs badged NEW.
+  bool _isNewSong(SongInfo song) => s.isNewSong(song);
 
   Widget _songItem(SongInfo song, int index) {
     final isCurrent = s.currentSong?.id == song.id;

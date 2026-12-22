@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../domain/entities/document_file_info.dart';
 import '../../domain/document_format_registry.dart';
 import '../../../../core/platform/platform_paths.dart';
+import '../../../media/application/media_freshness_tracker.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/storage/file_recents_service.dart';
 import '../../../../core/utils/stable_path_id.dart';
@@ -136,6 +137,7 @@ class DocumentService extends ChangeNotifier {
         category: m['category'] as String,
       )).toList();
       _organize();
+      _recordFreshnessCatalog();
     } catch (_) {}
     _isScanning = false;
     notifyListeners();
@@ -235,6 +237,17 @@ class DocumentService extends ChangeNotifier {
       _favoriteIds = normalized;
       _saveFavorites();
     }
+  }
+
+  /// Anchors first-discovery timestamps in the shared freshness tracker so
+  /// NEW badges expire by arrival+sighting age, not by folder or mtime
+  /// mutations after discovery.
+  void _recordFreshnessCatalog() {
+    try {
+      MediaFreshnessTracker.instance.recordCatalog({
+        for (final d in _allDocuments) d.filePath: d.dateTime,
+      });
+    } catch (_) {}
   }
 
   void _organize() {

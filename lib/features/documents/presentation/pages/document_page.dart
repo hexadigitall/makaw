@@ -14,6 +14,7 @@ import '../../../../core/ui/selection_action_bar.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../media/application/media_freshness_tracker.dart';
 import '../../../pdf/presentation/pages/pdf_organizer_page.dart';
 import '../../../viewer/presentation/pages/sheet_editor_page.dart';
 import '../../data/services/archive_service.dart';
@@ -279,12 +280,34 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     return withState.map((e) => e.$1).take(10).toList();
   }
 
+  /// Whether the reader has ever engaged with [doc] (progress, bookmarks,
+  /// or a non-unread status). Seen documents are never NEW.
+  bool _isSeenDoc(DocumentFileInfo doc) {
+    final st = DocumentStateService.peekState(doc.filePath);
+    if (st == null) return false;
+    return st.normalizedProgress > 0 ||
+        st.bookmarks.isNotEmpty ||
+        st.readingStatus != ReadingStatus.unread;
+  }
+
+  /// NEW badge via the shared [MediaFreshnessTracker] (same rules as
+  /// Music/Video): unseen + arrived ≤48h ago + first sighted ≤24h ago.
+  /// Replaces the old local rule (72h mtime OR download-folder-forever),
+  /// which kept stale files badged NEW indefinitely.
   bool _isNewDoc(DocumentFileInfo doc) {
-    if (doc.dateTime != null && DateTime.now().difference(doc.dateTime!).inHours < 72) {
-      return true;
-    }
-    final folder = doc.folder.toLowerCase();
-    return folder.contains('download') || folder.contains('received');
+    final isNew = MediaFreshnessTracker.instance.isNew(
+      doc.filePath,
+      fileModifiedAt: doc.dateTime,
+      hasResumeOrProgress: _isSeenDoc(doc),
+    );
+    if (isNew) MediaFreshnessTracker.instance.markSighted(doc.filePath);
+    return isNew;
+  }
+
+  /// Opens a document and clears its NEW badge immediately (seen).
+  void _openDocument(String filePath) {
+    MediaFreshnessTracker.instance.markOpened(filePath);
+    widget.openFile(filePath);
   }
 
   static String _formatSize(int bytes) {
@@ -533,7 +556,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         if (kind == FolioCreateKind.spreadsheet) {
           await _openSheetEditor(created);
         } else {
-          widget.openFile(created);
+          _openDocument(created);
         }
       }
     } else {
@@ -709,7 +732,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         SelectionAction(
           label: 'Open',
           icon: Icons.menu_book_rounded,
-          onTap: single == null ? null : () => widget.openFile(single.filePath),
+          onTap: single == null ? null : () => _openDocument(single.filePath),
         ),
         SelectionAction(
           label: 'Share',
@@ -1481,7 +1504,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             width: double.infinity,
             child: FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: _kAccent, foregroundColor: Colors.black),
-              onPressed: () => widget.openFile(doc.filePath),
+              onPressed: () => _openDocument(doc.filePath),
               icon: const Icon(Icons.menu_book_rounded, size: 18),
               label: Text(pct > 0 ? 'Resume Reading ($pct%)' : 'Open Document'),
             ),
@@ -1644,7 +1667,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           final progress = st?.normalizedProgress ?? 0.0;
           final pct = (progress * 100).round();
           return GestureDetector(
-            onTap: () => widget.openFile(doc.filePath),
+            onTap: () => _openDocument(doc.filePath),
             child: Container(
               width: 152,
               margin: const EdgeInsets.only(right: 10),
@@ -1724,7 +1747,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           return;
         }
         setState(() => _inspectedDoc = doc);
-        widget.openFile(doc.filePath);
+        _openDocument(doc.filePath);
       },
       child: Container(
         decoration: BoxDecoration(
@@ -1841,7 +1864,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                 return;
               }
               setState(() => _inspectedDoc = doc);
-              widget.openFile(doc.filePath);
+              _openDocument(doc.filePath);
             },
             onLongPress: () => setState(() {
               _selectMode = true;
@@ -2088,7 +2111,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     void handle(String action) async {
       switch (action) {
         case 'open':
-          widget.openFile(doc.filePath);
+          _openDocument(doc.filePath);
           break;
         case 'pin':
           await DocumentStateService.togglePin(doc.filePath, title: doc.fileName);
