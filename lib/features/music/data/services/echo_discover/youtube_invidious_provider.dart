@@ -709,9 +709,11 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
   }
 
   /// Resolves a fresh playable/downloadable audio URL for [videoId].
-  /// Prefers the instance-proxied stream (stable across client IPs and
-  /// avoids expiring googlevideo URLs); falls back to the direct URL
-  /// only when no itag is available.
+  /// Probes candidates (instance-proxied stream first — stable across
+  /// client IPs and immune to googlevideo expiry/IP-binding — then the
+  /// direct googlevideo URL) with a 1-byte range request and returns
+  /// the first that answers 200/206. Falls back to the proxied URL when
+  /// every probe is inconclusive (e.g. slow instance).
   Future<({String url, String format})?> resolveAudio(
     String videoId,
     http.Client client,
@@ -728,10 +730,31 @@ class YouTubeInvidiousProvider implements EchoCatalogProvider {
         videoId: videoId,
         itag: picked.itag,
       );
-      return (url: proxied, format: picked.format);
+      final candidates = <({String url, String format})>[
+        (url: proxied, format: picked.format),
+        if (picked.url != proxied) (url: picked.url, format: picked.format),
+      ];
+      for (final candidate in candidates) {
+        if (await _probe(candidate.url, client)) return candidate;
+      }
+      return candidates.first;
     } catch (e) {
       debugPrint('[EchoDiscover] YouTube resolveAudio failed: $e');
       return null;
+    }
+  }
+
+  Future<bool> _probe(String url, http.Client client) async {
+    try {
+      final req = http.Request('GET', Uri.parse(url))
+        ..headers['Range'] = 'bytes=0-0';
+      final res = await client
+          .send(req)
+          .timeout(const Duration(seconds: 8));
+      await res.stream.drain<void>();
+      return res.statusCode == 200 || res.statusCode == 206;
+    } catch (_) {
+      return false;
     }
   }
 

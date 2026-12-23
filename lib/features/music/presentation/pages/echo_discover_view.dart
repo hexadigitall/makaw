@@ -441,7 +441,7 @@ class _EchoDiscoverViewState extends State<EchoDiscoverView> {
             ],
           ),
           subtitle: Text(
-              '${playlist.sourceBadge} · ${playlist.trackCountBadge}'
+              'Makaw Discover · ${playlist.trackCountBadge}'
               '${saved > 0 ? ' · $saved saved' : ''}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -573,8 +573,8 @@ class _EchoPlaylistSheetState extends State<_EchoPlaylistSheet> {
       startIndex: idx,
       context: PlaybackContext(
         playlistId: widget.playlist.id,
-        title: widget.playlist.title,
-        sourceName: widget.playlist.sourceName,
+        title: 'Makaw Discover',
+        sourceName: 'Makaw Discover',
         isDiscover: true,
       ),
       shuffle: true,
@@ -582,7 +582,7 @@ class _EchoPlaylistSheetState extends State<_EchoPlaylistSheet> {
     MakawToast.info(
       widget.rootCtx,
       '${track.title} · ${playable.length} tracks shuffled',
-      title: 'Playing from ${widget.playlist.title}',
+      title: 'Playing from Makaw Discover',
       actionLabel: 'Player',
       onAction: () => music.setShowNowPlaying(true),
     );
@@ -601,8 +601,8 @@ class _EchoPlaylistSheetState extends State<_EchoPlaylistSheet> {
       startIndex: 0,
       context: PlaybackContext(
         playlistId: widget.playlist.id,
-        title: widget.playlist.title,
-        sourceName: widget.playlist.sourceName,
+        title: 'Makaw Discover',
+        sourceName: 'Makaw Discover',
         isDiscover: true,
       ),
       shuffle: true,
@@ -610,7 +610,7 @@ class _EchoPlaylistSheetState extends State<_EchoPlaylistSheet> {
     MakawToast.info(
       widget.rootCtx,
       '${playable.length} tracks shuffled',
-      title: 'Playing from ${widget.playlist.title}',
+      title: 'Playing from Makaw Discover',
       actionLabel: 'Player',
       onAction: () => widget.music.setShowNowPlaying(true),
     );
@@ -794,7 +794,7 @@ class _EchoPlaylistSheetState extends State<_EchoPlaylistSheet> {
                                     color: _c.textSecondary, fontSize: 12)),
                           const SizedBox(height: 2),
                           Text(
-                              '${playlist.sourceBadge} · ${playlist.trackCountBadge}',
+                              'Makaw Discover · ${playlist.trackCountBadge}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

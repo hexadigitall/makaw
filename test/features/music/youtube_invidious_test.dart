@@ -118,6 +118,28 @@ void main() {
       expect(playlists.single.tracks.single.id, 'yt-song9');
     });
 
+    test('resolveAudio falls back to the direct URL when the proxy fails probing', () async {
+      final client = MockClient((req) async {
+        if (req.url.path.contains('/latest_version')) {
+          return http.Response('', 403);
+        }
+        if (req.url.path.contains('/videos/')) {
+          return http.Response(
+            jsonEncode({
+              'adaptiveFormats': [
+                {'type': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 128000, 'itag': 140, 'url': 'https://cdn.example/a.m4a'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response.bytes([0], 206);
+      });
+      const provider = YouTubeInvidiousProvider();
+      final resolved = await provider.resolveAudio('abc123', client);
+      expect(resolved?.url, 'https://cdn.example/a.m4a');
+    });
+
     test('resolveAudio returns the instance-proxied stream URL', () async {
       final client = MockClient((req) async {
         return http.Response(
