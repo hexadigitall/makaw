@@ -16,7 +16,6 @@ import 'package:makaw/features/music/data/services/echo_discover/echo_providers.
 import 'package:makaw/features/music/data/services/music_player_service.dart';
 import 'package:makaw/features/music/presentation/pages/echo_discover_view.dart';
 import 'package:makaw/features/music/presentation/pages/echo_downloads_view.dart';
-import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 SongInfo _localSong(int id, String title, String artist) => SongInfo(
