@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'features/browser/data/services/password_service.dart';
 import 'features/browser/data/services/import_service.dart';
@@ -81,6 +82,7 @@ import 'features/media/presentation/pages/image_viewer_page.dart';
 import 'features/media/presentation/pages/iris_editor_page.dart';
 import 'features/media/data/services/media_thumbnail_service.dart';
 import 'features/music/data/services/music_player_service.dart';
+import 'features/music/data/services/echo_discover/youtube_invidious_provider.dart';
 import 'features/media/data/services/image_viewer_service.dart';
 import 'features/media/data/services/video_player_service.dart';
 import 'features/documents/data/services/document_service.dart';
@@ -319,7 +321,22 @@ void main() async {
   runApp(ProviderScope(child: MakawApp(initialThemeMode: initialThemeMode)));
 }
 
-final MusicPlayerService globalMusicService = MusicPlayerService();
+// TEMPORARY (owner-directed QA, remove before store with
+// youtube_invidious_provider.dart): resolve ephemeral YouTube stream
+// sentinels (`yt-resolve:<id>`) to fresh proxied audio URLs so Discover
+// playback — including queues restored after restart, e.g. from the
+// Home music widget — actually plays instead of silently stalling.
+final MusicPlayerService globalMusicService = MusicPlayerService()
+  ..externalStreamResolver = (videoId) async {
+    final client = http.Client();
+    try {
+      return await const YouTubeInvidiousProvider()
+          .resolveAudio(videoId, client);
+    } finally {
+      client.close();
+    }
+  };
+
 String audioServiceStatus = 'unknown';
 
 const _systemChannel = MethodChannel('com.hexadigitall.makaw/system');

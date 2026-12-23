@@ -54,6 +54,9 @@ class EchoDiscoverService {
           CustomAndSelfHostedProvider(
               configLoader: selfHostedLoader ?? _defaultSelfHostedConfig),
         ];
+    // Ensure sentinel (`yt-resolve:`) playback works even when this
+    // facade was created before the global registration in main.dart.
+    _music?.externalStreamResolver ??= resolveYouTubeAudio;
   }
 
   static const Duration cacheTtl = Duration(hours: 6);

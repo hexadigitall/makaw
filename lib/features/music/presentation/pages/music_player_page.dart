@@ -4118,7 +4118,7 @@ class _MusicQueueSheetState extends State<MusicQueueSheet> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Playing from ${s.playContext!.sourceLabel.isNotEmpty ? '${s.playContext!.sourceLabel} · ' : ''}${s.playContext!.label}',
+                        'Playing from ${(s.playContext!.sourceLabel.isNotEmpty && s.playContext!.sourceLabel != s.playContext!.label) ? '${s.playContext!.sourceLabel} · ' : ''}${s.playContext!.label}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

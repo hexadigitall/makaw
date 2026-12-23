@@ -1350,6 +1350,14 @@ class MusicPlayerService extends ChangeNotifier {
   /// the playerStateStream update and inverted the notification icon.)
   Future<void> play() async {
     if (_queue.isEmpty || _currentIndex < 0) return;
+    // After a restart (or a failed sentinel resolution) the platform
+    // player holds no source: reload through _playSource so ephemeral
+    // `yt-resolve:` tracks re-resolve instead of silently doing nothing
+    // (Home widget Play appeared dead in this state).
+    if (!debugSkipAudioPlayerPlayback && player.audioSource == null) {
+      _playSource(_queue[_currentIndex]);
+      return;
+    }
     if (!debugSkipAudioPlayerPlayback) {
       await player.play();
     }
