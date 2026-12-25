@@ -1,0 +1,11 @@
+Package: makaw-linux-browser-qa
+Version: 0.3.0
+Section: devel
+Priority: optional
+Architecture: all
+Maintainer: Hexadigitall
+Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-4.0 (>= 4.14~), gir1.2-webkit-6.0 (>= 2.44~), gir1.2-gstreamer-1.0 (>= 1.24~), gir1.2-gst-plugins-base-1.0 (>= 1.24~), gstreamer1.0-plugins-base (>= 1.24~), gstreamer1.0-plugins-good (>= 1.24~)
+Description: Disposable native GTK Browser and Media proof for Makaw
+ Uses the Ubuntu WebKitGTK and GStreamer runtimes on an owned loopback
+ origin and packaged local media fixtures, with opt-in MPRIS controls. This is a development package,
+ not the Makaw application or a general browser or player.

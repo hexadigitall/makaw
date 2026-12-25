@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Domain/FileExclusionFilter.cs" Link="FileExclusionFilter.cs" />
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Platform/OfficePackageProbe.cs" Link="OfficePackageProbe.cs" />
+  </ItemGroup>
+</Project>

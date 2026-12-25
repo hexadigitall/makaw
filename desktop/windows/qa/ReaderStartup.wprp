@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Short local QA capture: no app event activity, input, network or file-name provider. -->
+<WindowsPerformanceRecorder Version="1.0" Author="Hexadigitall">
+  <Profiles>
+    <SystemCollector Id="Kernel" Name="Makaw Reader Startup">
+      <BufferSize Value="256" />
+      <Buffers Value="256" />
+    </SystemCollector>
+    <SystemProvider Id="StartupEvents">
+      <Keywords>
+        <Keyword Value="ProcessThread" />
+        <Keyword Value="Loader" />
+        <Keyword Value="CSwitch" />
+        <Keyword Value="ReadyThread" />
+        <Keyword Value="DiskIO" />
+        <Keyword Value="DiskIOInit" />
+        <Keyword Value="HardFaults" />
+      </Keywords>
+    </SystemProvider>
+    <Profile Id="MakawReaderStartup.Light.Memory" Name="MakawReaderStartup"
+             Description="Reader process, scheduling, disk I/O and hard faults"
+             DetailLevel="Light" LoggingMode="Memory">
+      <Collectors>
+        <SystemCollectorId Value="Kernel"><SystemProviderId Value="StartupEvents" /></SystemCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>

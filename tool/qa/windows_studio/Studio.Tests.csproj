@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="StudioInputProbe.cs" />
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Domain/FileExclusionFilter.cs" Link="FileExclusionFilter.cs" />
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Domain/StudioText.cs" Link="StudioText.cs" />
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Platform/FolderBrowser.cs" Link="FolderBrowser.cs" />
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Platform/ProjectDisk.cs" Link="ProjectDisk.cs" />
+  </ItemGroup>
+</Project>

@@ -1,8 +1,6 @@
-name: Build Windows (MSIX + Exe)
+name: Build Windows (Legacy Flutter — Manual Only)
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:

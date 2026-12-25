@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <Version>3.15.0</Version>
+    <Company>Hexadigitall</Company>
+    <Product>Makaw</Product>
+    <Copyright>Copyright (c) 2026 Hexadigitall. All rights reserved.</Copyright>
+    <AssemblyVersion>3.15.0.0</AssemblyVersion>
+    <FileVersion>3.15.0.0</FileVersion>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.26100.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.26100.0</SupportedOSPlatformVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../../../assets/makaw_favicon.ico</ApplicationIcon>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="[1.0.4370.26]" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+    <Content Include="../../../assets/makaw_favicon.ico" Link="makaw.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../assets/makaw_logo_256.png" Link="Assets/MakawLogo.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets/Terminal/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets/Monaco/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets/DocsPro/**/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
+

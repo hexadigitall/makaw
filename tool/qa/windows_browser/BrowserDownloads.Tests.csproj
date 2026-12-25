@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="BrowserDownloadsCases.cs" />
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Domain/BrowserDownloadName.cs" Link="BrowserDownloadName.cs" />
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Domain/FileExclusionFilter.cs" Link="FileExclusionFilter.cs" />
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Platform/DownloadDestination.cs" Link="DownloadDestination.cs" />
+    <Compile Include="../../../desktop/windows/Makaw.Desktop/Platform/DownloadStageJournal.cs" Link="DownloadStageJournal.cs" />
+  </ItemGroup>
+</Project>

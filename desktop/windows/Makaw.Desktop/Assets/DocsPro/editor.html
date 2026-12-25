@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Makaw Folio Docs Pro</title>
+  <link rel="stylesheet" href="editor.css" />
+</head>
+<body class="theme-dark">
+  <div id="chrome">
+    <div id="ruler-bar" aria-hidden="true">
+      <div id="ruler-track">
+        <div id="ruler-margin-left"></div>
+        <div id="ruler-ticks"></div>
+        <div id="ruler-margin-right"></div>
+      </div>
+    </div>
+    <div id="desk">
+      <div id="page-sheet" class="paper-letter">
+        <div id="page-header-band">
+          <span id="page-header-text" contenteditable="false" data-placeholder="Header (double-click to edit)"></span>
+          <span id="page-number-badge">1</span>
+        </div>
+        <div id="doc-body" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Document canvas"></div>
+        <div id="page-footer-band">
+          <span id="page-footer-text" contenteditable="false" data-placeholder="Footer (double-click to edit)"></span>
+        </div>
+        <section id="footnotes-band" hidden></section>
+      </div>
+    </div>
+  </div>
+  <script src="math2d.js"></script>
+  <script src="editor.js"></script>
+</body>
+</html>

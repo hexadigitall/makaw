@@ -1,0 +1,167 @@
+name: Build Windows Native (WinUI 3)
+
+on:
+  push:
+    tags: ['windows-v*']
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a GitHub Release with MSIX/portable ZIP/SHA256 assets
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore locked dependencies
+        run: dotnet restore desktop/windows/Makaw.Desktop/Makaw.Desktop.csproj --locked-mode
+
+      - name: Build and stage native Windows package
+        shell: pwsh
+        env:
+          MSIX_CERT_BASE64: ${{ secrets.MSIX_CERT_BASE64 }}
+          MSIX_CERT_PASSWORD: ${{ secrets.MSIX_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = 'desktop/windows/Makaw.Desktop/Makaw.Desktop.csproj'
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          $portable = Join-Path $dist 'portable'
+          $app = Join-Path $dist 'app'
+          New-Item -ItemType Directory -Force -Path $portable, $app | Out-Null
+
+          dotnet publish $project -c Release --no-restore -o $portable -p:UseSharedCompilation=false
+          if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
+
+          $build = dotnet msbuild $project -p:Configuration=Release -getProperty:TargetDir
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $build -PathType Container)) {
+            throw 'Build output directory not found'
+          }
+          Get-ChildItem -LiteralPath $build -Filter '*.xbf' -Recurse -File | ForEach-Object {
+            $relative = $_.FullName.Substring($build.TrimEnd('\').Length + 1)
+            $dest = Join-Path $portable $relative
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $dest)) | Out-Null
+            Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
+          }
+          Copy-Item -LiteralPath (Join-Path $build 'Makaw.Desktop.pri') -Destination (Join-Path $portable 'Makaw.Desktop.pri') -Force
+
+          & robocopy.exe $portable $app /E /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit $LASTEXITCODE" }
+
+          $tileDir = Join-Path $app 'Assets'
+          [IO.Directory]::CreateDirectory($tileDir) | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          $brand = [System.Drawing.Image]::FromFile((Join-Path $env:GITHUB_WORKSPACE 'assets\makaw_logo_256.png'))
+          try {
+            foreach ($spec in @(@{ Name = 'StoreLogo.png'; Edge = 50 }, @{ Name = 'Square44x44Logo.png'; Edge = 44 }, @{ Name = 'Square150x150Logo.png'; Edge = 150 })) {
+              $tile = [System.Drawing.Bitmap]::new($spec.Edge, $spec.Edge)
+              $g = [System.Drawing.Graphics]::FromImage($tile)
+              try {
+                $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                $scale = [Math]::Min($spec.Edge / $brand.Width, $spec.Edge / $brand.Height)
+                $w = [int]($brand.Width * $scale)
+                $h = [int]($brand.Height * $scale)
+                $g.DrawImage($brand, [int](($spec.Edge - $w) / 2), [int](($spec.Edge - $h) / 2), $w, $h)
+                $tile.Save((Join-Path $tileDir $spec.Name), [System.Drawing.Imaging.ImageFormat]::Png)
+              } finally {
+                $g.Dispose()
+                $tile.Dispose()
+              }
+            }
+          } finally {
+            $brand.Dispose()
+          }
+
+          $manifestPath = Join-Path $app 'AppxManifest.xml'
+          Copy-Item -LiteralPath 'desktop/windows/packaging/AppxManifest.Makaw.xml' -Destination $manifestPath
+          [xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw
+          $version = $manifest.Package.Identity.Version
+          $shortVersion = ($version -split '\.')[0..2] -join '.'
+          "MAKAW_WIN_SHORTVER=$shortVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          $pfxPath = $null
+          $certLoaded = $null
+          try {
+            if (-not [string]::IsNullOrWhiteSpace($env:MSIX_CERT_BASE64)) {
+              $pfxPath = Join-Path $env:RUNNER_TEMP 'makaw-msix-signing.pfx'
+              [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:MSIX_CERT_BASE64.Trim()))
+              $certLoaded = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfxPath, $env:MSIX_CERT_PASSWORD)
+              $manifest.Package.Identity.Publisher = $certLoaded.Subject
+              $manifest.Save($manifestPath)
+              Write-Host "Configured MSIX Publisher from certificate: $($certLoaded.Subject)"
+            }
+
+            $zipPath = Join-Path $dist "Makaw-$shortVersion-win-x64-portable.zip"
+            Compress-Archive -Path (Join-Path $portable '*') -DestinationPath $zipPath -CompressionLevel Optimal
+
+            $makeAppx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $makeAppx) { throw 'makeappx.exe not found on runner' }
+
+            $msixPath = Join-Path $dist "Makaw-$shortVersion-x64.msix"
+            & $makeAppx pack /d $app /p $msixPath /o
+            if ($LASTEXITCODE -ne 0) { throw 'makeappx pack failed' }
+
+            if ($null -ne $pfxPath) {
+              $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+                Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+              if (-not $signTool) { throw 'signtool.exe not found on runner' }
+              $signArgs = @('sign', '/fd', 'SHA256', '/tr', 'http://timestamp.digicert.com', '/td', 'SHA256', '/f', $pfxPath)
+              if (-not [string]::IsNullOrEmpty($env:MSIX_CERT_PASSWORD)) {
+                $signArgs += @('/p', $env:MSIX_CERT_PASSWORD)
+              }
+              $signArgs += $msixPath
+              & $signTool @signArgs
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit $LASTEXITCODE" }
+              Write-Host "Signed MSIX package: $msixPath"
+            } else {
+              Write-Host '::notice::MSIX_CERT_BASE64 secret not configured — shipping unsigned MSIX alongside portable ZIP.'
+            }
+          } finally {
+            if ($null -ne $certLoaded) { $certLoaded.Dispose() }
+            if ($null -ne $pfxPath -and (Test-Path -LiteralPath $pfxPath)) {
+              Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+          $shaPath = Join-Path $dist 'SHA256.txt'
+          @(
+            "$((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($zipPath))"
+            "$((Get-FileHash -LiteralPath $msixPath -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($msixPath))"
+          ) | Set-Content -LiteralPath $shaPath -Encoding UTF8
+
+      - name: Upload native Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: makaw-windows-native-x64
+          path: |
+            dist/Makaw-*-win-x64-portable.zip
+            dist/Makaw-*-x64.msix
+            dist/SHA256.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create isolated Windows GitHub Release
+        if: startsWith(github.ref, 'refs/tags/windows-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('windows-v{0}', env.MAKAW_WIN_SHORTVER) }}
+          name: "Makaw Windows ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('windows-v{0}', env.MAKAW_WIN_SHORTVER) }}"
+          make_latest: false
+          files: |
+            dist/Makaw-*-win-x64-portable.zip
+            dist/Makaw-*-x64.msix
+            dist/SHA256.txt
+          generate_release_notes: true
+          draft: false
