@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:makaw/features/media/data/services/iris_image_edit_service.dart';
 import 'package:makaw/features/media/data/services/iris_ocr_service.dart';
 import 'package:makaw/features/media/presentation/pages/iris_editor_page.dart';
+import 'package:makaw/features/media/presentation/pages/iris_home_page.dart';
 
 img.Image _solid(int w, int h, int r, int g, int b, [int a = 255]) {
   final im = img.Image(width: w, height: h, numChannels: 4);
@@ -115,6 +116,33 @@ void main() {
       expect(IrisImageEditService.hasAlpha(src), isTrue);
       expect(IrisImageEditService.hasAlpha(_solid(2, 2, 1, 2, 3)), isFalse);
     });
+
+    test('applyAdjustValues: neutral is identity; brightness applies once', () {
+      final src = _solid(2, 2, 100, 100, 100);
+      final neutral = IrisImageEditService.applyAdjustValues(src);
+      expect(_px(neutral, 0, 0).r, 100);
+      final once = IrisImageEditService.applyAdjustValues(src, brightness: 0.5);
+      final twice = IrisImageEditService.applyAdjustValues(once, brightness: 0.5);
+      // Single pass scales mid-gray 100 by 1.5 → 150; a second pass is
+      // visibly higher. (Before the clone fix these were the same object,
+      // which is exactly the compounding bug.)
+      expect(_px(once, 0, 0).r, inInclusiveRange(130, 170));
+      expect(_px(once, 0, 0).r, lessThan(_px(twice, 0, 0).r));
+      // And the input was not mutated by the call.
+      expect(_px(src, 0, 0).r, 100);
+    });
+
+    test('mutating package filters are cloned — inputs never change', () {
+      final src = _solid(2, 2, 200, 60, 60);
+      IrisImageEditService.grayscale(src);
+      IrisImageEditService.sepia(src);
+      IrisImageEditService.invert(src);
+      IrisImageEditService.adjust(src, brightness: 0.5, contrast: 0.5);
+      IrisImageEditService.applyPreset(src, IrisPreset.monoContrast);
+      IrisImageEditService.applyPreset(src, IrisPreset.vintageSoft);
+      final p = _px(src, 0, 0);
+      expect([p.r, p.g, p.b], [200, 60, 60]);
+    });
   });
 
   group('IrisImageEditService.removeSolidBackground', () {
@@ -223,6 +251,94 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Hello OCR'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Adjust sliders commit once — values never compound across drags',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(home: IrisEditorPage(filePath: photo.path)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Adjust'));
+      await tester.pumpAndSettle();
+      final sliders = tester.widgetList<Slider>(find.byType(Slider)).toList();
+      expect(sliders.length, 8);
+      // Drive Brightness then Contrast through the real onChanged path.
+      sliders[0].onChanged?.call(0.5);
+      await tester.pumpAndSettle();
+      sliders[1].onChanged?.call(0.5);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Save edited copy'));
+      await tester.pumpAndSettle();
+
+      final edited =
+          File('${root.path}${Platform.pathSeparator}photo_edited.jpg');
+      expect(edited.existsSync(), isTrue);
+      final decoded = IrisImageEditService.decode(edited.readAsBytesSync())!;
+      final expected = IrisImageEditService.applyAdjustValues(
+        _solid(64, 32, 200, 60, 60),
+        brightness: 0.5,
+        contrast: 0.5,
+      );
+      final er = _px(expected, 0, 0).r;
+      final actual = _px(decoded, 0, 0).r;
+      // Single application lands near the one-pass result; the old
+      // compounding bug re-applied brightness on the second slider and
+      // landed far from it. JPG tolerance ±10.
+      expect((actual - er).abs(), lessThanOrEqualTo(10));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Filter deselect restores the exact pre-filter image',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(home: IrisEditorPage(filePath: photo.path)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Filter'));
+      await tester.pumpAndSettle();
+      // 'Mono' is also a preset label — target the filter ChoiceChip.
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Mono'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Mono'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Save edited copy'));
+      await tester.pumpAndSettle();
+
+      final edited =
+          File('${root.path}${Platform.pathSeparator}photo_edited.jpg');
+      expect(edited.existsSync(), isTrue);
+      final decoded = IrisImageEditService.decode(edited.readAsBytesSync())!;
+      final p = _px(decoded, 0, 0);
+      // Original fixture is (200, 60, 60): red dominance restored.
+      expect(p.r, greaterThan(p.g + 80));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('IrisHomePage', () {
+    testWidgets('standalone Iris home shows identity, CTA and tools',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 2600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: IrisHomePage(onBrowseLounge: null),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Iris Photo Editor'), findsOneWidget);
+      expect(find.text('Open a photo'), findsOneWidget);
+      expect(find.text('Adjust'), findsOneWidget);
+      expect(find.text('Extract text (OCR)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

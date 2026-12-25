@@ -81,6 +81,7 @@ import 'features/portal/domain/home_clear_state.dart';
 import 'features/music/presentation/widgets/music_visualizer_bars.dart';
 import 'features/media/presentation/pages/image_viewer_page.dart';
 import 'features/media/presentation/pages/iris_editor_page.dart';
+import 'features/media/presentation/pages/iris_home_page.dart';
 import 'features/media/data/services/media_thumbnail_service.dart';
 import 'features/music/data/services/music_player_service.dart';
 import 'features/music/data/services/echo_discover/youtube_invidious_provider.dart';
@@ -1353,6 +1354,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           onOpenFileWithPrivacy: (path, {bool isPrivate = false}) => _openFile(path, isPrivate: isPrivate),
         ));
       case 'media': return _buildMediaLibraryPage();
+      case 'iris': return _buildIrisHomePage();
       case 'player':
         final pendingFolder = _pendingVideoFolderId;
         _pendingVideoFolderId = null;
@@ -4909,6 +4911,18 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
             _goToMakawHome();
           }
         },
+      ),
+    );
+  }
+
+  Widget _buildIrisHomePage() {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop();
+      },
+      child: IrisHomePage(
+        onBrowseLounge: () => _switchToView('media'),
       ),
     );
   }

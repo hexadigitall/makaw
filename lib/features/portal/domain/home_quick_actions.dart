@@ -9,6 +9,7 @@ enum HomeQuickActionId {
   video('video'),
   files('files'),
   media('media'),
+  iris('iris'),
   documents('documents'),
   ai('ai'),
   downloads('downloads'),
@@ -110,6 +111,14 @@ class HomeQuickActionsStore {
       darkColor: Color(0xFFFB7185),
       lightColor: Color(0xFFE11D48),
       description: 'Unified Echo (Music), Cinema (Video) & Iris (Photos)',
+    ),
+    HomeQuickActionId.iris: HomeQuickActionSpec(
+      id: HomeQuickActionId.iris,
+      label: 'Iris',
+      icon: Icons.auto_fix_high_rounded,
+      darkColor: Color(0xFF818CF8),
+      lightColor: Color(0xFF4F46E5),
+      description: 'Open Iris (Gallery) photo editor',
     ),
     HomeQuickActionId.documents: HomeQuickActionSpec(
       id: HomeQuickActionId.documents,

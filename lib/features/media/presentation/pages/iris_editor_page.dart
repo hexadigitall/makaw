@@ -66,9 +66,12 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
   double _vibrance = 0;
   double _tint = 0;
   img.Image? _adjustBase;
+  img.Image? _adjustPreviewBase;
   bool _blurMode = false;
   IrisBgFill _bgMode = IrisBgFill.transparent;
   IrisFilter _filter = IrisFilter.none;
+  img.Image? _filterBase;
+  bool _fromFilter = false;
 
   MakawColors get _c => MakawColors.of(context);
 
@@ -117,7 +120,28 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     if (_history.length > _maxHistory) _history.removeAt(0);
   }
 
+  void _resetAdjustSliders() {
+    _brightness = 0;
+    _contrast = 0;
+    _saturation = 0;
+    _exposure = 0;
+    _shadows = 0;
+    _highlights = 0;
+    _vibrance = 0;
+    _tint = 0;
+  }
+
   void _applyOp(img.Image next) {
+    // A discrete op invalidates any in-progress Adjust preview (its base
+    // predates this op) and — unless the op comes from the filter row
+    // itself — any remembered filter base.
+    _adjustBase = null;
+    _adjustPreviewBase = null;
+    _resetAdjustSliders();
+    if (!_fromFilter) {
+      _filterBase = null;
+      _filter = IrisFilter.none;
+    }
     _pushHistory();
     _current = next;
     _dirty = true;
@@ -131,16 +155,11 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     final decoded = IrisImageEditService.decode(bytes);
     if (decoded == null) return;
     _current = decoded;
-    _brightness = 0;
-    _contrast = 0;
-    _saturation = 0;
-    _exposure = 0;
-    _shadows = 0;
-    _highlights = 0;
-    _vibrance = 0;
-    _tint = 0;
+    _resetAdjustSliders();
     _adjustBase = null;
+    _adjustPreviewBase = null;
     _filter = IrisFilter.none;
+    _filterBase = null;
     _dirty = _savedPng == null ||
         !_bytesEqual(IrisImageEditService.encodePng(_current!), _savedPng!);
     _refreshPreview();
@@ -953,12 +972,14 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
                 });
               }, active: _cropMode),
               _tool(Icons.tune_rounded, 'Adjust', () {
+                if (_showAdjust) _commitAdjust();
                 setState(() {
                   _showAdjust = !_showAdjust;
                   if (_showAdjust) {
                     _showFilters = false;
                     _cropMode = false;
         _blurMode = false;
+                    _adjustBase ??= _current;
                   }
                 });
               }, active: _showAdjust),
@@ -1075,42 +1096,31 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
               const Spacer(),
               TextButton(
                 onPressed: () {
-                  setState(() {
-                    _brightness = 0;
-                    _contrast = 0;
-                    _saturation = 0;
-                    _exposure = 0;
-                    _shadows = 0;
-                    _highlights = 0;
-                    _vibrance = 0;
-                    _tint = 0;
-                    _adjustBase = null;
-                  });
+                  _adjustBase = null;
+                  _adjustPreviewBase = null;
+                  _resetAdjustSliders();
+                  _refreshPreview();
+                  setState(() {});
                 },
                 child: const Text('Reset'),
               ),
               TextButton(
-                onPressed: () => setState(() => _showAdjust = false),
+                onPressed: () {
+                  _commitAdjust();
+                  if (mounted) setState(() => _showAdjust = false);
+                },
                 child: const Text('Done'),
               ),
             ],
           ),
-          _sliderRow('Brightness', _brightness, (v) => _brightness = v,
-              () => _applyAdjust()),
-          _sliderRow('Contrast', _contrast, (v) => _contrast = v,
-              () => _applyAdjust()),
-          _sliderRow('Color', _saturation, (v) => _saturation = v,
-              () => _applyAdjust()),
-          _sliderRow('Exposure', _exposure, (v) => _exposure = v,
-              () => _applyAdjust()),
-          _sliderRow('Shadows', _shadows, (v) => _shadows = v,
-              () => _applyAdjust()),
-          _sliderRow('Highlights', _highlights, (v) => _highlights = v,
-              () => _applyAdjust()),
-          _sliderRow('Vibrance', _vibrance, (v) => _vibrance = v,
-              () => _applyAdjust()),
-          _sliderRow('Tint', _tint, (v) => _tint = v,
-              () => _applyAdjust()),
+          _sliderRow('Brightness', _brightness, (v) => _brightness = v),
+          _sliderRow('Contrast', _contrast, (v) => _contrast = v),
+          _sliderRow('Color', _saturation, (v) => _saturation = v),
+          _sliderRow('Exposure', _exposure, (v) => _exposure = v),
+          _sliderRow('Shadows', _shadows, (v) => _shadows = v),
+          _sliderRow('Highlights', _highlights, (v) => _highlights = v),
+          _sliderRow('Vibrance', _vibrance, (v) => _vibrance = v),
+          _sliderRow('Tint', _tint, (v) => _tint = v),
         ],
       ),
     );
@@ -1120,7 +1130,6 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     String label,
     double value,
     ValueChanged<double> onChanged,
-    VoidCallback onChangeEnd,
   ) {
     return Row(
       children: [
@@ -1136,9 +1145,11 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
             max: 1,
             onChanged: (v) {
               _adjustBase ??= _current;
-              setState(() => onChanged(v));
+              setState(() {
+                onChanged(v);
+                _refreshAdjustPreview();
+              });
             },
-            onChangeEnd: (_) => onChangeEnd(),
           ),
         ),
         SizedBox(
@@ -1151,30 +1162,63 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     );
   }
 
-  void _applyAdjust() {
-    final base = _adjustBase;
-    if (base == null) return;
-    _adjustBase = null;
-    var next = IrisImageEditService.adjust(
-      base,
-      brightness: _brightness,
-      contrast: _contrast,
-      saturation: _saturation,
-    );
-    if (_exposure != 0 ||
-        _shadows != 0 ||
-        _highlights != 0 ||
-        _vibrance != 0 ||
-        _tint != 0) {
-      next = IrisImageEditService.toneAdjust(
-        next,
-        exposureStops: _exposure * 2,
+  img.Image _computeAdjust(img.Image base) =>
+      IrisImageEditService.applyAdjustValues(
+        base,
+        brightness: _brightness,
+        contrast: _contrast,
+        saturation: _saturation,
+        exposure: _exposure,
         shadows: _shadows,
         highlights: _highlights,
         vibrance: _vibrance,
         tint: _tint,
       );
+
+  /// Live preview while dragging sliders: recomputes from the captured
+  /// base (downscaled for speed) without touching [_current] or history.
+  /// The committed image is only produced by [_commitAdjust], exactly once.
+  void _refreshAdjustPreview() {
+    final base = _adjustBase;
+    if (base == null) return;
+    var small = _adjustPreviewBase;
+    if (small == null) {
+      small = (base.width > 512 || base.height > 512)
+          ? img.copyResize(
+              base,
+              width: base.width >= base.height ? 512 : null,
+              height: base.height > base.width ? 512 : null,
+            )
+          : base;
+      _adjustPreviewBase = small;
     }
+    final adjusted = _computeAdjust(small);
+    _previewBytes = IrisImageEditService.hasAlpha(adjusted)
+        ? IrisImageEditService.encodePng(adjusted)
+        : IrisImageEditService.encodeJpg(adjusted, quality: 85);
+  }
+
+  void _commitAdjust() {
+    final base = _adjustBase;
+    if (base == null) return;
+    _adjustBase = null;
+    _adjustPreviewBase = null;
+    final anyNonZero = _brightness != 0 ||
+        _contrast != 0 ||
+        _saturation != 0 ||
+        _exposure != 0 ||
+        _shadows != 0 ||
+        _highlights != 0 ||
+        _vibrance != 0 ||
+        _tint != 0;
+    if (!anyNonZero) {
+      _resetAdjustSliders();
+      _refreshPreview();
+      setState(() {});
+      return;
+    }
+    final next = _computeAdjust(base);
+    _resetAdjustSliders();
     _applyOp(next);
   }
 
@@ -1200,10 +1244,9 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
             runSpacing: 8,
             children: [
               for (final preset in IrisPreset.values)
-                ChoiceChip(
+                ActionChip(
                   label: Text(preset.label),
-                  selected: false,
-                  onSelected: (_) {
+                  onPressed: () {
                     final c = _current;
                     if (c != null) {
                       _applyOp(IrisImageEditService.applyPreset(c, preset));
@@ -1266,13 +1309,33 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
                     selected: _filter == f,
                     onSelected: (_) {
                       if (_filter == f) {
-                        _undo();
-                        setState(() => _filter = IrisFilter.none);
+                        // Deselect restores the exact pre-filter image —
+                        // never _undo(), which would pop an unrelated op.
+                        final base = _filterBase;
+                        if (base != null) {
+                          _fromFilter = true;
+                          _applyOp(base);
+                          _fromFilter = false;
+                        } else {
+                          _undo();
+                        }
+                        setState(() {
+                          _filter = IrisFilter.none;
+                          _filterBase = null;
+                        });
                       } else {
-                        final c = _current;
-                        if (c != null) {
-                          _applyOp(f.apply(c));
-                          setState(() => _filter = f);
+                        // Switching filters re-applies from the remembered
+                        // pre-filter base instead of compounding on top of
+                        // the previously filtered image.
+                        final base = _filterBase ?? _current;
+                        if (base != null) {
+                          _fromFilter = true;
+                          _applyOp(f.apply(base));
+                          _fromFilter = false;
+                          setState(() {
+                            _filterBase = base;
+                            _filter = f;
+                          });
                         }
                       }
                     },

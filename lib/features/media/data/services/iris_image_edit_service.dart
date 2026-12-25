@@ -35,19 +35,61 @@ class IrisImageEditService {
     double saturation = 0,
   }) {
     double factor(double v) => (1.0 + v).clamp(0.0, 2.0).toDouble();
+    // package:image filters mutate in place — clone so callers' captured
+    // base/history images are never corrupted (non-mutation contract).
     return img.adjustColor(
-      src,
+      src.clone(),
       brightness: factor(brightness),
       contrast: factor(contrast).clamp(0.0, 2.0),
       saturation: factor(saturation).clamp(0.0, 2.0),
     );
   }
 
-  static img.Image grayscale(img.Image src) => img.grayscale(src);
+  /// Full Adjust-panel computation (brightness/contrast/saturation plus
+  /// exposure/shadows/highlights/vibrance/tint) applied **once** from
+  /// [src]. The editor previews live from a captured base image and commits
+  /// through this single entry point, so slider values are never compounded
+  /// across successive drags. All-zero values return an unmodified copy.
+  static img.Image applyAdjustValues(
+    img.Image src, {
+    double brightness = 0,
+    double contrast = 0,
+    double saturation = 0,
+    double exposure = 0,
+    double shadows = 0,
+    double highlights = 0,
+    double vibrance = 0,
+    double tint = 0,
+  }) {
+    var next = adjust(
+      src,
+      brightness: brightness,
+      contrast: contrast,
+      saturation: saturation,
+    );
+    if (exposure != 0 ||
+        shadows != 0 ||
+        highlights != 0 ||
+        vibrance != 0 ||
+        tint != 0) {
+      next = toneAdjust(
+        next,
+        exposureStops: exposure * 2,
+        shadows: shadows,
+        highlights: highlights,
+        vibrance: vibrance,
+        tint: tint,
+      );
+    }
+    return next;
+  }
 
-  static img.Image sepia(img.Image src) => img.sepia(src);
+  // Clone first: package:image filters mutate their input in place.
+  static img.Image grayscale(img.Image src) => img.grayscale(src.clone());
 
-  static img.Image invert(img.Image src) => img.invert(src);
+  static img.Image sepia(img.Image src) => img.sepia(src.clone());
+
+  static img.Image invert(img.Image src) => img.invert(src.clone());
 
   /// True when any sampled pixel carries partial/full transparency.
   static bool hasAlpha(img.Image image) {
