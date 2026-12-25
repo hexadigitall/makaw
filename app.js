@@ -6,17 +6,18 @@
   var SITE_URL = 'https://makaw.hexadigitall.com/';
   var RELEASES_PAGE = 'https://github.com/' + OWNER + '/' + REPO + '/releases';
   var RELEASES_API = 'https://api.github.com/repos/' + OWNER + '/' + REPO + '/releases?per_page=15';
-  var CACHE_KEY = 'makaw_releases_v5';
+  var CACHE_KEY = 'makaw_releases_v6';
   var CACHE_TTL_MS = 5 * 60 * 1000;
 
   var ASSET_MATCHERS = {
-    apk:    [/^makaw-.*arm64.*\.apk$/i, /arm64.*\.apk$/i],
-    apk32:  [/^makaw-.*armeabi-v7a.*\.apk$/i, /armeabi-v7a.*\.apk$/i],
-    apk64x: [/^makaw-.*x86_64.*\.apk$/i, /x86_64.*\.apk$/i],
-    sha256: [/^sha256.*\.txt$/i],
-    win:    [/windows.*\.zip$/i],
-    mac:    [/macos.*\.zip$/i],
-    linux:  [/linux.*\.tar\.gz$/i]
+    apk:     [/^makaw-.*arm64.*\.apk$/i, /arm64.*\.apk$/i],
+    apk32:   [/^makaw-.*armeabi-v7a.*\.apk$/i, /armeabi-v7a.*\.apk$/i],
+    apk64x:  [/^makaw-.*x86_64.*\.apk$/i, /x86_64.*\.apk$/i],
+    sha256:  [/^sha256.*\.txt$/i],
+    win:     [/^Makaw-.*-win-x64-portable\.zip$/i, /^Makaw-.*-x64\.msix$/i, /windows.*\.zip$/i],
+    winMsix: [/^Makaw-.*-x64\.msix$/i],
+    mac:     [/macos.*\.zip$/i],
+    linux:   [/linux.*\.tar\.gz$/i]
   };
 
   var LABELS = {
@@ -36,38 +37,45 @@
   // Safe static defaults backed by verified live release URLs.
   var resolved = {
     apk: {
-      url: RELEASES_PAGE + '/download/android-v1.0.29/makaw-v1.0.29-arm64-v8a.apk',
-      name: 'makaw-v1.0.29-arm64-v8a.apk',
-      tag: 'v1.0.29',
-      size: 96665021,
+      url: RELEASES_PAGE + '/download/android-v1.0.32/makaw-v1.0.32-arm64-v8a.apk',
+      name: 'makaw-v1.0.32-arm64-v8a.apk',
+      tag: 'v1.0.32',
+      size: 112031667,
       body: ''
     },
     apk32: {
-      url: RELEASES_PAGE + '/download/android-v1.0.29/makaw-v1.0.29-armeabi-v7a.apk',
-      name: 'makaw-v1.0.29-armeabi-v7a.apk',
-      tag: 'v1.0.29',
-      size: 130244771,
+      url: RELEASES_PAGE + '/download/android-v1.0.32/makaw-v1.0.32-armeabi-v7a.apk',
+      name: 'makaw-v1.0.32-armeabi-v7a.apk',
+      tag: 'v1.0.32',
+      size: 141892254,
       body: ''
     },
     apk64x: {
-      url: RELEASES_PAGE + '/download/android-v1.0.29/makaw-v1.0.29-x86_64.apk',
-      name: 'makaw-v1.0.29-x86_64.apk',
-      tag: 'v1.0.29',
-      size: 106151111,
+      url: RELEASES_PAGE + '/download/android-v1.0.32/makaw-v1.0.32-x86_64.apk',
+      name: 'makaw-v1.0.32-x86_64.apk',
+      tag: 'v1.0.32',
+      size: 122140349,
       body: ''
     },
     sha256: {
       url: RELEASES_PAGE + '/latest/download/SHA256.txt',
       name: 'SHA256.txt',
-      tag: 'v1.0.29',
+      tag: 'v1.0.32',
       size: 365,
       body: ''
     },
     win: {
-      url: RELEASES_PAGE + '/download/v1.0.2.0/makaw-windows-x64.zip',
-      name: 'makaw-windows-x64.zip',
-      tag: 'v1.0.2.0',
-      size: 81704354,
+      url: RELEASES_PAGE + '/download/windows-v3.15.0/Makaw-3.15.0-win-x64-portable.zip',
+      name: 'Makaw-3.15.0-win-x64-portable.zip',
+      tag: 'v3.15.0',
+      size: 125276897,
+      body: ''
+    },
+    winMsix: {
+      url: RELEASES_PAGE + '/download/windows-v3.15.0/Makaw-3.15.0-x64.msix',
+      name: 'Makaw-3.15.0-x64.msix',
+      tag: 'v3.15.0',
+      size: 123681218,
       body: ''
     },
     mac: {
@@ -88,7 +96,7 @@
 
   function cleanTag(tag) {
     if (!tag) return '';
-    return String(tag).replace(/^android-/i, '');
+    return String(tag).replace(/^(android|windows)-/i, '');
   }
 
   function formatMb(bytes) {
@@ -184,6 +192,7 @@
     var altMap = {
       'dl-apk-v7a': resolved.apk32,
       'dl-apk-x86': resolved.apk64x,
+      'dl-win-msix': resolved.winMsix,
       'dl-sha256': resolved.sha256
     };
     Object.keys(altMap).forEach(function (id) {
