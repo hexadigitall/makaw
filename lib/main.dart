@@ -10264,7 +10264,7 @@ TappableIcon(
     } catch (_) {}
   }
 
-  Future<String?> _showAISettings() {
+  Future<String?> _showAISettings() async {
     final keyCtrl = TextEditingController(text: _aiApiKey);
     final modelCtrl = TextEditingController(text: _aiModel);
     bool obscure = true;
@@ -10276,6 +10276,34 @@ TappableIcon(
       'gemini-2.5-flash',
     ];
     String selectedModel = presetModels.contains(_aiModel) ? _aiModel : 'custom';
+
+    // Unified provider registry (secure storage): seeded defaults with the
+    // legacy Gemini prefs key/model auto-imported on first load.
+    AiProviderConfig? providerCfg;
+    try {
+      providerCfg =
+          await AiProviderRegistry(FlutterSecureAiProviderStore()).load(
+        legacyGeminiLoader: () async => (apiKey: _aiApiKey, model: _aiModel),
+      );
+    } catch (_) {}
+    final providers = providerCfg?.providers ?? <AiProviderEntry>[];
+    AiProviderEntry? activeEntry = providerCfg?.active;
+    if (activeEntry == null) {
+      for (final p in providers) {
+        if (p.kind == AiProviderKinds.gemini) {
+          activeEntry = p;
+          break;
+        }
+      }
+    }
+    String selectedProviderId = activeEntry?.id ?? '';
+    final baseUrlCtrl = TextEditingController(text: activeEntry?.baseUrl ?? '');
+    AiProviderEntry? entryById(String id) {
+      for (final p in providers) {
+        if (p.id == id) return p;
+      }
+      return null;
+    }
 
     return showDialog<String>(
       context: context,
@@ -10295,6 +10323,65 @@ TappableIcon(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(
+                    'AI Provider',
+                    style: TextStyle(color: onSurface, fontSize: 14, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: selectedProviderId.isEmpty ? null : selectedProviderId,
+                    dropdownColor: cs.surface,
+                    style: TextStyle(color: onSurface, fontSize: 14),
+                    decoration: InputDecoration(
+                      labelText: 'Provider',
+                      labelStyle: TextStyle(color: muted),
+                      border: OutlineInputBorder(borderSide: borderSide),
+                      enabledBorder: OutlineInputBorder(borderSide: borderSide),
+                      isDense: true,
+                    ),
+                    items: providers
+                        .map((p) => DropdownMenuItem(
+                              value: p.id,
+                              child: Text(p.name, style: TextStyle(color: onSurface)),
+                            ))
+                        .toList(),
+                    onChanged: (val) {
+                      if (val == null) return;
+                      final entry = entryById(val);
+                      setDialogState(() {
+                        selectedProviderId = val;
+                        if (entry != null) {
+                          baseUrlCtrl.text = entry.baseUrl;
+                          keyCtrl.text = entry.apiKey;
+                          final m = entry.model.trim();
+                          if (presetModels.contains(m)) {
+                            selectedModel = m;
+                          } else {
+                            selectedModel = 'custom';
+                            modelCtrl.text = m;
+                          }
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: baseUrlCtrl,
+                    style: TextStyle(color: onSurface),
+                    decoration: InputDecoration(
+                      labelText: 'Base URL',
+                      labelStyle: TextStyle(color: muted),
+                      border: OutlineInputBorder(borderSide: borderSide),
+                      enabledBorder: OutlineInputBorder(borderSide: borderSide),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Gemini powers AI Chat. Ollama / LM Studio / Groq / OpenRouter power Folio AI transforms (Summarize, Humanize, Proofread…) in Jot. Local providers need no key — for a PC-hosted Ollama use your PC LAN address, e.g. http://192.168.1.20:11434.',
+                    style: TextStyle(color: muted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
                   Text(
                     'Enter your Gemini API key from Google AI Studio (aistudio.google.com).',
                     style: TextStyle(color: muted, fontSize: 13),
@@ -10406,13 +10493,31 @@ TappableIcon(
                   if (key.isNotEmpty) {
                     await prefs.setString('gemini_api_key', key);
                     _aiApiKey = key;
-                    try {
-                      await AiProviderRegistry(FlutterSecureAiProviderStore())
-                          .updateGeminiKey(key, effectiveModel);
-                    } catch (_) {}
                   }
                   await prefs.setString('gemini_model', effectiveModel);
                   _aiModel = effectiveModel;
+                  // Persist the full provider selection (all kinds, incl.
+                  // keyless local providers) and make it active.
+                  try {
+                    final cfg = providerCfg ??
+                        await AiProviderRegistry(FlutterSecureAiProviderStore())
+                            .load();
+                    final entry = entryById(selectedProviderId);
+                    if (entry != null) {
+                      final idx =
+                          cfg.providers.indexWhere((p) => p.id == entry.id);
+                      if (idx >= 0) {
+                        cfg.providers[idx] = cfg.providers[idx].copyWith(
+                          baseUrl: baseUrlCtrl.text.trim(),
+                          apiKey: key,
+                          model: effectiveModel,
+                        );
+                        cfg.activeId = entry.id;
+                        await AiProviderRegistry(FlutterSecureAiProviderStore())
+                            .save(cfg);
+                      }
+                    }
+                  } catch (_) {}
                   if (ctx.mounted) Navigator.of(ctx).pop(key);
                   _showToast('AI configured ($effectiveModel)');
                 },

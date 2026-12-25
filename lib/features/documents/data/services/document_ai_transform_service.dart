@@ -31,9 +31,11 @@ class DocumentAiTransformService {
     AiTextRunner? runner,
     http.Client? client,
     Future<({String apiKey, String model})> Function()? configLoader,
+    Future<AiProviderEntry?> Function()? providerLoader,
   })  : _runner = runner,
         _client = client,
-        _configLoader = configLoader;
+        _configLoader = configLoader,
+        _providerLoader = providerLoader;
 
   /// Hard cap on transformed text; longer selections should be chunked by
   /// the user (the error says so instead of silently truncating).
@@ -49,6 +51,7 @@ class DocumentAiTransformService {
   final AiTextRunner? _runner;
   final http.Client? _client;
   final Future<({String apiKey, String model})> Function()? _configLoader;
+  final Future<AiProviderEntry?> Function()? _providerLoader;
 
   static String buildPrompt(AiTransformKind kind, String text) {
     final instruction = switch (kind) {
@@ -76,9 +79,20 @@ class DocumentAiTransformService {
           'That passage is too long for one AI pass (max $maxChars characters). Select a smaller part.');
     }
     final runner = _runner;
-    final raw = runner != null
-        ? await runner(buildPrompt(kind, clean))
-        : await _geminiRun(buildPrompt(kind, clean));
+    final String raw;
+    if (runner != null) {
+      raw = await runner(buildPrompt(kind, clean));
+    } else {
+      // Unified registry: a non-Gemini active provider (Ollama/LM Studio/
+      // Groq/OpenRouter/custom) serves transforms over its chat endpoint;
+      // Gemini (or no registry) keeps the generateContent path.
+      final active = await _loadActiveProvider();
+      if (active != null && active.enabled && active.kind != AiProviderKinds.gemini) {
+        raw = await _openAiRun(buildPrompt(kind, clean), active);
+      } else {
+        raw = await _geminiRun(buildPrompt(kind, clean));
+      }
+    }
     final out = _stripOuterFence(raw.trim());
     if (out.isEmpty) {
       throw StateError('The AI returned no text. Try again.');
@@ -167,6 +181,104 @@ class DocumentAiTransformService {
         }
       }
       throw StateError(lastErr ?? 'AI transform failed. Try again.');
+    } finally {
+      if (ownsClient) client.close();
+    }
+  }
+
+  /// Extracts assistant text from OpenAI-compatible chat-completions and
+  /// Ollama `/api/chat` payloads. Tolerates misshaped fields (empty string).
+  static String extractChatText(dynamic decoded) {
+    if (decoded is! Map<String, dynamic>) return '';
+    final message = decoded['message'];
+    if (message is Map<String, dynamic> && message['content'] is String) {
+      return message['content'] as String;
+    }
+    final choices = decoded['choices'];
+    if (choices is List && choices.isNotEmpty) {
+      final first = choices.first;
+      if (first is Map<String, dynamic>) {
+        final m = first['message'];
+        if (m is Map<String, dynamic> && m['content'] is String) {
+          return m['content'] as String;
+        }
+        if (first['text'] is String) return first['text'] as String;
+      }
+    }
+    return '';
+  }
+
+  Future<AiProviderEntry?> _loadActiveProvider() async {
+    final loader = _providerLoader;
+    if (loader != null) return loader();
+    try {
+      final registry = AiProviderRegistry(FlutterSecureAiProviderStore());
+      final cfg = await registry.load(
+        legacyGeminiLoader: () async {
+          final prefs = await SharedPreferences.getInstance();
+          return (
+            apiKey: prefs.getString('gemini_api_key') ?? '',
+            model: (prefs.getString('gemini_model') ?? '').trim(),
+          );
+        },
+      );
+      return cfg.active;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String> _openAiRun(String prompt, AiProviderEntry entry) async {
+    final model = entry.model.trim();
+    if (model.isEmpty) {
+      throw StateError(
+          'Set a model for ${entry.name} in Settings → AI Assistant first.');
+    }
+    final uri = AiProviderRegistry.resolveChatUri(entry);
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (entry.apiKey.trim().isNotEmpty)
+        'Authorization': 'Bearer ${entry.apiKey.trim()}',
+    };
+    final body = entry.kind == AiProviderKinds.ollama
+        ? jsonEncode({
+            'model': model,
+            'messages': [
+              {'role': 'user', 'content': prompt},
+            ],
+            'stream': false,
+            'options': {'temperature': 0.2},
+          })
+        : jsonEncode({
+            'model': model,
+            'messages': [
+              {
+                'role': 'system',
+                'content':
+                    'You rewrite text exactly as instructed. Return only the rewritten text.',
+              },
+              {'role': 'user', 'content': prompt},
+            ],
+            'temperature': 0.2,
+          });
+    final ownsClient = _client == null;
+    final client = _client ?? http.Client();
+    try {
+      final res = await client
+          .post(uri, headers: headers, body: body)
+          .timeout(const Duration(seconds: 60));
+      if (res.statusCode == 200) {
+        final out = extractChatText(jsonDecode(res.body)).trim();
+        if (out.isEmpty) {
+          throw StateError('The AI returned no text. Try again.');
+        }
+        return out;
+      }
+      if (res.statusCode == 401 || res.statusCode == 403) {
+        throw StateError(
+            '${entry.name} rejected the API key (HTTP ${res.statusCode}). Check Settings → AI Assistant.');
+      }
+      throw StateError('HTTP ${res.statusCode} from ${entry.name}.');
     } finally {
       if (ownsClient) client.close();
     }
