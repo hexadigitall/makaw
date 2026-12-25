@@ -15,6 +15,7 @@ import '../../data/services/document_ai_transform_service.dart';
 import '../../data/services/document_export_service.dart';
 import '../../data/services/document_state_service.dart';
 import '../../data/services/file_action_service.dart';
+import '../../data/services/office_document_writers.dart';
 import '../../domain/document_creation_policy.dart';
 
 /// Jot plain-text editor for notes (.md), text (.txt), and TeX (.tex) files.
@@ -72,7 +73,13 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
       try {
         // Notes are small; a synchronous read keeps first paint simple and
         // deterministic (and avoids async-load error states entirely).
-        _bodyCtrl.text = File(widget.filePath!).readAsStringSync();
+        if (_isDocxPath(widget.filePath!)) {
+          _bodyCtrl.text = OfficeDocumentWriters.docxToMarkdown(
+            File(widget.filePath!).readAsBytesSync(),
+          );
+        } else {
+          _bodyCtrl.text = File(widget.filePath!).readAsStringSync();
+        }
       } catch (e) {
         _loadError = '$e';
       }
@@ -113,6 +120,9 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
     return count;
   }
 
+  static bool _isDocxPath(String path) =>
+      p.extension(path).toLowerCase() == '.docx';
+
   Future<void> _save() async {
     if (_saving) return;
     setState(() => _saving = true);
@@ -126,6 +136,12 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
           kind: widget.kind,
           rawName: _titleCtrl.text,
           content: bodyText,
+          bytes: widget.kind == FolioCreateKind.document
+              ? OfficeDocumentWriters.buildDocxBytes(
+                  title: _titleCtrl.text.trim(),
+                  body: bodyText,
+                )
+              : null,
         );
         if (!mounted) return;
         if (res.success && res.destinationPath != null) {
@@ -141,7 +157,17 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
       final original = _currentPath!;
       // Synchronous write: notes are small, and save completion (rename
       // check + pop) stays deterministic instead of depending on IO timing.
-      File(original).writeAsStringSync(bodyText, flush: true);
+      if (_isDocxPath(original)) {
+        File(original).writeAsBytesSync(
+          OfficeDocumentWriters.buildDocxBytes(
+            title: _titleCtrl.text.trim(),
+            body: bodyText,
+          ),
+          flush: true,
+        );
+      } else {
+        File(original).writeAsStringSync(bodyText, flush: true);
+      }
       var savedPath = original;
       final wantedStem = sanitizeEntryStem(_titleCtrl.text);
       final currentStem = p.basenameWithoutExtension(original);
@@ -186,6 +212,7 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
     if (target == null) return widget.kind;
     return switch (p.extension(target).toLowerCase()) {
       '.md' || '.markdown' => FolioCreateKind.note,
+      '.docx' => FolioCreateKind.document,
       '.tex' || '.latex' => FolioCreateKind.tex,
       '.html' || '.htm' => FolioCreateKind.webPage,
       _ => FolioCreateKind.text,
@@ -299,11 +326,18 @@ class _JotNoteEditorPageState extends ConsumerState<JotNoteEditorPage> {
         : (widget.initialDir ??
             await DocumentCreationService.resolveDefaultDir());
     if (!mounted) return;
+    final saveAsKind = _kindForCurrentExt();
     final res = await DocumentCreationService.createEntry(
       dirPath: dir,
-      kind: _kindForCurrentExt(),
+      kind: saveAsKind,
       rawName: name,
       content: _bodyCtrl.text,
+      bytes: saveAsKind == FolioCreateKind.document
+          ? OfficeDocumentWriters.buildDocxBytes(
+              title: _titleCtrl.text.trim(),
+              body: _bodyCtrl.text,
+            )
+          : null,
     );
     if (!mounted) return;
     if (res.success && res.destinationPath != null) {

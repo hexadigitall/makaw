@@ -30,6 +30,7 @@ import '../../data/services/makaw_trash_service.dart';
 import '../../domain/document_reader_contract.dart';
 import '../widgets/folio_create_menu.dart';
 import 'jot_note_editor_page.dart';
+import 'slides_editor_page.dart';
 import 'todo_lists_page.dart';
 import 'trash_page.dart';
 
@@ -485,6 +486,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     switch (action) {
       case FolioCreateAction.folder:
         await _createNamedEntry(FolioCreateKind.folder);
+      case FolioCreateAction.document:
+        await _createNamedEntry(FolioCreateKind.document);
       case FolioCreateAction.note:
       case FolioCreateAction.text:
       case FolioCreateAction.tex:
@@ -512,8 +515,12 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             MakawToast.success(context, 'Saved ${p.basename(saved)}');
           }
         }
+      case FolioCreateAction.slides:
+        await _createNamedEntry(FolioCreateKind.slides);
       case FolioCreateAction.spreadsheet:
         await _createNamedEntry(FolioCreateKind.spreadsheet);
+      case FolioCreateAction.workbook:
+        await _createNamedEntry(FolioCreateKind.workbook);
       case FolioCreateAction.webPage:
         await _createNamedEntry(FolioCreateKind.webPage);
       case FolioCreateAction.todoLists:
@@ -526,11 +533,15 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   Future<void> _createNamedEntry(FolioCreateKind kind) async {
     final isFolder = kind.isFolder;
     final name = await _promptEntryName(
-      title: isFolder
-          ? 'New Folder'
-          : kind == FolioCreateKind.spreadsheet
-              ? 'New Spreadsheet'
-              : 'New Web Page',
+      title: switch (kind) {
+        FolioCreateKind.folder => 'New Folder',
+        FolioCreateKind.document => 'New Document',
+        FolioCreateKind.spreadsheet => 'New Spreadsheet',
+        FolioCreateKind.workbook => 'New Sheet',
+        FolioCreateKind.slides => 'New Slides',
+        FolioCreateKind.webPage => 'New Web Page',
+        _ => 'New File',
+      },
       hint: isFolder ? 'Folder name' : 'File name',
       confirmLabel: 'Create',
     );
@@ -554,8 +565,13 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             : 'Created ${p.basename(created)}',
       );
       if (!isFolder) {
-        if (kind == FolioCreateKind.spreadsheet) {
+        if (kind == FolioCreateKind.spreadsheet ||
+            kind == FolioCreateKind.workbook) {
           await _openSheetEditor(created);
+        } else if (kind == FolioCreateKind.document) {
+          await _openJotEditorPath(created);
+        } else if (kind == FolioCreateKind.slides) {
+          await _openSlidesEditor(created);
         } else {
           _openDocument(created);
         }
@@ -615,12 +631,23 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   }
 
   Future<void> _openJotEditorExisting(DocumentFileInfo doc) async {
+    await _openJotEditorPath(doc.filePath);
+  }
+
+  Future<void> _openJotEditorPath(String path) async {
     final saved = await Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (_) => JotNoteEditorPage.existing(doc.filePath),
+        builder: (_) => JotNoteEditorPage.existing(path),
       ),
     );
     if (saved != null && mounted) await _service.scanAllDocuments();
+  }
+
+  Future<void> _openSlidesEditor(String path) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SlidesEditorPage(filePath: path)),
+    );
+    if (mounted) await _service.scanAllDocuments();
   }
 
   Future<void> _exportDocument(
@@ -2221,6 +2248,9 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         case 'editSheet':
           await _openSheetEditor(doc.filePath);
           break;
+        case 'editSlides':
+          await _openSlidesEditor(doc.filePath);
+          break;
         case 'exportDocx':
           await _exportDocument(doc, DocumentExportFormat.docx);
           break;
@@ -2291,8 +2321,10 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     PopupMenuItem(value: 'open', child: Text('Open / Resume', style: TextStyle(color: _c.textPrimary))),
     if (jotEditableExtensions.contains(ext))
       PopupMenuItem(value: 'editJot', child: Text('Edit in Jot', style: TextStyle(color: _c.textPrimary))),
-    if (ext == 'csv' || ext == 'tsv')
+    if (ext == 'csv' || ext == 'tsv' || ext == 'xlsx')
       PopupMenuItem(value: 'editSheet', child: Text('Edit Sheet', style: TextStyle(color: _c.textPrimary))),
+    if (const {'pptx', 'pptm', 'ppsx', 'potx'}.contains(ext))
+      PopupMenuItem(value: 'editSlides', child: Text('Edit Slides', style: TextStyle(color: _c.textPrimary))),
     if (ext == 'md' || ext == 'markdown' || ext == 'txt') ...[
       PopupMenuItem(value: 'exportDocx', child: Text('Export DOCX…', style: TextStyle(color: _c.textPrimary))),
       PopupMenuItem(value: 'exportHtml', child: Text('Export HTML…', style: TextStyle(color: _c.textPrimary))),

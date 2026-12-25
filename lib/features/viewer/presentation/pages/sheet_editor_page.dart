@@ -8,18 +8,20 @@ import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../../documents/data/services/file_action_service.dart';
+import '../../../documents/data/services/office_document_writers.dart';
 import '../../../documents/domain/document_creation_policy.dart';
 import '../../data/services/delimited_sheet_codec.dart';
 
-/// Editable grid for delimited sheets (CSV/TSV) — the Sheets authoring
-/// surface for formats Android can write losslessly today. XLSX stays in
-/// the read-only viewer until an OOXML writer lands (AN-PARITY-SHEETS).
+/// Editable grid for Sheets: delimited files (CSV/TSV) and Excel workbooks
+/// (`.xlsx`) — the Sheets authoring surface (AN-PARITY-SHEETS). CSV/TSV
+/// round-trip through [DelimitedSheetCodec]; XLSX loads its first worksheet
+/// through [OfficeDocumentWriters.readXlsxFirstSheet] and saves back as a
+/// real OOXML package (single sheet, cell text).
 ///
 /// Tap a cell to edit inline; tap a row number or column letter for
-/// insert/delete actions. Save writes the whole sheet back through
-/// [DelimitedSheetCodec] (all rows/columns/whitespace preserved); Save As
-/// writes a collision-safe sibling and switches editing to it. Grids over
-/// 250×48 cells or 2 MB open with a too-large notice instead of editing.
+/// insert/delete actions. Save writes the whole sheet back; Save As writes
+/// a collision-safe sibling and switches editing to it. Grids over 250×48
+/// cells open with a too-large notice instead of editing.
 class SheetEditorPage extends StatefulWidget {
   final String filePath;
 
@@ -41,6 +43,7 @@ class _SheetEditorPageState extends State<SheetEditorPage> {
   List<List<String>> _rows = [];
   int _colCount = 0;
   String _delimiter = ',';
+  String? _sheetName;
   bool _dirty = false;
   bool _saving = false;
   bool _tooLarge = false;
@@ -66,17 +69,31 @@ class _SheetEditorPageState extends State<SheetEditorPage> {
   void _loadSync() {
     try {
       final bytes = File(widget.filePath).readAsBytesSync();
-      if (bytes.length > _maxBytes) {
-        _tooLarge = true;
-        return;
-      }
-      var raw = utf8.decode(bytes, allowMalformed: true);
-      final bom = String.fromCharCode(0xFEFF);
-      if (raw.startsWith(bom)) raw = raw.substring(1);
       final ext = p.extension(widget.filePath).toLowerCase();
-      _delimiter =
-          ext == '.tsv' ? String.fromCharCode(9) : DelimitedSheetCodec.detectDelimiter(raw);
-      final decoded = DelimitedSheetCodec.decode(raw, delimiter: _delimiter);
+      List<List<String>> decoded;
+      if (ext == '.xlsx') {
+        final sheet = OfficeDocumentWriters.readXlsxFirstSheet(bytes);
+        if (sheet == null) {
+          _error = 'Could not read this workbook. Open it in a spreadsheet '
+              'app or export a readable copy.';
+          return;
+        }
+        _sheetName = sheet.name;
+        _delimiter = ',';
+        decoded = sheet.rows;
+      } else {
+        if (bytes.length > _maxBytes) {
+          _tooLarge = true;
+          return;
+        }
+        var raw = utf8.decode(bytes, allowMalformed: true);
+        final bom = String.fromCharCode(0xFEFF);
+        if (raw.startsWith(bom)) raw = raw.substring(1);
+        _delimiter = ext == '.tsv'
+            ? String.fromCharCode(9)
+            : DelimitedSheetCodec.detectDelimiter(raw);
+        decoded = DelimitedSheetCodec.decode(raw, delimiter: _delimiter);
+      }
       _colCount = decoded.fold<int>(0, (m, r) => r.length > m ? r.length : m);
       _rows = decoded
           .map((r) => [...r, ...List<String>.filled(_colCount - r.length, '')])
@@ -92,6 +109,22 @@ class _SheetEditorPageState extends State<SheetEditorPage> {
       }
     } catch (e) {
       _error = '$e';
+    }
+  }
+
+  /// Writes [_rows] back to [path] in the format its extension names.
+  void _writeRowsTo(String path) {
+    if (p.extension(path).toLowerCase() == '.xlsx') {
+      final sheetName = _sheetName ??
+          p.basenameWithoutExtension(path);
+      final bytes = OfficeDocumentWriters.buildXlsxBytes(
+        rows: _rows,
+        sheetName: sheetName,
+      );
+      File(path).writeAsBytesSync(bytes, flush: true);
+    } else {
+      final encoded = DelimitedSheetCodec.encode(_rows, delimiter: _delimiter);
+      File(path).writeAsStringSync(encoded, flush: true);
     }
   }
 
@@ -211,9 +244,7 @@ class _SheetEditorPageState extends State<SheetEditorPage> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      final encoded =
-          DelimitedSheetCodec.encode(_rows, delimiter: _delimiter);
-      File(_currentPath).writeAsStringSync(encoded, flush: true);
+      _writeRowsTo(_currentPath);
       if (!mounted) return;
       setState(() => _dirty = false);
       MakawToast.success(context, 'Saved');
@@ -251,9 +282,7 @@ class _SheetEditorPageState extends State<SheetEditorPage> {
         ? _currentPath
         : FileActionService.resolveNonCollidingPath(dir, fileName);
     try {
-      final encoded =
-          DelimitedSheetCodec.encode(_rows, delimiter: _delimiter);
-      File(dest).writeAsStringSync(encoded, flush: true);
+      _writeRowsTo(dest);
       if (!mounted) return;
       setState(() {
         _currentPath = dest;

@@ -59,10 +59,10 @@ void main() {
   });
 
   group('templateFor', () {
-    test('every file kind produces non-empty starter content', () {
+    test('every text file kind produces non-empty starter content', () {
       for (final kind in FolioCreateKind.values) {
-        if (kind.isFolder) {
-          expect(templateFor(kind, 'X'), '');
+        if (kind.isFolder || kind.isBinaryOffice) {
+          expect(templateFor(kind, 'X'), '', reason: '$kind');
         } else {
           expect(templateFor(kind, 'My Title').trim(), isNotEmpty, reason: '$kind');
         }

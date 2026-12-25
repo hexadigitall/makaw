@@ -45,10 +45,13 @@ void main() {
     expect(find.byKey(const Key('folio-create-menu')), findsOneWidget);
     for (final key in [
       'folio-create-folder',
+      'folio-create-document',
       'folio-create-note',
       'folio-create-text',
       'folio-create-tex',
+      'folio-create-slides',
       'folio-create-spreadsheet',
+      'folio-create-workbook',
       'folio-create-webPage',
       'folio-create-todoLists',
     ]) {

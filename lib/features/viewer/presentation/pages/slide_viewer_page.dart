@@ -11,6 +11,7 @@ import '../../../../core/ui/in_app_browser_sheet.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../documents/application/document_narration_extractor.dart';
 import '../../../documents/data/services/document_state_service.dart';
+import '../../../documents/presentation/pages/slides_editor_page.dart';
 import '../../data/services/pptx_parser.dart';
 
 /// Interactive Presentation & Slide Deck Viewer (`PPTX`, `PPTM`, `PPSX`, `POTX`,
@@ -121,7 +122,9 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
       _pageCtrl.dispose();
       _pageCtrl = PageController(initialPage: restored);
       setState(() {
-        _slides.addAll(slides);
+        _slides
+          ..clear()
+          ..addAll(slides);
         _currentSlide = restored;
         _loading = false;
       });
@@ -223,6 +226,27 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
           ],
         ),
         actions: [
+          if (!widget.temporary &&
+              const {'pptx', 'pptm', 'ppsx', 'potx'}
+                  .contains(p.extension(widget.filePath).replaceAll('.', '').toLowerCase()))
+            IconButton(
+              icon: const Icon(Icons.edit_outlined, color: Colors.white70, size: 20),
+              tooltip: 'Edit Slides',
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => SlidesEditorPage(filePath: widget.filePath),
+                  ),
+                );
+                if (mounted) {
+                  setState(() {
+                    _loading = true;
+                    _error = null;
+                  });
+                  await _loadDeck();
+                }
+              },
+            ),
           if (_slides.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.headphones_rounded, color: Colors.white70, size: 20),

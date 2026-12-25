@@ -5,10 +5,13 @@ import '../../../../core/theme/makaw_theme.dart';
 /// Actions offered by the Folio `+` create menu.
 enum FolioCreateAction {
   folder,
+  document,
   note,
   text,
   tex,
+  slides,
   spreadsheet,
+  workbook,
   webPage,
   todoLists,
 }
@@ -39,6 +42,13 @@ class FolioCreateMenu extends StatelessWidget {
       'Organize library folders',
     ),
     _CreateItem(
+      FolioCreateAction.document,
+      Icons.description_outlined,
+      Color(0xFF60A5FA),
+      'Document',
+      'Docs · .docx · Opens in Jot',
+    ),
+    _CreateItem(
       FolioCreateAction.note,
       Icons.edit_note_rounded,
       Color(0xFF10B981),
@@ -60,11 +70,25 @@ class FolioCreateMenu extends StatelessWidget {
       '.tex · LaTeX source',
     ),
     _CreateItem(
+      FolioCreateAction.slides,
+      Icons.slideshow_rounded,
+      Color(0xFFF472B6),
+      'Slides',
+      'Slides · .pptx · Presentation',
+    ),
+    _CreateItem(
       FolioCreateAction.spreadsheet,
       Icons.table_chart_outlined,
       Color(0xFF22C55E),
-      'Spreadsheet',
+      'Spreadsheet (CSV)',
       '.csv · Opens in Sheets',
+    ),
+    _CreateItem(
+      FolioCreateAction.workbook,
+      Icons.grid_on_rounded,
+      Color(0xFF4ADE80),
+      'Sheet',
+      'Sheets · .xlsx · Excel workbook',
     ),
     _CreateItem(
       FolioCreateAction.webPage,

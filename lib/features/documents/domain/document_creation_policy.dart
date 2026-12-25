@@ -8,16 +8,21 @@ library;
 
 /// Entry types creatable from the Folio `+` menu.
 ///
-/// Extensions are chosen to match engines Makaw already renders natively:
-/// notes/text/TeX open in the Jot editor, CSV in the Sheets viewer, HTML in
-/// the HTML viewer. Binary office formats (DOCX/XLSX/PPTX) are intentionally
-/// absent until Android gains authoring writers (AN-PARITY-DOCS/SHEETS/SLIDES).
+/// Text kinds (notes/text/TeX/HTML) are written as starter templates and
+/// edited in the Jot editor; CSV opens in the Sheets editor. Binary Office
+/// kinds — Document (`.docx`), Sheet (`.xlsx`) and Slides (`.pptx`) — are
+/// built as real OOXML packages by `OfficeDocumentWriters` and edit through
+/// the Jot, Sheets and Slides editors respectively (AN-PARITY-DOCS/SHEETS/
+/// SLIDES).
 enum FolioCreateKind {
   folder,
   note,
+  document,
   text,
   tex,
   spreadsheet,
+  workbook,
+  slides,
   webPage,
 }
 
@@ -26,32 +31,48 @@ extension FolioCreateKindX on FolioCreateKind {
   String get extension => switch (this) {
         FolioCreateKind.folder => '',
         FolioCreateKind.note => 'md',
+        FolioCreateKind.document => 'docx',
         FolioCreateKind.text => 'txt',
         FolioCreateKind.tex => 'tex',
         FolioCreateKind.spreadsheet => 'csv',
+        FolioCreateKind.workbook => 'xlsx',
+        FolioCreateKind.slides => 'pptx',
         FolioCreateKind.webPage => 'html',
       };
 
   bool get isFolder => this == FolioCreateKind.folder;
 
+  /// True for OOXML packages produced by the binary writers rather than
+  /// [templateFor] text starters.
+  bool get isBinaryOffice =>
+      this == FolioCreateKind.document ||
+      this == FolioCreateKind.workbook ||
+      this == FolioCreateKind.slides;
+
   /// Name stem used when the user leaves the name field empty.
   String get defaultStem => switch (this) {
         FolioCreateKind.folder => 'New Folder',
         FolioCreateKind.note => 'Untitled Note',
+        FolioCreateKind.document => 'Untitled Document',
         FolioCreateKind.text => 'Untitled',
         FolioCreateKind.tex => 'Untitled',
         FolioCreateKind.spreadsheet => 'Untitled Sheet',
+        FolioCreateKind.workbook => 'Untitled Sheet',
+        FolioCreateKind.slides => 'Untitled Slides',
         FolioCreateKind.webPage => 'Untitled Page',
       };
 
   /// True for kinds edited as plain text in the Jot editor.
   bool get isEditableText =>
       this == FolioCreateKind.note ||
+      this == FolioCreateKind.document ||
       this == FolioCreateKind.text ||
       this == FolioCreateKind.tex;
 }
 
-/// Extensions treated as editable text by the Jot editor.
+/// Extensions treated as editable by the Jot editor. `.docx` is included:
+/// Jot reads the package back to markdown-lite and saves it as a real DOCX
+/// again (`OfficeDocumentWriters`).
 const Set<String> jotEditableExtensions = {
   'md',
   'markdown',
@@ -60,6 +81,7 @@ const Set<String> jotEditableExtensions = {
   'latex',
   'html',
   'htm',
+  'docx',
 };
 
 bool isJotEditableFileName(String fileName) {
@@ -139,15 +161,20 @@ String _escapeHtml(String value) => value
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 
-/// Starter content for a freshly created file. Always non-empty: the
-/// document scanner skips zero-byte files, so an empty file would be
-/// invisible in the library.
+/// Starter content for a freshly created file. Always non-empty for text
+/// kinds: the document scanner skips zero-byte files, so an empty file
+/// would be invisible in the library. Binary Office kinds (Document, Sheet,
+/// Slides) return an empty string — they are produced as OOXML packages by
+/// `OfficeDocumentWriters` instead of text templates.
 String templateFor(FolioCreateKind kind, String title) {
   final safeTitle = title.trim().isEmpty ? kind.defaultStem : title.trim();
   final bs = String.fromCharCode(0x5C);
   final b = StringBuffer();
   switch (kind) {
     case FolioCreateKind.folder:
+    case FolioCreateKind.document:
+    case FolioCreateKind.workbook:
+    case FolioCreateKind.slides:
       break;
     case FolioCreateKind.note:
       b.writeln('# $safeTitle');
