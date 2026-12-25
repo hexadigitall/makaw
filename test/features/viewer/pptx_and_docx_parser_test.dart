@@ -169,5 +169,39 @@ ${i == 2 ? '<Relationship Id="rId6" Target="../media/shot2.png"/>' : ''}
       expect(html, contains('C2'));
       expect(html, contains('data:image/png;base64,${base64Encode(png)}'));
     });
+
+    test('numbered and bullet lists keep ul/ol structure from numbering.xml', () {
+      final files = <String, List<int>>{
+        'word/document.xml': _u('''
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>
+<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>
+<w:r><w:t>First numbered</w:t></w:r></w:p>
+<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>
+<w:r><w:t>Second numbered</w:t></w:r></w:p>
+<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr>
+<w:r><w:t>Bullet item</w:t></w:r></w:p>
+<w:p><w:r><w:t>Plain paragraph</w:t></w:r></w:p>
+</w:body></w:document>'''),
+        'word/numbering.xml': _u('''
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+</w:numbering>'''),
+      };
+      final encoded = ZipEncoder().encode(_zip(files));
+      final html = DocumentToHtml.docxToHtmlNative(encoded);
+      expect(html, contains('<ol>'));
+      expect(html, contains('<li>First numbered</li>'));
+      expect(html, contains('<li>Second numbered</li>'));
+      expect(html, contains('</ol>'));
+      expect(html, contains('<ul>'));
+      expect(html, contains('<li>Bullet item</li>'));
+      expect(html, contains('</ul>'));
+      expect(html, contains('<p>Plain paragraph</p>'));
+      expect(html.indexOf('</ol>'), lessThan(html.indexOf('<ul>')));
+    });
   });
 }

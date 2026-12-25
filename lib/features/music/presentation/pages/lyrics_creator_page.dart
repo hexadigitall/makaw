@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/platform/file_exclusion_filter.dart';
 import '../../../../core/storage/lrc_storage_service.dart';
 import '../../../../core/theme/makaw_theme.dart';
+import '../../../ai/data/services/ai_provider_registry.dart';
 import '../../../ai/presentation/pages/ai_chat_page.dart';
 import '../../../media/data/services/media_thumbnail_service.dart';
 import '../../application/ai_lyrics_sanitizer.dart';
@@ -562,6 +563,11 @@ class _LyricsCreatorPageState extends State<LyricsCreatorPage> with SingleTicker
     final cleaned = AiChatPage.cleanApiKey(res?.text ?? '');
     if (res?.action == 'confirm' && cleaned.isNotEmpty && mounted) {
       await prefs.setString('gemini_api_key', cleaned);
+      // Mirror into the secure-storage provider registry (shared with chat/transforms).
+      try {
+        await AiProviderRegistry(FlutterSecureAiProviderStore())
+            .updateGeminiKey(cleaned, null);
+      } catch (_) {}
       await _runAiLyrics(retryMode);
     }
   }

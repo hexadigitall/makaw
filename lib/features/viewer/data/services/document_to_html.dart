@@ -220,14 +220,41 @@ class DocumentToHtml {
     );
     final body = doc.findAllElements('body', namespace: '*').firstOrNull;
     if (body == null) return '';
+    final formats = _docxNumberingFormats(byName);
     final buf = StringBuffer();
-    for (final child in body.childElements) {
-      if (child.name.local == 'p') {
-        buf.write(_docxPara(child, rels, images));
-      } else if (child.name.local == 'tbl') {
-        buf.write(_docxTable(child, rels, images));
+    String? openList;
+    void closeList() {
+      if (openList != null) {
+        buf.write('</$openList>\n');
+        openList = null;
       }
     }
+
+    for (final child in body.childElements) {
+      if (child.name.local == 'p') {
+        final ordered = _docxListOrdered(child, formats);
+        if (ordered != null) {
+          final inner = _docxInline(child, rels, images);
+          if (inner.trim().isEmpty) continue;
+          final tag = ordered ? 'ol' : 'ul';
+          if (openList != tag) {
+            closeList();
+            buf.write('<$tag>\n');
+            openList = tag;
+          }
+          buf.write('<li>$inner</li>\n');
+        } else {
+          closeList();
+          buf.write(_docxPara(child, rels, images));
+        }
+      } else if (child.name.local == 'tbl') {
+        closeList();
+        buf.write(_docxTable(child, rels, images));
+      } else {
+        closeList();
+      }
+    }
+    closeList();
     return buf.toString();
   }
 
@@ -258,6 +285,70 @@ class DocumentToHtml {
     if (lower == 'title') return '<h1>$inner</h1>\n';
     if (lower.contains('quote')) return '<blockquote>$inner</blockquote>\n';
     return '<p>$inner</p>\n';
+  }
+
+  static String? _docxWVal(XmlElement? el, String local) {
+    if (el == null) return null;
+    return el.getAttribute('w:$local') ??
+        el.getAttribute(
+            '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}$local');
+  }
+
+  /// Parses `word/numbering.xml` into numId -> numFmt (e.g. `bullet`,
+  /// `decimal`) so ordered lists keep their numbering instead of being
+  /// flattened into plain paragraphs (Windows reader parity).
+  static Map<String, String> _docxNumberingFormats(
+      Map<String, ArchiveFile> byName) {
+    final result = <String, String>{};
+    final file = byName['word/numbering.xml'];
+    if (file == null) return result;
+    try {
+      final doc = XmlDocument.parse(
+        utf8.decode(file.content as List<int>, allowMalformed: true),
+      );
+      final abstractFmts = <String, Map<String, String>>{};
+      for (final abs in doc.findAllElements('abstractNum', namespace: '*')) {
+        final absId = _docxWVal(abs, 'abstractNumId');
+        if (absId == null) continue;
+        final levels = <String, String>{};
+        for (final lvl in abs.findElements('lvl', namespace: '*')) {
+          final ilvl = _docxWVal(lvl, 'ilvl') ?? '0';
+          final fmt = _childWVal(lvl, 'numFmt') ?? 'bullet';
+          levels[ilvl] = fmt;
+        }
+        abstractFmts[absId] = levels;
+      }
+      for (final num in doc.findAllElements('num', namespace: '*')) {
+        final numId = _docxWVal(num, 'numId');
+        final absId = _childWVal(num, 'abstractNumId');
+        if (numId == null || absId == null) continue;
+        final levels = abstractFmts[absId];
+        if (levels != null && levels.isNotEmpty) {
+          result[numId] = levels.values.first;
+        }
+      }
+    } catch (_) {}
+    return result;
+  }
+
+  static String? _childWVal(XmlElement parent, String local) {
+    final el = parent.findElements(local, namespace: '*').firstOrNull;
+    return el == null ? null : _docxWVal(el, 'val');
+  }
+
+  /// Returns true for numbered lists, false for bullets, null when the
+  /// paragraph is not a list item. Level-0 format decides the list type.
+  static bool? _docxListOrdered(XmlElement p, Map<String, String> formats) {
+    final numPr = p
+        .findElements('pPr', namespace: '*')
+        .firstOrNull
+        ?.findElements('numPr', namespace: '*')
+        .firstOrNull;
+    if (numPr == null) return null;
+    final numId = _childWVal(numPr, 'numId') ?? '0';
+    if (numId == '0') return null;
+    final fmt = formats[numId];
+    return fmt != 'bullet';
   }
 
   static String _docxInline(

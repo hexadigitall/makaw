@@ -16,6 +16,7 @@ import 'features/history/data/history_service.dart';
 import 'features/history/domain/history_item.dart';
 import 'features/history/presentation/pages/makaw_history_page.dart';
 import 'features/ai/presentation/pages/ai_chat_page.dart';
+import 'features/ai/data/services/ai_provider_registry.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path_provider/path_provider.dart';
@@ -10249,6 +10250,18 @@ TappableIcon(
     _aiModel = (rawModel.isEmpty || rawModel == 'gemini-2.5-flash-lite' || rawModel.startsWith('gemini-1.'))
         ? 'gemini-3.8-flash'
         : rawModel;
+    // Unified provider registry overlay (secure storage; legacy Gemini
+    // prefs imported on first load) — keeps chat/lyrics/transforms in sync.
+    try {
+      final cfg = await AiProviderRegistry(FlutterSecureAiProviderStore()).load(
+        legacyGeminiLoader: () async => (apiKey: _aiApiKey, model: rawModel),
+      );
+      final gemini = cfg.activeGemini;
+      if (gemini != null && gemini.apiKey.trim().isNotEmpty) {
+        _aiApiKey = AiChatPage.cleanApiKey(gemini.apiKey);
+        if (gemini.model.trim().isNotEmpty) _aiModel = gemini.model.trim();
+      }
+    } catch (_) {}
   }
 
   Future<String?> _showAISettings() {
@@ -10393,6 +10406,10 @@ TappableIcon(
                   if (key.isNotEmpty) {
                     await prefs.setString('gemini_api_key', key);
                     _aiApiKey = key;
+                    try {
+                      await AiProviderRegistry(FlutterSecureAiProviderStore())
+                          .updateGeminiKey(key, effectiveModel);
+                    } catch (_) {}
                   }
                   await prefs.setString('gemini_model', effectiveModel);
                   _aiModel = effectiveModel;

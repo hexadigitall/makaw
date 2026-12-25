@@ -359,6 +359,49 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
     '.aac',
   };
 
+  /// Real container sniffed from file bytes (Windows `EchoAudioSniffer`
+  /// parity). Declared formats lie often enough (AAC/MP4 served as .mp3)
+  /// that naming/transcode decisions must trust bytes over metadata.
+  static String sniffExtensionForBytes(List<int> head) {
+    bool has(int i, int v) => head.length > i && head[i] == v;
+    if (head.length >= 3 && has(0, 0x49) && has(1, 0x44) && has(2, 0x33)) return '.mp3'; // ID3
+    if (head.length >= 8 &&
+        has(4, 0x66) && has(5, 0x74) && has(6, 0x79) && has(7, 0x70)) {
+      return '.m4a'; // ftyp box
+    }
+    if (head.length >= 4 && has(0, 0x4F) && has(1, 0x67) && has(2, 0x67) && has(3, 0x53)) return '.ogg'; // OggS
+    if (head.length >= 4 && has(0, 0x66) && has(1, 0x4C) && has(2, 0x61) && has(3, 0x43)) return '.flac'; // fLaC
+    if (head.length >= 12 &&
+        has(0, 0x52) && has(1, 0x49) && has(2, 0x46) && has(3, 0x46) &&
+        has(8, 0x57) && has(9, 0x41) && has(10, 0x56) && has(11, 0x45)) {
+      return '.wav'; // RIFF....WAVE
+    }
+    if (head.length >= 4 && has(0, 0x1A) && has(1, 0x45) && has(2, 0xDF) && has(3, 0xA3)) return '.webm'; // EBML
+    if (head.length >= 2 && head[0] == 0xFF) {
+      // MPEG Layer III frame sync (excludes ADTS AAC 0xF1/0xF9).
+      if ([0xFB, 0xF3, 0xF2, 0xFA, 0xEA, 0xE2].contains(head[1])) return '.mp3';
+      if (head[1] == 0xF1 || head[1] == 0xF9) return '.aac';
+    }
+    return '';
+  }
+
+  static String sniffExtensionForFile(String path) {
+    try {
+      final file = File(path);
+      if (!file.existsSync() || file.lengthSync() == 0) return '';
+      final raf = file.openSync();
+      try {
+        final len = raf.lengthSync();
+        final read = raf.readSync(len < 16 ? len : 16);
+        return sniffExtensionForBytes(read);
+      } finally {
+        raf.closeSync();
+      }
+    } catch (_) {
+      return '';
+    }
+  }
+
   static String _normTrackKey(String title, String artist) {
     final cleaned = SongTitleCleaner.clean(rawTitle: title, rawArtist: artist);
     return EchoLibraryResolver.normalizeKey(cleaned.title, cleaned.artist);
@@ -398,6 +441,20 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
                 normStem &&
             entity.lengthSync() > 0) {
           return entity.path;
+        }
+      }
+    } catch (_) {}
+    // Legacy layout: pre-flat downloads used a per-playlist subfolder under
+    // the same root. Check one level down so those files still SkipExisting.
+    try {
+      final dir = Directory(folderPath);
+      if (dir.existsSync()) {
+        for (final entity in dir.listSync()) {
+          if (entity is! Directory) continue;
+          for (final name in candidates) {
+            final f = File(p.join(entity.path, name));
+            if (f.existsSync() && f.lengthSync() > 0) return f.path;
+          }
         }
       }
     } catch (_) {}
@@ -463,10 +520,11 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
       return existingActive;
     }
     final root = await _targetRoot();
-    final folderName = sanitizeEntryStem(playlist.title).isEmpty
-        ? 'Playlist'
-        : sanitizeEntryStem(playlist.title);
-    final folder = Directory(p.join(root.path, folderName));
+    // Flat single-file layout (Windows parity): files land directly in the
+    // downloads root as `Artist - Title.ext` singles — no playlist
+    // subfolder. Grouping remains via the sibling .m3u8 manifest and Echo
+    // playlist registration. Legacy journaled jobs keep their subfolder paths.
+    final folder = root;
     folder.createSync(recursive: true);
     final tracks = <EchoTrackJob>[];
     final seenKeys = <String>{};
@@ -832,7 +890,11 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
     }
 
     var producedPath = partPath;
-    if (sourceExt != '.mp3') {
+    // Trust bytes over declared format: AAC/MP4 payloads served as .mp3
+    // previously landed misnamed and unplayable (Windows sniffing parity).
+    final sniffedExt = sniffExtensionForFile(partPath);
+    final effectiveExt = sniffedExt.isNotEmpty ? sniffedExt : sourceExt;
+    if (effectiveExt != '.mp3') {
       track.status = EchoTrackJobStatus.transcoding;
       notifyListeners();
       final mp3Path = p.join(
@@ -845,6 +907,7 @@ class EchoPlaylistDownloadManager extends ChangeNotifier {
         finalPath = mp3Path;
       } else {
         track.savedNativeFormat = true;
+        finalPath = p.join(job.folderPath, '$safeStem$effectiveExt');
       }
     }
 

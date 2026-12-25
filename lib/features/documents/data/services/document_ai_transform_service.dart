@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../ai/data/services/ai_provider_registry.dart';
+
 /// Text-transform operations offered by the Jot editor's AI menu.
 enum AiTransformKind { summarize, shorten, humanize, proofread }
 
@@ -173,6 +175,24 @@ class DocumentAiTransformService {
   Future<({String apiKey, String model})> _loadConfig() async {
     final loader = _configLoader;
     if (loader != null) return loader();
+    // Unified AI provider registry first (secure storage; legacy Gemini
+    // prefs auto-imported on first load), SharedPreferences as fallback.
+    try {
+      final registry = AiProviderRegistry(FlutterSecureAiProviderStore());
+      final cfg = await registry.load(
+        legacyGeminiLoader: () async {
+          final prefs = await SharedPreferences.getInstance();
+          return (
+            apiKey: prefs.getString('gemini_api_key') ?? '',
+            model: (prefs.getString('gemini_model') ?? '').trim(),
+          );
+        },
+      );
+      final gemini = cfg.activeGemini;
+      if (gemini != null && gemini.apiKey.trim().isNotEmpty) {
+        return (apiKey: gemini.apiKey, model: gemini.model);
+      }
+    } catch (_) {}
     final prefs = await SharedPreferences.getInstance();
     return (
       apiKey: prefs.getString('gemini_api_key') ?? '',

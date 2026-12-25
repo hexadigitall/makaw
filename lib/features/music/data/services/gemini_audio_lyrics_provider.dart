@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/platform/file_exclusion_filter.dart';
+import '../../../ai/data/services/ai_provider_registry.dart';
 import '../../../ai/presentation/pages/ai_chat_page.dart';
 import '../../application/ai_lyrics_sanitizer.dart';
 import '../../domain/lyrics_transcription_provider.dart';
@@ -301,6 +302,24 @@ class GeminiAudioLyricsProvider implements LyricsTranscriptionProvider {
     if (configLoader != null) {
       return configLoader!();
     }
+    // Unified AI provider registry first (secure storage; legacy Gemini
+    // prefs auto-imported on first load), SharedPreferences as fallback.
+    try {
+      final registry = AiProviderRegistry(FlutterSecureAiProviderStore());
+      final cfg = await registry.load(
+        legacyGeminiLoader: () async {
+          final prefs = await SharedPreferences.getInstance();
+          return (
+            apiKey: prefs.getString('gemini_api_key') ?? '',
+            model: (prefs.getString('gemini_model') ?? '').trim(),
+          );
+        },
+      );
+      final gemini = cfg.activeGemini;
+      if (gemini != null && gemini.apiKey.trim().isNotEmpty) {
+        return (apiKey: gemini.apiKey, model: gemini.model);
+      }
+    } catch (_) {}
     final prefs = await SharedPreferences.getInstance();
     final key = prefs.getString('gemini_api_key') ?? '';
     final model = (prefs.getString('gemini_model') ?? '').trim();

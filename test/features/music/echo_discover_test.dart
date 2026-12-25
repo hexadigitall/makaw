@@ -511,15 +511,94 @@ void main() {
       );
       await manager.load();
       final playlist = _playlist('plskip', [_track('skip1')]);
-      final folder = Directory(p.join(root.path, 'Chart plskip'))
-        ..createSync(recursive: true);
+      // Flat layout: singles land directly in the downloads root (no playlist subfolder).
       final stem = sanitizeEntryStem('Artist skip1 - Song skip1');
-      File(p.join(folder.path, '$stem.mp3')).writeAsStringSync('already here');
+      File(p.join(root.path, '$stem.mp3')).writeAsStringSync('already here');
 
       await manager.enqueuePlaylist(playlist);
       final done = await _awaitTrack(manager, 'skip1');
       expect(done.status, EchoTrackJobStatus.skippedExisting);
       expect(audioCalls, 0);
+    });
+
+    test('legacy per-playlist subfolder file still SkipExisting after flattening', () async {
+      var audioCalls = 0;
+      final manager = EchoPlaylistDownloadManager(
+        journalDirOverride: root,
+        targetRootOverride: root,
+        clientFactory: () => MockClient((req) async {
+          audioCalls++;
+          return http.Response.bytes(utf8.encode('HELLOAUDIO'), 200);
+        }),
+      );
+      await manager.load();
+      final legacyFolder = Directory(p.join(root.path, 'Chart pllegacy'))
+        ..createSync(recursive: true);
+      final stem = sanitizeEntryStem('Artist leg1 - Song leg1');
+      File(p.join(legacyFolder.path, '$stem.mp3')).writeAsStringSync('legacy here');
+      await manager.enqueuePlaylist(_playlist('pllegacy', [_track('leg1')]));
+      final done = await _awaitTrack(manager, 'leg1');
+      expect(done.status, EchoTrackJobStatus.skippedExisting);
+      expect(done.finalPath, contains('Chart pllegacy'));
+      expect(audioCalls, 0);
+    });
+
+    test('container sniffing identifies real formats from bytes', () {
+      expect(
+          EchoPlaylistDownloadManager.sniffExtensionForBytes(
+              [0x49, 0x44, 0x33, 4, 0, 0]),
+          '.mp3');
+      expect(
+          EchoPlaylistDownloadManager.sniffExtensionForBytes(
+              [0xFF, 0xFB, 0x90, 0]),
+          '.mp3');
+      expect(
+          EchoPlaylistDownloadManager.sniffExtensionForBytes(
+              [0xFF, 0xF1, 0x50, 0x80]),
+          '.aac');
+      expect(
+          EchoPlaylistDownloadManager.sniffExtensionForBytes(
+              [0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]),
+          '.m4a');
+      expect(
+          EchoPlaylistDownloadManager.sniffExtensionForBytes(
+              [0x4F, 0x67, 0x67, 0x53, 0]),
+          '.ogg');
+      expect(
+          EchoPlaylistDownloadManager.sniffExtensionForBytes(
+              [0x66, 0x4C, 0x61, 0x43, 0]),
+          '.flac');
+      expect(
+          EchoPlaylistDownloadManager.sniffExtensionForBytes(
+              [0x1A, 0x45, 0xDF, 0xA3, 0]),
+          '.webm');
+      expect(
+          EchoPlaylistDownloadManager.sniffExtensionForBytes(
+              utf8.encode('HELLOAUDIO')),
+          '');
+    });
+
+    test('sniffed AAC served as mp3 is not finalized as .mp3', () async {
+      final manager = EchoPlaylistDownloadManager(
+        journalDirOverride: root,
+        targetRootOverride: root,
+        clientFactory: () => MockClient((req) async {
+          if (req.url.path.contains('lrclib')) {
+            return http.Response('', 404);
+          }
+          return http.Response.bytes(
+            [0xFF, 0xF1, 0x50, 0x80, 1, 2, 3, 4, 5, 6, 7, 8],
+            200,
+            headers: {'etag': 'v1'},
+          );
+        }),
+      );
+      await manager.load();
+      final job = await manager.enqueuePlaylist(_playlist('plaac', [_track('aac1')]));
+      final done = await _awaitTrack(manager, 'aac1');
+      expect(done.status, EchoTrackJobStatus.completed);
+      expect(done.finalPath, endsWith('.aac'));
+      expect(File(done.finalPath!).parent.path, job.folderPath);
     });
   });
 

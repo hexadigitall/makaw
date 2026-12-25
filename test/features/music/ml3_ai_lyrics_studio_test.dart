@@ -81,6 +81,18 @@ Random AI preamble line
       expect(sanitized.warnings.any((w) => w.contains('repeated')), isTrue);
     });
 
+    test('strips URL tokens from lyric lines but keeps the line; pure-URL lines drop', () {
+      final raw = '''
+[00:01.00]Sing along now https://example.com/lyrics/123 softly
+[00:02.00]https://spam.example/only-a-link
+[00:03.00]www.example.org-only line here
+''';
+      final sanitized = AiLyricsSanitizer.sanitize(raw);
+      expect(sanitized.lines.length, 2);
+      expect(sanitized.lines[0].text, 'Sing along now softly');
+      expect(sanitized.lines[1].text, 'line here');
+    });
+
     test('shiftTimestamps applies positive and negative global offsets clamped to [0..maxDuration]', () {
       final lines = [
         LrcLine(const Duration(milliseconds: 200), 'Intro'),

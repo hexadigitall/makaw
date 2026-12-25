@@ -46,7 +46,13 @@ class AiLyricsSanitizer {
       final sec = int.tryParse(match.group(2) ?? '0') ?? 0;
       final fracRaw = match.group(3) ?? '0';
       final ms = int.tryParse(fracRaw.padRight(3, '0').substring(0, 3)) ?? 0;
-      final lyricText = (match.group(4) ?? '').trim();
+      // Strip URL tokens from the lyric text (Windows parity): hallucinated
+      // source links must not become sung lines, but the rest of the line
+      // stays. Lines that were pure URLs drop out via the empty check below.
+      final lyricText = (match.group(4) ?? '')
+          .replaceAll(RegExp(r'\b(?:https?://|www\.)\S+', caseSensitive: false), '')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
       if (lyricText.isEmpty) continue;
 
       var totalMs = min * 60000 + sec * 1000 + ms;

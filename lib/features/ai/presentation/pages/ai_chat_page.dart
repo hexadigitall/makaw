@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/platform/session_paths.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../data/services/ai_pdf_exporter.dart';
+import '../../data/services/ai_provider_registry.dart';
 import '../widgets/ai_markdown_view.dart';
 
 // ── Models ───────────────────────────────────────────────────────────────────
@@ -1289,9 +1290,26 @@ ${msg.text}
     final prefs = await SharedPreferences.getInstance();
     final savedKey = prefs.getString('gemini_api_key');
     final savedModel = prefs.getString('gemini_model');
+    // Unified provider registry (secure storage) takes precedence; legacy
+    // Gemini prefs are imported into it on first load.
+    String? registryKey;
+    String? registryModel;
+    try {
+      final cfg = await AiProviderRegistry(FlutterSecureAiProviderStore()).load(
+        legacyGeminiLoader: () async =>
+            (apiKey: savedKey ?? '', model: (savedModel ?? '').trim()),
+      );
+      final gemini = cfg.activeGemini;
+      registryKey = gemini?.apiKey;
+      registryModel = gemini?.model;
+    } catch (_) {}
+    final effectiveKey =
+        (registryKey != null && registryKey.trim().isNotEmpty) ? registryKey : savedKey;
+    final effectiveModel =
+        (registryModel != null && registryModel.trim().isNotEmpty) ? registryModel : savedModel;
     setState(() {
-      if (savedKey != null) _key = AiChatPage.cleanApiKey(savedKey);
-      if (savedModel != null && savedModel.isNotEmpty) _activeModel = savedModel;
+      if (effectiveKey != null) _key = AiChatPage.cleanApiKey(effectiveKey);
+      if (effectiveModel != null && effectiveModel.isNotEmpty) _activeModel = effectiveModel;
       _model = null;
       _chat = null;
     });
