@@ -170,6 +170,76 @@ void main() {
           IrisImageEditService.removeSolidBackground(_bgFixture(), tolerance: 128);
       expect(_px(out, 3, 3).a, 255);
     });
+
+    test('feather produces partial alpha on the cut edge', () {
+      final out = IrisImageEditService.removeSolidBackground(
+        _bgFixture(),
+        tolerance: 32,
+        feather: 1,
+      );
+      expect(_px(out, 0, 0).a, 0);
+      final ringAlpha = _px(out, 2, 2).a;
+      expect(ringAlpha, inInclusiveRange(1, 254));
+      expect(_px(out, 3, 3).a, 255);
+    });
+
+    test('edge bias protects subject fringe without leaving an outer border', () {
+      final unprotected = IrisImageEditService.removeSolidBackground(
+        _bgFixture(),
+        tolerance: 32,
+      );
+      expect(_px(unprotected, 2, 2).a, 0);
+      final protected = IrisImageEditService.removeSolidBackground(
+        _bgFixture(),
+        tolerance: 32,
+        edgeBias: 2,
+      );
+      expect(_px(protected, 2, 2).a, 255);
+      expect(_px(protected, 0, 0).a, 0);
+      expect(_px(protected, 3, 3).a, 255);
+    });
+
+    test('negative edge bias eats into subject halo', () {
+      final baseline = IrisImageEditService.removeSolidBackground(
+        _bgFixture(),
+        tolerance: 32,
+      );
+      expect(_px(baseline, 3, 3).a, 255);
+      final trimmed = IrisImageEditService.removeSolidBackground(
+        _bgFixture(),
+        tolerance: 32,
+        edgeBias: -1,
+      );
+      expect(_px(trimmed, 3, 3).a, 0);
+    });
+
+    test('edge sampling clears gradient backdrops corners miss', () {
+      final im = img.Image(width: 32, height: 16, numChannels: 4);
+      for (var y = 0; y < 16; y++) {
+        for (var x = 0; x < 32; x++) {
+          final v = 255 - (x * 135 ~/ 31);
+          im.setPixelRgba(x, y, v, v, v, 255);
+        }
+      }
+      for (var y = 6; y <= 9; y++) {
+        for (var x = 14; x <= 17; x++) {
+          im.setPixelRgba(x, y, 255, 0, 0, 255);
+        }
+      }
+      final cornersOnly = IrisImageEditService.removeSolidBackground(
+        IrisImageEditService.decode(IrisImageEditService.encodePng(im))!,
+        tolerance: 16,
+      );
+      expect(_px(cornersOnly, 8, 8).a, 255);
+      final sampled = IrisImageEditService.removeSolidBackground(
+        IrisImageEditService.decode(IrisImageEditService.encodePng(im))!,
+        tolerance: 16,
+        sampleEdges: true,
+      );
+      expect(_px(sampled, 0, 8).a, 0);
+      expect(_px(sampled, 8, 8).a, 0);
+      expect(_px(sampled, 15, 7).a, 255);
+    });
   });
 
   group('IrisOcrService', () {

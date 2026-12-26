@@ -4416,6 +4416,15 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
                     _showBatchCategoryOverrideDialog(selected);
                   },
                 ),
+                if (selected.length == 1)
+                  ListTile(
+                    leading: Icon(Icons.drive_file_rename_outline_rounded, color: _c.accent),
+                    title: Text('Rename file…', style: TextStyle(color: _c.textPrimary)),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showRenameVideoDialog(selected.first);
+                    },
+                  ),
                 ListTile(
                   leading: Icon(Icons.video_library_outlined, color: _c.accent),
                   title: Text('Set series name…', style: TextStyle(color: _c.textPrimary)),
@@ -4468,6 +4477,71 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
     if (!mounted) return;
     _exitVideoSelectMode();
     _toast(picked.cleared ? 'Reset selected to Auto category' : 'Updated category for ${videos.length} videos');
+  }
+
+  Future<void> _showRenameVideoDialog(VideoFileInfo v) async {
+    final ext = p.extension(v.fileName);
+    final controller = TextEditingController(
+      text: p.basenameWithoutExtension(v.fileName),
+    );
+    controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: controller.text.length,
+    );
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _kCard,
+        title: Text(
+          'Rename video file',
+          style: TextStyle(color: _c.textPrimary, fontSize: 15),
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: TextStyle(color: _c.textPrimary),
+          decoration: InputDecoration(
+            hintText: 'File name',
+            hintStyle: TextStyle(color: _c.textSubtle),
+            helperText: ext.isEmpty ? null : 'Extension $ext is kept',
+            helperStyle: TextStyle(color: _c.textSubtle),
+          ),
+          onSubmitted: (value) {
+            final n = value.trim();
+            if (n.isNotEmpty) Navigator.pop(ctx, n);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Cancel', style: TextStyle(color: _c.textSecondary)),
+          ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (_, value, __) {
+              final n = value.text.trim();
+              return TextButton(
+                onPressed: n.isEmpty ? null : () => Navigator.pop(ctx, n),
+                child: const Text(
+                  'Rename',
+                  style: TextStyle(color: Color(0xFF818CF8)),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || !mounted) return;
+    final res = await _service.renameVideoFile(v.filePath, name);
+    if (!mounted) return;
+    if (res.success) {
+      if (_selectMode) _exitVideoSelectMode();
+      _toast('Renamed to ${p.basename(res.destinationPath ?? v.filePath)}');
+    } else {
+      _toast(res.error ?? 'Rename failed');
+    }
   }
 
   Future<void> _showSeriesOverrideDialog(List<VideoFileInfo> videos) async {
@@ -5548,6 +5622,7 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
           isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
           isFav ? 'Remove from favourites' : 'Add to favourites',
         ),
+        _buildPopupMenuRowItem('rename', Icons.drive_file_rename_outline_rounded, 'Rename file…'),
         _buildPopupMenuRowItem('series', Icons.video_library_outlined, 'Set series name...'),
         _buildPopupMenuRowItem('category', Icons.category_outlined, 'Change category…'),
         _buildPopupMenuRowItem('move', Icons.drive_file_move_outlined, 'Move to folder…'),
@@ -5584,6 +5659,8 @@ class _VideoPlayerWidgetState extends ConsumerState<VideoPlayerWidget> {
       _infoDialog(v);
     } else if (opt == 'category') {
       _showCategoryDialog(v);
+    } else if (opt == 'rename') {
+      _showRenameVideoDialog(v);
     } else if (opt == 'series') {
       _showSeriesOverrideDialog([v]);
     } else if (opt == 'move') {

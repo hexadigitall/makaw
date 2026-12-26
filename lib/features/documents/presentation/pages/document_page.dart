@@ -29,6 +29,8 @@ import '../../data/services/file_action_service.dart';
 import '../../data/services/makaw_trash_service.dart';
 import '../../domain/document_reader_contract.dart';
 import '../widgets/folio_create_menu.dart';
+import 'docs_pro_editor_page.dart';
+import 'docs_pro_page.dart';
 import 'jot_note_editor_page.dart';
 import 'slides_editor_page.dart';
 import 'todo_lists_page.dart';
@@ -571,7 +573,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
             kind == FolioCreateKind.workbook) {
           await _openSheetEditor(created);
         } else if (kind == FolioCreateKind.document) {
-          await _openJotEditorPath(created);
+          await _openDocsProEditor(created);
         } else if (kind == FolioCreateKind.slides) {
           await _openSlidesEditor(created);
         } else {
@@ -643,6 +645,24 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       ),
     );
     if (saved != null && mounted) await _service.scanAllDocuments();
+  }
+
+  Future<void> _openDocsProEditor(String path) async {
+    final saved = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => DocsProEditorPage.existing(path),
+      ),
+    );
+    if (saved != null && mounted) await _service.scanAllDocuments();
+  }
+
+  Future<void> _openDocsProPage() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DocsProPage(openFile: widget.openFile),
+      ),
+    );
+    if (mounted) await _service.scanAllDocuments();
   }
 
   Future<void> _openSlidesEditor(String path) async {
@@ -1174,7 +1194,12 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
           onPressed: _openTrashPage,
         ),
         IconButton(
-          icon: const Icon(Icons.build_circle_outlined, color: _kAccent),
+          icon: const Icon(Icons.edit_document, color: _kAccent),
+          tooltip: 'Docs Pro — Documents, Sheets & Slides',
+          onPressed: _openDocsProPage,
+        ),
+        IconButton(
+          icon: Icon(Icons.build_circle_outlined, color: _kAccent),
           tooltip: 'Folio (Documents) Tools & Folders',
           onPressed: _openToolsSheet,
         ),
@@ -2262,6 +2287,9 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
         case 'duplicate':
           await _duplicateDocuments([doc.filePath]);
           break;
+        case 'editDocsPro':
+          await _openDocsProEditor(doc.filePath);
+          break;
         case 'editJot':
           await _openJotEditorExisting(doc);
           break;
@@ -2339,7 +2367,9 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
 
   List<PopupMenuItem<String>> _menuItems(bool pinned, String ext) => [
     PopupMenuItem(value: 'open', child: Text('Open / Resume', style: TextStyle(color: _c.textPrimary))),
-    if (jotEditableExtensions.contains(ext))
+    if (const {'docx', 'md', 'markdown'}.contains(ext))
+      PopupMenuItem(value: 'editDocsPro', child: Text('Edit in Docs Pro', style: TextStyle(color: _c.textPrimary))),
+    if (jotEditableExtensions.contains(ext) && ext != 'docx')
       PopupMenuItem(value: 'editJot', child: Text('Edit in Jot', style: TextStyle(color: _c.textPrimary))),
     if (ext == 'csv' || ext == 'tsv' || ext == 'xlsx')
       PopupMenuItem(value: 'editSheet', child: Text('Edit Sheet', style: TextStyle(color: _c.textPrimary))),
@@ -2382,6 +2412,15 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
               children: [
                 Text('Folio (Documents) Tools & Library', style: TextStyle(color: sc.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 12),
+                ListTile(
+                  leading: const Icon(Icons.edit_note_rounded, color: Color(0xFF60A5FA)),
+                  title: Text('Docs Pro', style: TextStyle(color: sc.textPrimary)),
+                  subtitle: Text('Create & edit documents, sheets and slides', style: TextStyle(color: sc.textMuted, fontSize: 12)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _openDocsProPage();
+                  },
+                ),
                 ListTile(
                   leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
                   title: Text('Trash', style: TextStyle(color: sc.textPrimary)),

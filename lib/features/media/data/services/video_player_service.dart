@@ -16,6 +16,8 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../../core/services/media_notification_service.dart';
 import '../../../../core/utils/stable_path_id.dart';
+import '../../../documents/data/services/file_action_service.dart';
+import '../../../documents/domain/file_action_contract.dart';
 import '../../../music/data/services/music_player_service.dart';
 export '../../domain/entities/video_file_info.dart';
 
@@ -1576,6 +1578,102 @@ class VideoPlayerService extends ChangeNotifier {
       errors: errors,
       movedPathMap: movedMap,
     );
+  }
+
+  /// Renames a video file in place (same folder) and remaps every
+  /// path-keyed record (resume, history, category/series overrides,
+  /// favourites, playlists) so no library state is lost. Returns the
+  /// [FileActionItemResult] from the underlying rename.
+  Future<FileActionItemResult> renameVideoFile(
+    String oldPath,
+    String newName,
+  ) async {
+    final ext = p.extension(oldPath);
+    var clean = newName
+        .trim()
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), ' ')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+    clean = clean.replaceAll(RegExp(r'[.\s]+$'), '');
+    if (clean.isEmpty) {
+      return FileActionItemResult(
+        sourcePath: oldPath,
+        success: false,
+        error: 'Enter a valid file name.',
+      );
+    }
+    if (!clean.toLowerCase().endsWith(ext.toLowerCase())) {
+      clean = '$clean$ext';
+    }
+    final res = await FileActionService.renameItem(oldPath, clean);
+    if (!res.success || res.destinationPath == null) return res;
+    final newPath = res.destinationPath!;
+    if (newPath == oldPath) return res;
+
+    final listIdx = _allVideos.indexWhere((v) => v.filePath == oldPath);
+    final oldId = listIdx >= 0 ? _allVideos[listIdx].id : oldPath.hashCode;
+    final newId = stablePathId(newPath);
+
+    if (_resumeData.containsKey(oldPath)) {
+      _resumeData[newPath] = _resumeData.remove(oldPath)!;
+      _invalidateLastInProgressCache();
+      unawaited(_saveResumePositions());
+    }
+    if (_watchHistory.containsKey(oldPath)) {
+      _watchHistory[newPath] = _watchHistory.remove(oldPath)!;
+      unawaited(_saveWatchHistory());
+    }
+    if (_activeVideoPath == oldPath) _activeVideoPath = newPath;
+    if (_recentlyAddedPathsRemove(oldPath)) {
+      final info = listIdx >= 0 ? _allVideos[listIdx] : null;
+      _knownModifiedByPath[newPath] = info?.dateTime;
+    }
+    final favIdx = _favoriteIds.indexOf(oldId);
+    if (favIdx >= 0) {
+      _favoriteIds[favIdx] = newId;
+      unawaited(_saveFavorites());
+    }
+    var playlistsDirty = false;
+    for (final pl in _playlists) {
+      final ids = pl['videoIds'];
+      if (ids is List) {
+        final idx = ids.indexOf(oldId);
+        if (idx >= 0) {
+          ids[idx] = newId;
+          playlistsDirty = true;
+        }
+      }
+    }
+    if (playlistsDirty) unawaited(_savePlaylists());
+    MediaFreshnessTracker.instance.migratePath(oldPath, newPath);
+    if (_mediaStoreDurations.containsKey(oldPath)) {
+      _mediaStoreDurations[newPath] = _mediaStoreDurations.remove(oldPath)!;
+    }
+    var overridesDirty = false;
+    if (_categoryOverrides.containsKey(oldPath)) {
+      _categoryOverrides[newPath] = _categoryOverrides.remove(oldPath)!;
+      overridesDirty = true;
+    }
+    if (_seriesOverrides.containsKey(oldPath)) {
+      _seriesOverrides[newPath] = _seriesOverrides.remove(oldPath)!;
+      overridesDirty = true;
+    }
+    if (overridesDirty) {
+      unawaited(_saveCategoryOverrides());
+      unawaited(_saveSeriesOverrides());
+    }
+    if (listIdx >= 0) {
+      _allVideos[listIdx] = _allVideos[listIdx].copyWith(
+        id: newId,
+        filePath: newPath,
+        fileName: p.basename(newPath),
+        folder: p.basename(p.dirname(newPath)),
+      );
+    }
+    _organize();
+    unawaited(_saveVideosToCache());
+    notifyListeners();
+    return res;
   }
 
   bool _recentlyAddedPathsRemove(String path) {

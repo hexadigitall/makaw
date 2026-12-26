@@ -106,6 +106,7 @@ class _UniversalSearchPaletteState extends State<UniversalSearchPalette> {
     _ToolDef('Snippets', 'Reusable code & text snippets', Icons.content_paste_rounded, Color(0xFF34D399), 'snippets', 'Anvil Snippets'),
     _ToolDef(MakawBrand.shell, 'Terminal — command-line shell & SSH', Icons.terminal_rounded, Color(0xFF22D3EE), 'terminal', 'Terminal Shell Anvil'),
     _ToolDef(MakawBrand.documents, 'Documents — browse Folio library', Icons.edit_document, Color(0xFFFBBF24), 'documents', 'Documents Folio Docs Sheets Slides TeX PDF Shelf Jot'),
+    _ToolDef('Docs Pro', 'Docs Pro — create & edit documents, sheets and slides', Icons.edit_note_rounded, Color(0xFF60A5FA), 'docspro', 'Docs Pro Word Document Spreadsheet Slides Presentation'),
     _ToolDef(MakawBrand.files, 'File Explorer — browse files on device', Icons.folder_open_rounded, Color(0xFF34D399), 'files', 'File Explorer Files'),
     _ToolDef('Trash', 'Recover recently trashed items', Icons.delete_outline_rounded, Color(0xFFF87171), 'trash', 'Trash'),
     _ToolDef(MakawBrand.media, 'Lounge — Echo (Music) & Cinema (Video)', Icons.video_collection_outlined, Color(0xFFF87171), 'media', 'Media Hub Media Lounge Echo Cinema'),

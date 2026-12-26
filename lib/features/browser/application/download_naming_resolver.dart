@@ -404,32 +404,41 @@ class DownloadNamingResolver {
       }
     }
 
-    // 2. Meaningful server Content-Disposition header.
-    if (cdName != null &&
-        !MediaFilenameHeuristics.isOpaqueOrGenericFilename(cdName) &&
-        !MediaFilenameHeuristics.isCaptureOrSocialFilename(cdName)) {
-      final stem = MediaFilenameHeuristics.stripExtension(cdName);
-      return (stem: stem, displayHint: stem);
-    }
-
-    // 3. Explicit suggested filename, final redirect leaf, or URL query/path filename.
+    // 2+3. Server/suggested/URL names in priority order — but a truncated
+    // first-segment name ("Above.mkv" from a header or WebView hint) must
+    // not win over a fuller dotted candidate ("Above.and.beyond.mkv"):
+    // period-separated release names are routinely cut at the first dot by
+    // intermediaries, so prefer the longest non-opaque candidate whose
+    // stem extends an earlier (higher-priority) candidate's stem.
     final finalQuery =
         finalUrl != null ? _extractQueryFilename(finalUrl) : null;
     final urlQuery = _extractQueryFilename(url);
-    for (final candidate in [
+    final orderedCandidates = <String>[
+      cdName ?? '',
       suggestedClean,
       finalQuery ?? '',
       finalLeaf,
       urlQuery ?? '',
       urlLeaf,
-    ]) {
-      final clean = MediaFilenameHeuristics.sanitizeDownloadFilename(candidate);
-      if (clean.isNotEmpty &&
-          !MediaFilenameHeuristics.isOpaqueOrGenericFilename(clean) &&
-          !MediaFilenameHeuristics.isCaptureOrSocialFilename(clean)) {
-        final stem = MediaFilenameHeuristics.stripExtension(clean);
-        return (stem: stem, displayHint: stem);
-      }
+    ].map(MediaFilenameHeuristics.sanitizeDownloadFilename).toList();
+    final meaningful = orderedCandidates
+        .where((clean) =>
+            clean.isNotEmpty &&
+            !MediaFilenameHeuristics.isOpaqueOrGenericFilename(clean) &&
+            !MediaFilenameHeuristics.isCaptureOrSocialFilename(clean))
+        .toList();
+    String normStem(String name) => _dotsToSpaces(
+          MediaFilenameHeuristics.stripExtension(name),
+        ).toLowerCase();
+    for (var i = 0; i < meaningful.length; i++) {
+      final clean = meaningful[i];
+      final stemNorm = normStem(clean);
+      final hasFullerLater = meaningful
+          .skip(i + 1)
+          .any((later) => normStem(later).startsWith('$stemNorm '));
+      if (hasFullerLater) continue;
+      final stem = MediaFilenameHeuristics.stripExtension(clean);
+      return (stem: stem, displayHint: stem);
     }
 
     // 4. Per-item link text anchored to that asset.

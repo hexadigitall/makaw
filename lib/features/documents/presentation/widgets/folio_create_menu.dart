@@ -46,7 +46,7 @@ class FolioCreateMenu extends StatelessWidget {
       Icons.description_outlined,
       Color(0xFF60A5FA),
       'Document',
-      'Docs · .docx · Opens in Jot',
+      'Docs · .docx · Opens in Docs Pro',
     ),
     _CreateItem(
       FolioCreateAction.note,

@@ -335,14 +335,25 @@ class MediaFilenameHeuristics {
       return _ensureExt(cdName, bestExt);
     }
 
-    // 2. Suggested filename or URL query/path filename if meaningful
+    // 2. Suggested filename or URL query/path filename if meaningful.
+    // A truncated first dotted segment ("Above") must not shadow the
+    // fuller dotted leaf ("Above.and.beyond.mkv").
     final queryName = _extractFilenameFromQuery(url);
-    for (final direct in [suggestedClean, queryName ?? '', rawLeaf]) {
-      final clean = sanitizeDownloadFilename(direct);
-      if (clean.isNotEmpty &&
-          !isOpaqueOrGenericFilename(clean) &&
-          !isCaptureOrSocialFilename(clean)) {
-        return _ensureExt(clean, bestExt);
+    final tier2 = [suggestedClean, queryName ?? '', rawLeaf]
+        .map(sanitizeDownloadFilename)
+        .where((c) =>
+            c.isNotEmpty &&
+            !isOpaqueOrGenericFilename(c) &&
+            !isCaptureOrSocialFilename(c))
+        .toList();
+    String normStem(String name) =>
+        stripExtension(name).replaceAll('.', ' ').toLowerCase();
+    for (var i = 0; i < tier2.length; i++) {
+      final stemNorm = normStem(tier2[i]);
+      final hasFullerLater =
+          tier2.skip(i + 1).any((l) => normStem(l).startsWith('$stemNorm '));
+      if (!hasFullerLater) {
+        return _ensureExt(tier2[i], bestExt);
       }
     }
 

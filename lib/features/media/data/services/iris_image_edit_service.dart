@@ -112,6 +112,9 @@ class IrisImageEditService {
   static img.Image removeSolidBackground(
     img.Image src, {
     int tolerance = 32,
+    double feather = 0,
+    int edgeBias = 0,
+    bool sampleEdges = false,
   }) {
     final w = src.width;
     final h = src.height;
@@ -130,27 +133,46 @@ class IrisImageEditService {
       return (p.r.toInt() << 16) | (p.g.toInt() << 8) | p.b.toInt();
     }
 
-    final targets = <int>{
-      pack(0, 0),
-      pack(w - 1, 0),
-      pack(0, h - 1),
-      pack(w - 1, h - 1),
-    };
+    final targets = <int>{};
+    if (sampleEdges) {
+      // Sample the whole border so gradients/vignettes (whose middle-edge
+      // colors differ from every corner) still flood correctly.
+      final step = ((w + h) / 48).ceil().clamp(1, 32);
+      for (var x = 0; x < w; x += step) {
+        targets.add(pack(x, 0));
+        targets.add(pack(x, h - 1));
+      }
+      for (var y = 0; y < h; y += step) {
+        targets.add(pack(0, y));
+        targets.add(pack(w - 1, y));
+      }
+    } else {
+      targets.addAll([
+        pack(0, 0),
+        pack(w - 1, 0),
+        pack(0, h - 1),
+        pack(w - 1, h - 1),
+      ]);
+    }
     final tol2 = 3 * tolerance * tolerance;
 
-    bool matches(int x, int y) {
+    int colorDist2(int x, int y) {
       final c = pack(x, y);
       final r = (c >> 16) & 255;
       final g = (c >> 8) & 255;
       final b = c & 255;
+      var best = 1 << 62;
       for (final t in targets) {
         final dr = r - ((t >> 16) & 255);
         final dg = g - ((t >> 8) & 255);
         final db = b - (t & 255);
-        if (dr * dr + dg * dg + db * db <= tol2) return true;
+        final d = dr * dr + dg * dg + db * db;
+        if (d < best) best = d;
       }
-      return false;
+      return best;
     }
+
+    bool matches(int x, int y) => colorDist2(x, y) <= tol2;
 
     final visited = Uint8List(w * h);
     final queue = <int>[];
@@ -171,12 +193,12 @@ class IrisImageEditService {
       seed(w - 1, y);
     }
 
+    final mask = Uint8List(w * h);
     while (queue.isNotEmpty) {
       final idx = queue.removeLast();
+      mask[idx] = 1;
       final x = idx % w;
       final y = idx ~/ w;
-      final p = out.getPixel(x, y);
-      out.setPixelRgba(x, y, p.r.toInt(), p.g.toInt(), p.b.toInt(), 0);
       void visit(int nx, int ny) {
         if (nx < 0 || ny < 0 || nx >= w || ny >= h) return;
         final nidx = ny * w + nx;
@@ -189,6 +211,70 @@ class IrisImageEditService {
       visit(x + 1, y);
       visit(x, y - 1);
       visit(x, y + 1);
+    }
+
+    // Edge bias: positive erodes the mask (protects subject edges),
+    // negative dilates it (eats into fringe/halo around the subject).
+    var resultMask = mask;
+    final biasSteps = edgeBias.abs();
+    for (var s = 0; s < biasSteps; s++) {
+      final next = Uint8List(w * h);
+      final erode = edgeBias > 0;
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final idx = y * w + x;
+          if (erode) {
+            final keep = resultMask[idx] == 1 &&
+                (x == 0 || resultMask[idx - 1] == 1) &&
+                (x == w - 1 || resultMask[idx + 1] == 1) &&
+                (y == 0 || resultMask[idx - w] == 1) &&
+                (y == h - 1 || resultMask[idx + w] == 1);
+            next[idx] = keep ? 1 : 0;
+          } else {
+            final grow = resultMask[idx] == 1 ||
+                (x > 0 && resultMask[idx - 1] == 1) ||
+                (x < w - 1 && resultMask[idx + 1] == 1) ||
+                (y > 0 && resultMask[idx - w] == 1) ||
+                (y < h - 1 && resultMask[idx + w] == 1);
+            next[idx] = grow ? 1 : 0;
+          }
+        }
+      }
+      resultMask = next;
+    }
+
+    final feather01 = feather.clamp(0.0, 1.0);
+    final innerTol = tolerance * (1 - feather01);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final idx = y * w + x;
+        final p = out.getPixel(x, y);
+        final inMask = resultMask[idx] == 1;
+        final nearMask = !inMask &&
+            ((x > 0 && resultMask[idx - 1] == 1) ||
+                (x < w - 1 && resultMask[idx + 1] == 1) ||
+                (y > 0 && resultMask[idx - w] == 1) ||
+                (y < h - 1 && resultMask[idx + w] == 1));
+        if (!inMask && !nearMask) continue;
+        var alpha = p.a.toInt();
+        if (inMask) {
+          if (feather01 <= 0) {
+            alpha = 0;
+          } else {
+            final dist = sqrt(colorDist2(x, y) / 3);
+            final span = (tolerance - innerTol).clamp(0.001, 1000000.0);
+            final t = ((dist - innerTol) / span).clamp(0.0, 1.0);
+            alpha = (t * 255).round();
+          }
+        } else if (feather01 > 0 && colorDist2(x, y) <= tol2 * 2.25) {
+          // One-pixel fringe just outside the mask (only when the pixel is
+          // still backdrop-like): half-transparent so the cut edge
+          // anti-aliases instead of stair-stepping. True subject pixels
+          // (far from every backdrop color) stay fully opaque.
+          alpha = (alpha * 0.5).round();
+        }
+        out.setPixelRgba(x, y, p.r.toInt(), p.g.toInt(), p.b.toInt(), alpha);
+      }
     }
     return out;
   }

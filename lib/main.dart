@@ -87,6 +87,7 @@ import 'features/media/data/services/image_viewer_service.dart';
 import 'features/media/data/services/video_player_service.dart';
 import 'features/documents/data/services/document_service.dart';
 import 'features/documents/presentation/pages/document_page.dart';
+import 'features/documents/presentation/pages/docs_pro_page.dart';
 import 'features/documents/presentation/pages/folders_page.dart';
 import 'features/documents/presentation/pages/trash_page.dart';
 import 'features/terminal/data/model_registry_repository.dart';
@@ -1372,6 +1373,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
       case 'music': return _buildMusicPlayerPage();
       case 'images': return _buildImagePage();
       case 'documents': return _buildDocumentPage();
+      case 'docspro': return _buildDocsProPage();
       case 'files':
         // "File Explorer" is the full-device explorer: it lists ALL files and
         // folders from the storage root (not just documents). It must never
@@ -4948,6 +4950,18 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
         openFile: (path) => _openFile(path),
         onRevealInExplorer: (path) => _openFileExplorerAt(p.dirname(path), highlightFile: path),
       ),
+    );
+  }
+
+  Widget _buildDocsProPage() {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: DocsProPage(openFile: (path) => _openFile(path)),
     );
   }
 

@@ -485,50 +485,54 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
         ),
       );
     }
+    // Lazy sliver grids: each month is a SliverGrid so only visible
+    // thumbnails are built/decoded. The previous shrinkWrap GridView
+    // inside a ListView eagerly built every thumbnail in a month —
+    // thousands of simultaneous decodes on large libraries (freeze,
+    // broken tiles, OOM on lower-RAM devices).
     final byDate = _service.byDate;
     final years = byDate.keys.toList()..sort((a, b) => b.compareTo(a));
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      itemCount: years.length,
-      itemBuilder: (_, yi) {
-        final year = years[yi];
-        final months = byDate[year]!;
-        final monthKeys = months.keys.toList()..sort((a, b) => b.compareTo(a));
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Text(year, style: TextStyle(color: _c.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
-            ),
-            ...monthKeys.map((month) => Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  child: Text(month, style: TextStyle(color: _c.accentIndigo, fontSize: 13, fontWeight: FontWeight.w500)),
-                ),
-                _buildImageGrid(months[month]!),
-              ],
-            )),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildImageGrid(List<ImageFileInfo> images) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3, crossAxisSpacing: 3, mainAxisSpacing: 3,
+    final slivers = <Widget>[];
+    for (final year in years) {
+      final months = byDate[year]!;
+      final monthKeys = months.keys.toList()..sort((a, b) => b.compareTo(a));
+      slivers.add(SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
+          child: Text(year,
+              style: TextStyle(
+                  color: _c.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold)),
         ),
-        itemCount: images.length,
-        itemBuilder: (_, i) => _imageThumb(images[i]),
-      ),
+      ));
+      for (final month in monthKeys) {
+        final images = months[month]!;
+        slivers.add(SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+            child: Text(month,
+                style: TextStyle(
+                    color: _c.accentIndigo,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500)),
+          ),
+        ));
+        slivers.add(SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          sliver: SliverGrid.builder(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3, crossAxisSpacing: 3, mainAxisSpacing: 3,
+            ),
+            itemCount: images.length,
+            itemBuilder: (_, i) => _imageThumb(images[i]),
+          ),
+        ));
+      }
+    }
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: slivers,
     );
   }
 
@@ -573,6 +577,8 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
               child: Image(
                 image: ResizeImage(FileImage(File(img.filePath)), width: 300, height: 300),
                 fit: BoxFit.cover,
+                gaplessPlayback: true,
+                filterQuality: FilterQuality.low,
                 errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Color(0xFF666680)),
               ),
             ),
@@ -691,6 +697,14 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
               minScale: 1.0, maxScale: 5.0,
               child: Image.file(File(img.filePath),
                   key: ValueKey('${img.filePath}#$_viewerEpoch'),
+                  // Cap decode size (huge camera/JPEG files otherwise decode
+                  // at full resolution and can OOM/freeze low-RAM devices);
+                  // 2x screen width keeps pinch-zoom acceptable.
+                  cacheWidth: (() {
+                    final dpr = MediaQuery.of(darkCtx).devicePixelRatio;
+                    final w = MediaQuery.of(darkCtx).size.width * dpr * 2;
+                    return w.clamp(800, 2560).round();
+                  })(),
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white54, size: 64)),
             ),

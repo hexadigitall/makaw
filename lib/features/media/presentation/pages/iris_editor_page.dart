@@ -340,32 +340,114 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     final current = _current;
     if (current == null) return;
     var tol = 48.0;
+    var feather = 0.35;
+    var edgeBias = 0.0;
+    var sampleEdges = false;
     var mode = _bgMode;
-    final applied =
-        await showModalBottomSheet<({double tol, IrisBgFill mode})>(
+
+    var small = current;
+    if (small.width > 240 || small.height > 240) {
+      small = img.copyResize(
+        small,
+        width: small.width >= small.height ? 240 : null,
+        height: small.height > small.width ? 240 : null,
+      );
+    }
+
+    Uint8List computePreview() {
+      final removed = IrisImageEditService.removeSolidBackground(
+        small,
+        tolerance: tol.round(),
+        feather: feather,
+        edgeBias: edgeBias.round(),
+        sampleEdges: sampleEdges,
+      );
+      return IrisImageEditService.encodePng(
+        IrisImageEditService.compositeBackground(removed, mode),
+      );
+    }
+
+    var preview = computePreview();
+    void refresh(StateSetter setSheetState) {
+      preview = computePreview();
+      setSheetState(() {});
+    }
+
+    final applied = await showModalBottomSheet<
+        ({double tol, double feather, double edgeBias, bool sampleEdges, IrisBgFill mode})>(
       context: context,
       backgroundColor: _c.surface,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Remove solid background',
+                Text('Remove background',
                     style: TextStyle(
                         color: _c.textPrimary,
-                        fontSize: 15,
+                        fontSize: 16,
                         fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
                 Text(
-                    'Floods transparency inward from the edges. Best for subjects on solid backdrops; busy photos are unaffected.',
+                    'Floods from the backdrop inward, protecting enclosed subjects. Tune the sub-tools below — the preview is live.',
                     style: TextStyle(color: _c.textMuted, fontSize: 12)),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
+                Container(
+                  height: 150,
+                  decoration: BoxDecoration(
+                    color: _c.surfaceAlt,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: _c.border),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.memory(
+                    preview,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Icon(Icons.broken_image,
+                          color: Colors.white54, size: 36),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text('BACKDROP SAMPLE',
+                    style: TextStyle(
+                        color: _c.textMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(
+                        value: false,
+                        label: Text('Corners'),
+                        icon: Icon(Icons.crop_free_rounded, size: 16)),
+                    ButtonSegment(
+                        value: true,
+                        label: Text('Edges (gradients)'),
+                        icon: Icon(Icons.border_all_rounded, size: 16)),
+                  ],
+                  selected: {sampleEdges},
+                  onSelectionChanged: (s) {
+                    sampleEdges = s.first;
+                    refresh(setSheetState);
+                  },
+                ),
+                const SizedBox(height: 12),
+                Text('FILL',
+                    style: TextStyle(
+                        color: _c.textMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
                   children: [
@@ -373,24 +455,70 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
                       ChoiceChip(
                         label: Text(m.label),
                         selected: mode == m,
-                        onSelected: (_) => setSheetState(() => mode = m),
+                        onSelected: (_) {
+                          mode = m;
+                          refresh(setSheetState);
+                        },
                       ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Slider(
-                  value: tol,
-                  min: 4,
-                  max: 128,
-                  divisions: 31,
-                  label: '${tol.round()}',
-                  onChanged: (v) => setSheetState(() => tol = v),
+                const SizedBox(height: 12),
+                _bgSliderRow(
+                  'Tolerance',
+                  tol.round().toString(),
+                  tol,
+                  4,
+                  128,
+                  31,
+                  (v) {
+                    tol = v;
+                    refresh(setSheetState);
+                  },
                 ),
+                _bgSliderRow(
+                  'Feather (soft edge)',
+                  '${(feather * 100).round()}%',
+                  feather,
+                  0,
+                  1,
+                  20,
+                  (v) {
+                    feather = v;
+                    refresh(setSheetState);
+                  },
+                ),
+                _bgSliderRow(
+                  'Edge protect',
+                  edgeBias == 0
+                      ? 'Off'
+                      : edgeBias > 0
+                          ? '+${edgeBias.round()} px'
+                          : '${edgeBias.round()} px',
+                  edgeBias,
+                  -3,
+                  3,
+                  6,
+                  (v) {
+                    edgeBias = v;
+                    refresh(setSheetState);
+                  },
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Tolerance: how close a color must be to the backdrop. Feather softens the cut edge. Edge protect grows the subject edge (+), or eats halo (−). Edges sampling handles gradient/vignette backdrops; busy photos stay protected because the flood can’t cross enclosed subjects.',
+                  style: TextStyle(color: _c.textSubtle, fontSize: 11.5),
+                ),
+                const SizedBox(height: 12),
                 Align(
                   alignment: Alignment.centerRight,
                   child: FilledButton(
-                    onPressed: () =>
-                        Navigator.of(ctx).pop((tol: tol, mode: mode)),
+                    onPressed: () => Navigator.of(ctx).pop((
+                      tol: tol,
+                      feather: feather,
+                      edgeBias: edgeBias,
+                      sampleEdges: sampleEdges,
+                      mode: mode,
+                    )),
                     child: const Text('Remove background'),
                   ),
                 ),
@@ -405,9 +533,45 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     final removed = IrisImageEditService.removeSolidBackground(
       current,
       tolerance: applied.tol.round(),
+      feather: applied.feather,
+      edgeBias: applied.edgeBias.round(),
+      sampleEdges: applied.sampleEdges,
     );
     _applyOp(IrisImageEditService.compositeBackground(removed, applied.mode));
-    MakawToast.success(context, 'Solid background removed');
+    MakawToast.success(context, 'Background removed');
+  }
+
+  Widget _bgSliderRow(
+    String label,
+    String valueLabel,
+    double value,
+    double min,
+    double max,
+    int divisions,
+    ValueChanged<double> onChanged,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(label,
+                style: TextStyle(
+                    color: _c.textPrimary, fontWeight: FontWeight.w600)),
+            const Spacer(),
+            Text(valueLabel, style: TextStyle(color: _c.textMuted)),
+          ],
+        ),
+        Slider(
+          value: value.clamp(min, max),
+          min: min,
+          max: max,
+          divisions: divisions,
+          label: valueLabel,
+          onChanged: onChanged,
+        ),
+      ],
+    );
   }
 
   // ── OCR ────────────────────────────────────────────────────────────────────
