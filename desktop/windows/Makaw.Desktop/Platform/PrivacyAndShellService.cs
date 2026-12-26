@@ -920,14 +920,57 @@ internal static class AiChatExporter
 
 internal sealed class MakawAppSettings
 {
+    // Appearance & Startup
     public string Theme { get; set; } = "System";
+    public string StartupBehavior { get; set; } = "ResumeLast";
+    public string DefaultWorkspace { get; set; } = "Home";
+    public bool ShowBookmarksBar { get; set; } = true;
+
+    // Compass Browser
+    public string SearchEngine { get; set; } = "Google";
+    public string CustomSearchUrl { get; set; } = "";
+    public int DefaultZoomPercent { get; set; } = 100;
+    public string DesktopSiteMode { get; set; } = "Desktop";
+    public bool DevToolsEnabled { get; set; } = true;
+    public bool ShowNewTabShortcuts { get; set; } = true;
+    public bool ShowNewTabRecentHistory { get; set; } = true;
+    public bool ShowNewTabDiscover { get; set; } = true;
+    public bool HttpsOnlyMode { get; set; } = false;
+    public bool DoNotTrack { get; set; } = true;
+    public string SitePermissionDefault { get; set; } = "Ask";
+
+    // Content Shield (aligned with Android ContentBlockerService)
     public bool ContentShieldEnabled { get; set; } = true;
+    public bool BlockAds { get; set; } = true;
+    public bool BlockTrackers { get; set; } = true;
+    public bool BlockPopups { get; set; } = true;
+    public bool BlockAnnoyances { get; set; } = true;
+    public bool BlockMalware { get; set; } = true;
+    public bool BlockClickjacking { get; set; } = true;
+    public bool BlockTabnabbing { get; set; } = true;
+    public bool BlockNotifications { get; set; } = true;
+    public bool BlockDriveByDownloads { get; set; } = true;
+    public List<string> ShieldPausedHosts { get; set; } = [];
+
+    // Downloads
+    public string DefaultDownloadFolder { get; set; } = "";
+    public bool AskWhereToSave { get; set; } = false;
+    public int DownloadBandwidthCapKBps { get; set; } = 0;
+    public int DownloadSegments { get; set; } = 4;
+
+    // Privacy Gate & Vault
     public int PrivacyGateTimeoutSeconds { get; set; } = 60;
     public bool AutoLockOnMinimize { get; set; } = true;
+    public bool RequirePinForIncognito { get; set; } = true;
+
+    // Media & AI
+    public bool AutoFetchLyrics { get; set; } = true;
+    public bool SaveLrcLyrics { get; set; } = true;
+    public bool HideVaultInCinema { get; set; } = false;
     public string UpdateChannel { get; set; } = "Stable";
+    public bool AutoCheckUpdates { get; set; } = true;
     public string AiEndpointUrl { get; set; } = "http://localhost:11434/v1/chat/completions";
     public string AiModel { get; set; } = "llama3.2";
-    public int DownloadBandwidthCapKBps { get; set; } = 0;
 }
 
 internal sealed record PasswordGeneratorOptions(
@@ -1056,5 +1099,29 @@ internal static class MakawSettingsStore
         var tmp = Path.Combine(profile, $".settings-{Guid.NewGuid():N}.tmp");
         File.WriteAllText(tmp, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(tmp, path, overwrite: true);
+    }
+
+    internal static void ExportSettingsJson(string profile, string outputPath)
+    {
+        var current = Read(profile);
+        var dir = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        File.WriteAllText(outputPath, JsonSerializer.Serialize(current, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    internal static MakawAppSettings ImportSettingsJson(string profile, string inputPath)
+    {
+        var parsed = JsonSerializer.Deserialize<MakawAppSettings>(File.ReadAllText(inputPath))
+            ?? throw new InvalidDataException("Invalid settings JSON file.");
+        parsed.ShieldPausedHosts ??= [];
+        Save(profile, parsed);
+        return parsed;
+    }
+
+    internal static MakawAppSettings ResetSettings(string profile)
+    {
+        var defaults = new MakawAppSettings();
+        Save(profile, defaults);
+        return defaults;
     }
 }

@@ -99,19 +99,14 @@ public sealed partial class MainWindow
         try { AiChatSessionStore.Save(_profilePath, _aiWorkspace); } catch { }
     }
 
-    /// <summary>Keeps the Compass assistant's legacy endpoint boxes aligned with the active provider.</summary>
+    /// <summary>Keeps the Compass assistant's provider summary synced with the active provider.</summary>
     private void SyncAssistantBoxesToActiveProvider()
     {
         var active = _aiConfig?.Active;
-        if (active is null) return;
-        try
-        {
-            BrowserAssistantEndpointBox.Text = AiChatService.ResolveChatUri(active).ToString();
-            BrowserAssistantModelBox.Text = active.Model;
-            BrowserAssistantKeyBox.Password = active.ApiKey;
-            SaveAssistantSettings();
-        }
-        catch { }
+        if (BrowserAssistantProviderSummary is null) return;
+        BrowserAssistantProviderSummary.Text = active is null
+            ? "No cloud/local provider configured — offline page digest active."
+            : $"Active provider: {active.Name} · {active.Model}";
     }
 
     private Control[] RegisterAiToolCommands()

@@ -38,6 +38,11 @@ internal sealed class SegmentedDownloadItem
     internal string ETag { get; set; } = "";
     internal bool SupportsRanges { get; set; }
     internal double BytesPerSecond { get; set; }
+    internal long SessionStartBytes { get; set; }
+    internal long? EtaSeconds => BytesPerSecond > 128 && TotalBytes > BytesReceived
+        ? (long)Math.Ceiling((TotalBytes - BytesReceived) / BytesPerSecond)
+        : null;
+    internal bool IsPrivate { get; init; }
     internal SegmentedDownloadStatus Status { get; set; } = SegmentedDownloadStatus.Queued;
     internal string Message { get; set; } = "";
     internal int MaxSegments { get; set; } = 4;
@@ -93,7 +98,8 @@ internal sealed class SegmentedDownloadManager : IDisposable
         string destinationFolder,
         string? suggestedFileName = null,
         int maxSegments = 4,
-        long minSegmentTotalBytes = 256 * 1024)
+        long minSegmentTotalBytes = 256 * 1024,
+        bool isPrivate = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -139,6 +145,7 @@ internal sealed class SegmentedDownloadManager : IDisposable
             Message = "Probing server capabilities…",
             MaxSegments = Math.Clamp(maxSegments, 1, 4),
             MinSegmentTotalBytes = Math.Max(64 * 1024, minSegmentTotalBytes),
+            IsPrivate = isPrivate,
         };
         _items[id] = item;
 
@@ -222,6 +229,8 @@ internal sealed class SegmentedDownloadManager : IDisposable
 
             item.Status = SegmentedDownloadStatus.Downloading;
             item.BytesReceived = ComputeDiskReceived(item);
+            item.SessionStartBytes = item.BytesReceived;
+            item.BytesPerSecond = 0;
             item.Message = item.SupportsRanges && item.SegmentCount > 1
                 ? $"Downloading ({item.SegmentCount} segments)"
                 : "Downloading (single stream)";
@@ -468,8 +477,9 @@ internal sealed class SegmentedDownloadManager : IDisposable
             await ConsumeBandwidthAsync(read, token);
             await fs.WriteAsync(buffer.AsMemory(0, read), token);
             item.AddReceived(read);
-            var secs = Math.Max(0.05, elapsed.Elapsed.TotalSeconds);
-            item.BytesPerSecond = item.BytesReceived / secs;
+            var secs = Math.Max(0.2, elapsed.Elapsed.TotalSeconds);
+            var sessionDelta = Math.Max(0, item.BytesReceived - item.SessionStartBytes);
+            item.BytesPerSecond = sessionDelta / secs;
         }
         await fs.FlushAsync(token);
     }

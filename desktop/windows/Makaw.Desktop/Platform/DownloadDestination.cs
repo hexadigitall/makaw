@@ -35,7 +35,7 @@ internal sealed class DownloadDestination
         if (!BrowserDownloadName.IsAllowed(name)) throw new DownloadLocationException("This filename is not supported.");
         var full = ValidateLocalNtfsPath(folder);
 
-        var lease = new DownloadDestination(full, name, journal);
+        var lease = new DownloadDestination(full, ResolveUniqueName(full, name), journal);
         if (lease.StagedPath.Length + ".crdownload".Length >= 260)
             throw new DownloadLocationException("The save path is too long. Choose a folder closer to the drive root.");
         try
@@ -181,10 +181,25 @@ internal sealed class DownloadDestination
         return StageRecoveryResult.Locked;
     }
 
+    private static string ResolveUniqueName(string folder, string fileName)
+    {
+        var candidate = Path.Combine(folder, fileName);
+        if (!File.Exists(candidate) && !Directory.Exists(candidate)) return fileName;
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var ext = Path.GetExtension(fileName);
+        for (var i = 1; i <= 500; i++)
+        {
+            var next = $"{stem} ({i}){ext}";
+            if (!File.Exists(Path.Combine(folder, next)) && !Directory.Exists(Path.Combine(folder, next)))
+                return next;
+        }
+        return $"{stem}-{Guid.NewGuid():N}{ext}";
+    }
+
     private static string ValidateLocalNtfsPath(string path)
     {
         // Exclude UNC, device paths, alternate streams, drive-relative paths and
-        // normalization tricks. In this preview the target must be a local NTFS path.
+        // normalization tricks while supporting local Fixed/Removable drives (NTFS, exFAT, FAT32, ReFS).
         if (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\' ||
             path.Contains('/') || path.AsSpan(2).Contains(':')) throw LocalFolderError();
         var original = Path.TrimEndingDirectorySeparator(path);
@@ -192,7 +207,7 @@ internal sealed class DownloadDestination
         if (!string.Equals(original, full, StringComparison.OrdinalIgnoreCase) || full[3..].Split('\\').Any(part =>
             part.EndsWith('.') || part.EndsWith(' ') || BrowserDownloadName.IsDeviceName(part))) throw LocalFolderError();
         var drive = new DriveInfo(Path.GetPathRoot(full)!);
-        if (drive.DriveType != DriveType.Fixed || !drive.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase))
+        if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable) || !drive.IsReady)
             throw LocalFolderError();
         return full;
     }

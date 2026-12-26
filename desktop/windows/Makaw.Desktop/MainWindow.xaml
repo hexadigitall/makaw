@@ -351,6 +351,7 @@
                 <!-- Reclaimed Title-Bar Slot 1: Compass Browser Tab Strip (100% horizontal real estate) -->
                 <TabView x:Name="BrowserTabStrip" Grid.Column="1" Visibility="Collapsed" VerticalAlignment="Center"
                          TabWidthMode="SizeToContent" CanDragTabs="False" CanReorderTabs="True"
+                         TabItemsChanged="OnBrowserTabItemsChanged"
                          AddTabButtonClick="OnBrowserAddTab" TabCloseRequested="OnBrowserTabClose" SelectionChanged="OnBrowserTabSelection"
                          AutomationProperties.Name="Browser tabs" AutomationProperties.AutomationId="BrowserTabs" />
 
@@ -5170,6 +5171,8 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <Border Grid.Row="0" x:Name="BrowserAddressBar" Padding="8,5" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="0,0,0,1"
@@ -5182,15 +5185,19 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal" Spacing="2">
                                     <Button x:Name="BrowserBack" Style="{StaticResource ToolbarIconButtonStyle}" Tag="BrowserBack" Click="OnCommand" AutomationProperties.Name="Back"
-                                            AutomationProperties.AutomationId="BrowserBack" ToolTipService.ToolTip="Back (Alt+Left)"><SymbolIcon Symbol="Back"/></Button>
+                                            AutomationProperties.AutomationId="BrowserBack" ToolTipService.ToolTip="Back (Alt+Left)">
+                                        <FontIcon Glyph="&#xE72B;" FontSize="13.5" />
+                                    </Button>
                                     <Button x:Name="BrowserForward" Style="{StaticResource ToolbarIconButtonStyle}" Tag="BrowserForward" Click="OnCommand" AutomationProperties.Name="Forward"
-                                            AutomationProperties.AutomationId="BrowserForward" ToolTipService.ToolTip="Forward (Alt+Right)"><SymbolIcon Symbol="Forward"/></Button>
+                                            AutomationProperties.AutomationId="BrowserForward" ToolTipService.ToolTip="Forward (Alt+Right)">
+                                        <FontIcon Glyph="&#xE72A;" FontSize="13.5" />
+                                    </Button>
                                     <Button x:Name="BrowserReload" Style="{StaticResource ToolbarIconButtonStyle}" Tag="BrowserReload" Click="OnCommand" AutomationProperties.Name="Reload"
                                             AutomationProperties.AutomationId="BrowserReload" ToolTipService.ToolTip="Reload (Ctrl+R)">
-                                        <SymbolIcon x:Name="BrowserReloadIcon" Symbol="Refresh"/>
+                                        <FontIcon x:Name="BrowserReloadIcon" Glyph="&#xE72C;" FontSize="13.5" />
                                     </Button>
                                 </StackPanel>
-                                <Grid Grid.Column="1" ColumnSpacing="6">
+                                <Grid Grid.Column="1" ColumnSpacing="5">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
@@ -5199,11 +5206,23 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Border x:Name="BrowserPrivateBadge" Visibility="Collapsed" VerticalAlignment="Center" Padding="8,3" CornerRadius="10"
-                                            Background="#5B21B6" AutomationProperties.Name="Private tab" AutomationProperties.AutomationId="BrowserPrivateBadge">
-                                        <TextBlock Text="Private" FontSize="11.5" FontWeight="SemiBold" Foreground="#F5F3FF" />
+                                            Background="#5B21B6" AutomationProperties.Name="Incognito tab" AutomationProperties.AutomationId="BrowserPrivateBadge">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon Glyph="&#xE727;" FontSize="11.5" Foreground="#F5F3FF" />
+                                            <TextBlock x:Name="BrowserPrivateBadgeText" Text="Incognito" FontSize="11.5" FontWeight="SemiBold" Foreground="#F5F3FF" />
+                                        </StackPanel>
                                     </Border>
-                                    <FontIcon Grid.Column="1" x:Name="BrowserSecurityIcon" Glyph="&#xE721;" FontSize="13" VerticalAlignment="Center" Margin="6,0,0,0"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Button Grid.Column="1" x:Name="BrowserSiteInfoButton" Tag="BrowserSiteInfo" Click="OnCommand"
+                                            Background="Transparent" BorderThickness="0" Padding="6,4" CornerRadius="6" VerticalAlignment="Center"
+                                            ToolTipService.ToolTip="Site security, cookies &amp; Content Shield controls"
+                                            AutomationProperties.Name="Site security and Shield" AutomationProperties.AutomationId="BrowserSiteInfoButton">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon x:Name="BrowserSecurityIcon" Glyph="&#xE721;" FontSize="13" VerticalAlignment="Center"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock x:Name="BrowserShieldBadge" Visibility="Collapsed" Text="0" FontSize="10.5" FontWeight="SemiBold"
+                                                       Foreground="#34D399" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
                                     <TextBox Grid.Column="2" x:Name="BrowserAddressBox" PlaceholderText="Search Google or enter web address…"
                                              CornerRadius="18" Padding="14,5" VerticalAlignment="Center"
                                              Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}"
@@ -5221,9 +5240,9 @@
                                         <FontIcon x:Name="BrowserBookmarkIcon" Glyph="&#xE734;" FontSize="14" />
                                     </Button>
                                 </Grid>
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3">
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
                                     <Button x:Name="BrowserGo" Content="Go" Tag="BrowserGo" Click="OnCommand"
-                                            Style="{StaticResource MakawPrimaryButtonStyle}" Padding="12,5"
+                                            Style="{StaticResource MakawPrimaryButtonStyle}" Padding="10,4" FontSize="12"
                                             AutomationProperties.AutomationId="BrowserGo" />
                                     <Button x:Name="BrowserFindButton" Style="{StaticResource ToolbarIconButtonStyle}" Tag="BrowserFindToggle" Visibility="Collapsed" Click="OnCommand"
                                             AutomationProperties.Name="Find on page" AutomationProperties.AutomationId="BrowserFindButton"
@@ -5241,26 +5260,29 @@
                                         <FontIcon Glyph="&#xE81C;" FontSize="14" />
                                     </Button>
                                     <Button x:Name="BrowserDownloadsButton" Tag="BrowserDownloads" Visibility="Collapsed" Click="OnCommand"
-                                            Background="Transparent" BorderThickness="0" Padding="8,6" CornerRadius="6"
+                                            Background="Transparent" BorderThickness="0" Padding="7,6" CornerRadius="6"
                                             AutomationProperties.Name="Downloads" AutomationProperties.AutomationId="BrowserDownloadsButton"
                                             ToolTipService.ToolTip="Downloads (Ctrl+J)">
-                                        <TextBlock x:Name="BrowserDownloadLabel" Text="Downloads" />
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon Glyph="&#xE896;" FontSize="13.5" />
+                                            <TextBlock x:Name="BrowserDownloadLabel" Text="Downloads" FontSize="12" VerticalAlignment="Center" />
+                                        </StackPanel>
                                     </Button>
                                     <Button x:Name="BrowserShieldButton" Tag="BrowserShieldToggle" Visibility="Collapsed" Click="OnCommand"
-                                            Background="Transparent" BorderThickness="0" Padding="8,6" CornerRadius="6"
+                                            Background="Transparent" BorderThickness="0" Padding="7,6" CornerRadius="6"
                                             AutomationProperties.Name="Content Shield" AutomationProperties.AutomationId="BrowserShieldButton"
                                             ToolTipService.ToolTip="Content Shield (ad, pop-up &amp; overlay blocker)">
-                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
                                             <FontIcon x:Name="BrowserShieldIcon" Glyph="&#xEA18;" FontSize="13" Foreground="#34D399" />
                                             <TextBlock x:Name="BrowserShieldLabel" Text="Shield" FontSize="12" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="BrowserMediaSnifferButton" Tag="BrowserMediaSniffer" Visibility="Collapsed" Click="OnCommand"
-                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5"
+                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,5"
                                             AutomationProperties.Name="Web Media Sniffer" AutomationProperties.AutomationId="BrowserMediaSnifferButton"
                                             ToolTipService.ToolTip="Detected Web Media &amp; FFmpeg Stitcher">
-                                        <StackPanel Orientation="Horizontal" Spacing="5">
-                                            <FontIcon Glyph="&#xE8B2;" FontSize="13" />
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon Glyph="&#xE714;" FontSize="13" />
                                             <TextBlock x:Name="BrowserMediaSnifferCount" Text="Media" FontSize="12" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
@@ -5270,40 +5292,41 @@
                                         <FontIcon Glyph="&#xE8D7;" FontSize="14" />
                                     </Button>
                                     <Button x:Name="BrowserAssistantButton" Tag="BrowserAssistantDrawer" Visibility="Collapsed" Click="OnCommand"
-                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,5"
+                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5"
                                             AutomationProperties.Name="AI Assistant" AutomationProperties.AutomationId="BrowserAssistantButton"
                                             ToolTipService.ToolTip="Makaw AI Assistant (Ctrl+Shift+A)">
-                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
                                             <FontIcon Glyph="&#xE99A;" FontSize="13" Foreground="#60A5FA" />
                                             <TextBlock Text="AI" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="BrowserMenuButton" Style="{StaticResource ToolbarIconButtonStyle}"
                                             AutomationProperties.Name="Browser menu" AutomationProperties.AutomationId="BrowserMenuButton"
-                                            ToolTipService.ToolTip="Browser settings &amp; actions">
+                                            ToolTipService.ToolTip="Browser menu &amp; settings">
                                         <FontIcon Glyph="&#xE712;" FontSize="14" />
                                         <Button.Flyout>
                                             <MenuFlyout>
-                                                <MenuFlyoutItem Text="New Tab" Tag="BrowserNew" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+T">
+                                                <MenuFlyoutItem Text="New Tab" Tag="BrowserNew" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+T"
+                                                                AutomationProperties.AutomationId="BrowserNewTabMenu">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
-                                                <MenuFlyoutItem x:Name="BrowserNewPrivateMenu" Text="New Private Tab" Tag="BrowserNewPrivate" Click="OnCommand"
+                                                <MenuFlyoutItem x:Name="BrowserNewPrivateMenu" Text="New Incognito Tab" Tag="BrowserNewPrivate" Click="OnCommand"
                                                                 KeyboardAcceleratorTextOverride="Ctrl+Shift+N" AutomationProperties.AutomationId="BrowserNewPrivateMenu">
-                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72E;" /></MenuFlyoutItem.Icon>
+                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE727;" /></MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutItem x:Name="BrowserCloseAllPrivateMenu" Text="Close All Incognito Tabs" Tag="BrowserCloseAllPrivate" Click="OnCommand"
+                                                                AutomationProperties.AutomationId="BrowserCloseAllPrivateMenu">
+                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <MenuFlyoutItem x:Name="BrowserReopenClosedMenu" Text="Reopen Closed Tab" Tag="BrowserReopenClosed" Click="OnCommand"
                                                                 KeyboardAcceleratorTextOverride="Ctrl+Shift+T" AutomationProperties.AutomationId="BrowserReopenClosedMenu">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7A7;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
-                                                <MenuFlyoutItem Text="Close Tab" Tag="BrowserClose" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+W">
-                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" /></MenuFlyoutItem.Icon>
-                                                </MenuFlyoutItem>
                                                 <MenuFlyoutSeparator />
                                                 <MenuFlyoutItem Text="Find on Page" Tag="BrowserFindToggle" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+F">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE721;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
-                                                <MenuFlyoutItem x:Name="BrowserMediaSnifferMenu" Text="Web Media Sniffer…" Tag="BrowserMediaSniffer" Click="OnCommand"
-                                                                AutomationProperties.AutomationId="BrowserMediaSnifferMenu">
+                                                <MenuFlyoutItem Text="Downloads" Tag="BrowserDownloads" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+J">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE896;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <MenuFlyoutItem Text="Bookmarks" Tag="BrowserBookmarksDrawer" Click="OnCommand">
@@ -5312,41 +5335,75 @@
                                                 <MenuFlyoutItem Text="History" Tag="BrowserHistoryDrawer" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+H">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE81C;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
-                                                <MenuFlyoutItem Text="Downloads" Tag="BrowserDownloads" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+J">
-                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE896;" /></MenuFlyoutItem.Icon>
-                                                </MenuFlyoutItem>
                                                 <MenuFlyoutItem Text="Toggle Bookmarks Bar" Tag="BrowserBookmarksBarToggle" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+Shift+B">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A1;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
-                                                <MenuFlyoutItem x:Name="BrowserShieldSiteMenu" Text="Pause/Resume Shield on This Site" Tag="BrowserShieldSiteToggle" Click="OnCommand"
-                                                                AutomationProperties.AutomationId="BrowserShieldSiteMenu">
-                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEA18;" /></MenuFlyoutItem.Icon>
-                                                </MenuFlyoutItem>
+                                                <MenuFlyoutSeparator />
+                                                <MenuFlyoutSubItem Text="Page &amp; Privacy Tools">
+                                                    <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE90F;" /></MenuFlyoutSubItem.Icon>
+                                                    <MenuFlyoutItem x:Name="BrowserReaderModeMenu" Text="Reader Mode" Tag="BrowserReaderMode" Click="OnCommand"
+                                                                    AutomationProperties.AutomationId="BrowserReaderModeMenu">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE82D;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <MenuFlyoutItem Text="Translate Page" Tag="BrowserTranslatePage" Click="OnCommand">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C1;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <ToggleMenuFlyoutItem x:Name="BrowserMobileUaMenu" Text="Mobile Site" Tag="BrowserToggleMobileUa" Click="OnCommand"
+                                                                          AutomationProperties.AutomationId="BrowserMobileUaMenu" />
+                                                    <MenuFlyoutItem x:Name="BrowserPrintPdfMenu" Text="Print / Save as PDF…" Tag="BrowserPrintPdf" Click="OnCommand"
+                                                                    AutomationProperties.AutomationId="BrowserPrintPdfMenu">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE749;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <MenuFlyoutItem Text="Capture Screenshot…" Tag="BrowserCaptureScreenshot" Click="OnCommand">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <MenuFlyoutItem x:Name="BrowserMediaSnifferMenu" Text="Web Media Sniffer…" Tag="BrowserMediaSniffer" Click="OnCommand"
+                                                                    AutomationProperties.AutomationId="BrowserMediaSnifferMenu">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE714;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <MenuFlyoutItem x:Name="BrowserDevToolsMenu" Text="Developer Tools" Tag="BrowserDevTools" Click="OnCommand"
+                                                                    KeyboardAcceleratorTextOverride="F12" AutomationProperties.AutomationId="BrowserDevToolsMenu">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEC7A;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <MenuFlyoutSeparator />
+                                                    <MenuFlyoutItem x:Name="BrowserShieldSiteMenu" Text="Pause/Resume Shield on This Site" Tag="BrowserShieldSiteToggle" Click="OnCommand"
+                                                                    AutomationProperties.AutomationId="BrowserShieldSiteMenu">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEA18;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <MenuFlyoutItem x:Name="BrowserClearDataMenu" Text="Clear Browsing Data…" Tag="BrowserClearBrowsingData" Click="OnCommand"
+                                                                    AutomationProperties.AutomationId="BrowserClearDataMenu">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                </MenuFlyoutSubItem>
+                                                <MenuFlyoutSubItem Text="Zoom">
+                                                    <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE8A3;" /></MenuFlyoutSubItem.Icon>
+                                                    <MenuFlyoutItem Text="Zoom In" Tag="BrowserZoomIn" Click="OnCommand">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A3;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <MenuFlyoutItem Text="Zoom Out" Tag="BrowserZoomOut" Click="OnCommand">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE71F;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <MenuFlyoutItem Text="Reset Zoom (100%)" Tag="BrowserZoomReset" Click="OnCommand">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE745;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                </MenuFlyoutSubItem>
+                                                <MenuFlyoutSeparator />
                                                 <MenuFlyoutItem Text="Password Manager…" Tag="OpenPasswordManager" Click="OnCommand">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D7;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <MenuFlyoutItem Text="Private Vault…" Tag="OpenPrivateVault" Click="OnCommand">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72E;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
+                                                <MenuFlyoutItem x:Name="BrowserSettingsMenu" Text="Compass Browser Settings…" Tag="OpenBrowserSettings" Click="OnCommand"
+                                                                AutomationProperties.AutomationId="BrowserSettingsMenu">
+                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" /></MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
                                                 <MenuFlyoutItem Text="Makaw Settings…" Tag="OpenSettings" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+,">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <MenuFlyoutSeparator />
-                                                <MenuFlyoutItem Text="Zoom In" Tag="BrowserZoomIn" Click="OnCommand">
-                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A3;" /></MenuFlyoutItem.Icon>
-                                                </MenuFlyoutItem>
-                                                <MenuFlyoutItem Text="Zoom Out" Tag="BrowserZoomOut" Click="OnCommand">
-                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE71F;" /></MenuFlyoutItem.Icon>
-                                                </MenuFlyoutItem>
-                                                <MenuFlyoutItem Text="Reset Zoom (100%)" Tag="BrowserZoomReset" Click="OnCommand">
-                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE745;" /></MenuFlyoutItem.Icon>
-                                                </MenuFlyoutItem>
-                                                <MenuFlyoutSeparator />
                                                 <MenuFlyoutItem Text="Full Screen" Tag="FullScreen" Click="OnCommand" KeyboardAcceleratorTextOverride="F11">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE740;" /></MenuFlyoutItem.Icon>
-                                                </MenuFlyoutItem>
-                                                <MenuFlyoutItem Text="Keyboard Shortcuts" Tag="HelpShortcuts" Click="OnCommand" KeyboardAcceleratorTextOverride="F1">
-                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE765;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                             </MenuFlyout>
                                         </Button.Flyout>
@@ -5370,11 +5427,11 @@
                         </Border>
 
                         <!-- Omnibox Suggestions Row (above WebView2 HWND to avoid airspace clipping) -->
-                        <Border Grid.Row="3" x:Name="BrowserSuggestPopup" Visibility="Collapsed" Padding="64,4,64,6"
+                        <Border Grid.Row="3" x:Name="BrowserSuggestPopup" Visibility="Collapsed" Padding="16,4,16,6"
                                 Background="{ThemeResource MakawCardBrush}"
                                 BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="0,0,0,1"
                                 AutomationProperties.AutomationId="BrowserSuggestPopup">
-                            <ListView x:Name="BrowserSuggestList" MaxHeight="220" SelectionMode="Single" IsItemClickEnabled="True"
+                            <ListView x:Name="BrowserSuggestList" MaxHeight="240" SelectionMode="Single" IsItemClickEnabled="True"
                                       ItemClick="OnBrowserSuggestionClick"
                                       AutomationProperties.Name="Omnibox suggestions" AutomationProperties.AutomationId="BrowserSuggestList">
                                 <ListView.ItemContainerStyle>
@@ -5395,7 +5452,7 @@
                                                 <TextBlock Text="{Binding Kind}" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                             </Border>
                                             <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="2" Text="{Binding Subtitle}" FontSize="11.5" MaxWidth="220" TextTrimming="CharacterEllipsis"
+                                            <TextBlock Grid.Column="2" Text="{Binding Subtitle}" FontSize="11.5" MaxWidth="440" TextTrimming="CharacterEllipsis"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                         </Grid>
                                     </DataTemplate>
@@ -5403,15 +5460,69 @@
                             </ListView>
                         </Border>
 
+                        <!-- Airspace-Safe Blocked Pop-up Alert Bar (Grid.Row=4) -->
+                        <Border Grid.Row="4" x:Name="BrowserPopupBanner" Visibility="Collapsed"
+                                Padding="12,6" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="0,0,0,1"
+                                Background="{ThemeResource MakawCardBrush}"
+                                AutomationProperties.Name="Pop-up blocked alert" AutomationProperties.AutomationId="BrowserPopupBanner">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xEA18;" FontSize="14" Foreground="#F59E0B" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" x:Name="BrowserPopupBannerText" Text="Blocked pop-up window" VerticalAlignment="Center" FontSize="12.5"
+                                           TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="BrowserPopupBannerText" />
+                                <Button Grid.Column="2" x:Name="BrowserPopupAllowButton" Content="Allow once" Tag="BrowserPopupAllowOnce" Click="OnCommand"
+                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="9,4" FontSize="12"
+                                        AutomationProperties.AutomationId="BrowserPopupAllowButton" />
+                                <Button Grid.Column="3" x:Name="BrowserPopupDismissButton" Content="Dismiss" Tag="BrowserPopupDismiss" Click="OnCommand"
+                                        Padding="8,4" FontSize="12" Background="Transparent" BorderThickness="0"
+                                        AutomationProperties.AutomationId="BrowserPopupDismissButton" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Airspace-Safe Find-on-Page Bar (Grid.Row=5) -->
+                        <Border Grid.Row="5" x:Name="BrowserFindBar" Visibility="Collapsed"
+                                Padding="12,6" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="0,0,0,1"
+                                Background="{ThemeResource MakawCardBrush}"
+                                AutomationProperties.Name="Find on page" AutomationProperties.AutomationId="BrowserFindBar">
+                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                <TextBox x:Name="BrowserFindInput" Width="320" PlaceholderText="Find on page…"
+                                         TextChanged="OnBrowserFindInputChanged" KeyDown="OnBrowserFindKeyDown"
+                                         AutomationProperties.Name="Find on page text" AutomationProperties.AutomationId="BrowserFindInput" />
+                                <TextBlock x:Name="BrowserFindCountText" VerticalAlignment="Center" MinWidth="44" TextAlignment="Center"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           AutomationProperties.AutomationId="BrowserFindCountText" />
+                                <Button x:Name="BrowserFindPrevButton" Tag="BrowserFindPrev" Click="OnCommand" Padding="8,6"
+                                        ToolTipService.ToolTip="Previous match (Shift+Enter)" AutomationProperties.Name="Previous match"
+                                        AutomationProperties.AutomationId="BrowserFindPrevButton">
+                                    <FontIcon Glyph="&#xE70E;" FontSize="12" />
+                                </Button>
+                                <Button x:Name="BrowserFindNextButton" Tag="BrowserFindNext" Click="OnCommand" Padding="8,6"
+                                        ToolTipService.ToolTip="Next match (Enter)" AutomationProperties.Name="Next match"
+                                        AutomationProperties.AutomationId="BrowserFindNextButton">
+                                    <FontIcon Glyph="&#xE70D;" FontSize="12" />
+                                </Button>
+                                <Button x:Name="BrowserFindCloseButton" Tag="BrowserFindClose" Click="OnCommand" Padding="8,6"
+                                        ToolTipService.ToolTip="Close Find (Esc)" AutomationProperties.Name="Close Find"
+                                        AutomationProperties.AutomationId="BrowserFindCloseButton">
+                                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                </Button>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Main Split: Side-by-Side Drawer & Web Canvas (native chrome ordered before WebView2 HWND for UIA) -->
-                        <Grid Grid.Row="4">
+                        <Grid Grid.Row="6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
                             <!-- Right Side-by-Side Utility Drawer (Downloads | Bookmarks | History | AI) -->
-                            <Border Grid.Column="1" x:Name="BrowserDrawerBorder" Width="388" Visibility="Collapsed"
+                            <Border Grid.Column="1" x:Name="BrowserDrawerBorder" Width="440" Visibility="Collapsed"
                                     Background="{ThemeResource LayerFillColorAltBrush}"
                                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0"
                                     AutomationProperties.Name="Browser utility drawer" AutomationProperties.AutomationId="BrowserDrawer">
@@ -5445,39 +5556,88 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <ToggleButton x:Name="DrawerDownloadsTab" Content="Downloads" Tag="BrowserDrawerDownloadsTab" Click="OnCommand"
-                                                      Style="{StaticResource MakawSegmentToggleStyle}" Padding="8,5" HorizontalAlignment="Stretch" FontSize="12" />
+                                                      Style="{StaticResource MakawSegmentToggleStyle}" Padding="8,5" HorizontalAlignment="Stretch" FontSize="12"
+                                                      AutomationProperties.AutomationId="DrawerDownloadsTab" />
                                         <ToggleButton x:Name="DrawerBookmarksTab" Grid.Column="1" Content="Bookmarks" Tag="BrowserDrawerBookmarksTab" Click="OnCommand"
-                                                      Style="{StaticResource MakawSegmentToggleStyle}" Padding="8,5" HorizontalAlignment="Stretch" FontSize="12" />
+                                                      Style="{StaticResource MakawSegmentToggleStyle}" Padding="8,5" HorizontalAlignment="Stretch" FontSize="12"
+                                                      AutomationProperties.AutomationId="DrawerBookmarksTab" />
                                         <ToggleButton x:Name="DrawerHistoryTab" Grid.Column="2" Content="History" Tag="BrowserDrawerHistoryTab" Click="OnCommand"
-                                                      Style="{StaticResource MakawSegmentToggleStyle}" Padding="8,5" HorizontalAlignment="Stretch" FontSize="12" />
+                                                      Style="{StaticResource MakawSegmentToggleStyle}" Padding="8,5" HorizontalAlignment="Stretch" FontSize="12"
+                                                      AutomationProperties.AutomationId="DrawerHistoryTab" />
                                         <ToggleButton x:Name="DrawerAssistantTab" Grid.Column="3" Content="AI" Tag="BrowserDrawerAssistantTab" Click="OnCommand"
                                                       Style="{StaticResource MakawSegmentToggleStyle}" Padding="10,5" Visibility="Collapsed" FontSize="12"
                                                       AutomationProperties.AutomationId="DrawerAssistantTab" />
                                     </Grid>
 
-                                    <!-- 1. Downloads Panel (existing names preserved inside side drawer) -->
-                                    <Grid Grid.Row="2" x:Name="BrowserDownloadsPanel" Visibility="Collapsed" RowSpacing="8"
+                                    <!-- 1. Downloads & Vault Panel (2-row non-clipping controls + filters + actions) -->
+                                    <Grid Grid.Row="2" x:Name="BrowserDownloadsPanel" Visibility="Collapsed" RowSpacing="7"
                                           AutomationProperties.Name="Browser Downloads" AutomationProperties.AutomationId="BrowserDownloadsPanel">
                                         <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                                            <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Window Transfers" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                       VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2" />
-                                            <Button x:Name="BrowserDownloadBack" Grid.Column="1" Content="Back to page" Tag="DownloadBackToPage" Click="OnCommand"
-                                                    AutomationProperties.AutomationId="BrowserDownloadBack" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <ToggleButton x:Name="DownloadsTabPublicBtn" Content="Public" Tag="DownloadsTabPublic" Click="OnCommand" IsChecked="True"
+                                                          Style="{StaticResource MakawSegmentToggleStyle}" HorizontalAlignment="Stretch" FontSize="11.5" Padding="6,4"
+                                                          AutomationProperties.AutomationId="DownloadsTabPublicBtn" />
+                                            <ToggleButton x:Name="DownloadsTabVaultBtn" Grid.Column="1" Content="Vault (Private)" Tag="DownloadsTabVault" Click="OnCommand"
+                                                          Style="{StaticResource MakawSegmentToggleStyle}" HorizontalAlignment="Stretch" FontSize="11.5" Padding="6,4"
+                                                          AutomationProperties.AutomationId="DownloadsTabVaultBtn" />
+                                            <Button Grid.Column="2" x:Name="BrowserDownloadBack" Content="Back" Tag="DownloadBackToPage" Click="OnCommand"
+                                                    Padding="8,4" FontSize="11.5" AutomationProperties.AutomationId="BrowserDownloadBack" />
                                         </Grid>
-                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
-                                            <Button x:Name="BrowserDownloadAddUrlBtn" Content="+ URL" Tag="DownloadAddUrl" Click="OnCommand" Padding="8,4"
+
+                                        <Border Grid.Row="1" x:Name="BrowserDownloadVaultNotice" Visibility="Collapsed" Padding="8,5" CornerRadius="6"
+                                                Background="#227C3AED" BorderBrush="#6D28D9" BorderThickness="1">
+                                            <TextBlock Text="Private Vault downloads are isolated from History, Media &amp; Search." FontSize="11" TextWrapping="Wrap" />
+                                        </Border>
+
+                                        <Grid Grid.Row="2" ColumnSpacing="5">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="BrowserDownloadAddUrlBtn" Content="+ URL" Tag="DownloadAddUrl" Click="OnCommand" Padding="8,4" FontSize="11.5"
+                                                    Style="{StaticResource MakawPrimaryButtonStyle}"
                                                     ToolTipService.ToolTip="Start multi-segment HTTP download from URL"
                                                     AutomationProperties.AutomationId="BrowserDownloadAddUrlBtn" />
-                                            <Button x:Name="BrowserDownloadPauseAllBtn" Content="Pause All" Tag="DownloadPauseAll" Click="OnCommand" Padding="8,4"
-                                                    AutomationProperties.AutomationId="BrowserDownloadPauseAllBtn" />
-                                            <Button x:Name="BrowserDownloadResumeAllBtn" Content="Resume All" Tag="DownloadResumeAll" Click="OnCommand" Padding="8,4"
-                                                    AutomationProperties.AutomationId="BrowserDownloadResumeAllBtn" />
-                                            <ComboBox x:Name="BrowserDownloadCapCombo" SelectionChanged="OnDownloadCapChanged" SelectedIndex="0" MinWidth="104"
+                                            <Button Grid.Column="1" x:Name="BrowserDownloadPauseAllBtn" Content="Pause All" Tag="DownloadPauseAll" Click="OnCommand"
+                                                    Padding="7,4" FontSize="11.5" AutomationProperties.AutomationId="BrowserDownloadPauseAllBtn" />
+                                            <Button Grid.Column="2" x:Name="BrowserDownloadResumeAllBtn" Content="Resume" Tag="DownloadResumeAll" Click="OnCommand"
+                                                    Padding="7,4" FontSize="11.5" AutomationProperties.AutomationId="BrowserDownloadResumeAllBtn" />
+                                            <Button Grid.Column="3" x:Name="BrowserDownloadClearDoneBtn" Content="Clear Done" Tag="DownloadClearCompleted" Click="OnCommand"
+                                                    Padding="7,4" FontSize="11.5" HorizontalAlignment="Right" AutomationProperties.AutomationId="BrowserDownloadClearDoneBtn" />
+                                        </Grid>
+
+                                        <Grid Grid.Row="3" ColumnSpacing="5">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="106" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="BrowserDownloadSearchBox" PlaceholderText="Filter files…" FontSize="11.5"
+                                                     TextChanged="OnDownloadSearchOrFilterChanged" AutomationProperties.AutomationId="BrowserDownloadSearchBox" />
+                                            <ComboBox Grid.Column="1" x:Name="BrowserDownloadFilterCombo" SelectedIndex="0" FontSize="11.5" HorizontalAlignment="Stretch"
+                                                      SelectionChanged="OnDownloadSearchOrFilterChanged" AutomationProperties.AutomationId="BrowserDownloadFilterCombo">
+                                                <ComboBoxItem Content="All" />
+                                                <ComboBoxItem Content="Active" />
+                                                <ComboBoxItem Content="Paused" />
+                                                <ComboBoxItem Content="Saved" />
+                                                <ComboBoxItem Content="Failed" />
+                                            </ComboBox>
+                                            <ComboBox Grid.Column="2" x:Name="BrowserDownloadCapCombo" SelectionChanged="OnDownloadCapChanged" SelectedIndex="0" FontSize="11.5" HorizontalAlignment="Stretch"
                                                       ToolTipService.ToolTip="Download bandwidth cap"
                                                       AutomationProperties.Name="Download Bandwidth Cap" AutomationProperties.AutomationId="BrowserDownloadCapCombo">
                                                 <ComboBoxItem Content="Unlimited" />
@@ -5486,25 +5646,48 @@
                                                 <ComboBoxItem Content="1 MB/s" />
                                                 <ComboBoxItem Content="5 MB/s" />
                                             </ComboBox>
-                                        </StackPanel>
-                                        <ListView x:Name="BrowserDownloadList" Grid.Row="2" SelectionMode="Single" SelectionChanged="OnDownloadSelection"
+                                        </Grid>
+
+                                        <TextBlock Grid.Row="4" x:Name="BrowserDownloadSummaryText" Text="Ready · Public transfers" FontSize="11"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"
+                                                   AutomationProperties.AutomationId="BrowserDownloadSummaryText" />
+
+                                        <ListView x:Name="BrowserDownloadList" Grid.Row="5" SelectionMode="Single" SelectionChanged="OnDownloadSelection"
                                                   AutomationProperties.Name="Downloads for this window" AutomationProperties.AutomationId="BrowserDownloadList" />
-                                        <TextBlock x:Name="BrowserDownloadEmpty" Grid.Row="2" Margin="0,8" Text="No downloads in this window yet." TextWrapping="Wrap"
+                                        <TextBlock x:Name="BrowserDownloadEmpty" Grid.Row="5" Margin="0,8" Text="No downloads in this window yet." TextWrapping="Wrap"
                                                    IsHitTestVisible="False" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="BrowserDownloadEmpty" />
-                                        <StackPanel x:Name="BrowserDownloadDetails" Grid.Row="3" Visibility="Collapsed" Spacing="5">
-                                            <TextBlock x:Name="BrowserDownloadSource" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="BrowserDownloadSource" />
-                                            <TextBlock x:Name="BrowserDownloadStatus" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis"
+
+                                        <StackPanel x:Name="BrowserDownloadDetails" Grid.Row="6" Visibility="Collapsed" Spacing="4">
+                                            <TextBlock x:Name="BrowserDownloadSource" FontSize="11.5" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="BrowserDownloadSource" />
+                                            <TextBlock x:Name="BrowserDownloadStatus" FontSize="12" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
                                                        AutomationProperties.AutomationId="BrowserDownloadStatus" AutomationProperties.LiveSetting="Polite" />
-                                            <TextBlock x:Name="BrowserDownloadBytes" AutomationProperties.AutomationId="BrowserDownloadBytes" />
+                                            <TextBlock x:Name="BrowserDownloadBytes" FontSize="11.5" AutomationProperties.AutomationId="BrowserDownloadBytes" />
                                             <ProgressBar x:Name="BrowserDownloadProgress" Maximum="100" Visibility="Collapsed"
                                                          AutomationProperties.Name="Download progress" AutomationProperties.AutomationId="BrowserDownloadProgress" />
-                                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
-                                                <Button x:Name="BrowserDownloadChoose" Content="Choose save folder…" Tag="DownloadChooseFolder" Click="OnCommand"
-                                                        AutomationProperties.AutomationId="BrowserDownloadChoose" />
-                                                <Button x:Name="BrowserDownloadPauseResume" Content="Pause" Tag="DownloadPauseResume" Click="OnCommand" Visibility="Collapsed"
+                                            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,2,0,0">
+                                                <Button x:Name="BrowserDownloadOpenFileBtn" Content="Open" Tag="DownloadOpenFile" Click="OnCommand" Padding="7,4" FontSize="11.5"
+                                                        AutomationProperties.AutomationId="BrowserDownloadOpenFileBtn" />
+                                                <Button x:Name="BrowserDownloadFolderBtn" Content="Folder" Tag="DownloadShowFolder" Click="OnCommand" Padding="7,4" FontSize="11.5"
+                                                        AutomationProperties.AutomationId="BrowserDownloadFolderBtn" />
+                                                <Button x:Name="BrowserDownloadCopyUrlBtn" Content="Copy URL" Tag="DownloadCopyUrl" Click="OnCommand" Padding="7,4" FontSize="11.5"
+                                                        AutomationProperties.AutomationId="BrowserDownloadCopyUrlBtn" />
+                                                <Button x:Name="BrowserDownloadPauseResume" Content="Pause" Tag="DownloadPauseResume" Click="OnCommand" Padding="7,4" FontSize="11.5" Visibility="Collapsed"
                                                         AutomationProperties.AutomationId="BrowserDownloadPauseResume" />
-                                                <Button x:Name="BrowserDownloadCancel" Content="Cancel download" Tag="DownloadCancel" Click="OnCommand"
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <Button x:Name="BrowserDownloadChoose" Content="Save folder…" Tag="DownloadChooseFolder" Click="OnCommand" Padding="7,4" FontSize="11.5"
+                                                        AutomationProperties.AutomationId="BrowserDownloadChoose" />
+                                                <Button x:Name="BrowserDownloadRetryBtn" Content="Retry" Tag="DownloadRetry" Click="OnCommand" Padding="7,4" FontSize="11.5"
+                                                        AutomationProperties.AutomationId="BrowserDownloadRetryBtn" />
+                                                <Button x:Name="BrowserDownloadCancel" Content="Cancel" Tag="DownloadCancel" Click="OnCommand" Padding="7,4" FontSize="11.5"
                                                         AutomationProperties.AutomationId="BrowserDownloadCancel" />
+                                                <Button x:Name="BrowserDownloadRemoveBtn" Content="Remove" Tag="DownloadRemoveEntry" Click="OnCommand" Padding="7,4" FontSize="11.5"
+                                                        AutomationProperties.AutomationId="BrowserDownloadRemoveBtn" />
+                                                <Button x:Name="BrowserDownloadDeleteBtn" Content="Delete" Tag="DownloadDeleteDisk" Click="OnCommand" Padding="7,4" FontSize="11.5"
+                                                        AutomationProperties.AutomationId="BrowserDownloadDeleteBtn" />
+                                                <Button x:Name="BrowserDownloadExportVaultBtn" Content="Export" Tag="DownloadExportVault" Click="OnCommand" Padding="7,4" FontSize="11.5"
+                                                        ToolTipService.ToolTip="Export copy from Vault to public Downloads"
+                                                        AutomationProperties.AutomationId="BrowserDownloadExportVaultBtn" />
                                             </StackPanel>
                                         </StackPanel>
                                     </Grid>
@@ -5514,14 +5697,21 @@
                                           AutomationProperties.Name="Bookmarks panel" AutomationProperties.AutomationId="BrowserBookmarksPanel">
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
                                             <RowDefinition Height="*" />
                                         </Grid.RowDefinitions>
                                         <TextBox x:Name="BrowserBookmarksSearch" PlaceholderText="Filter bookmarks…"
                                                  TextChanged="OnBrowserBookmarksSearchChanged"
                                                  AutomationProperties.Name="Filter bookmarks" AutomationProperties.AutomationId="BrowserBookmarksSearch" />
-                                        <TextBlock Grid.Row="1" x:Name="BrowserBookmarksEmpty" Margin="4,8" TextWrapping="Wrap"
+                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
+                                            <Button x:Name="BrowserImportBookmarksBtn" Content="Import HTML…" Tag="BrowserImportBookmarks" Click="OnCommand"
+                                                    Padding="9,4" FontSize="11.5" AutomationProperties.AutomationId="BrowserImportBookmarksBtn" />
+                                            <Button x:Name="BrowserExportBookmarksBtn" Content="Export HTML…" Tag="BrowserExportBookmarks" Click="OnCommand"
+                                                    Padding="9,4" FontSize="11.5" AutomationProperties.AutomationId="BrowserExportBookmarksBtn" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Row="2" x:Name="BrowserBookmarksEmpty" Margin="4,8" TextWrapping="Wrap"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <ListView Grid.Row="1" x:Name="BrowserBookmarksList" SelectionMode="None" IsItemClickEnabled="True"
+                                        <ListView Grid.Row="2" x:Name="BrowserBookmarksList" SelectionMode="None" IsItemClickEnabled="True"
                                                   ItemClick="OnBrowserBookmarkItemClick"
                                                   AutomationProperties.Name="Saved bookmarks" AutomationProperties.AutomationId="BrowserBookmarksList">
                                             <ListView.ItemContainerStyle>
@@ -5618,33 +5808,34 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <StackPanel Spacing="6">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <Button x:Name="BrowserAssistantSummarizeButton" Content="Summarize Page" Tag="BrowserAssistantSummarize" Click="OnCommand"
-                                                        Style="{StaticResource MakawPrimaryButtonStyle}" Padding="10,5" FontSize="12"
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <Button x:Name="BrowserAssistantSummarizeButton" Content="Summarize" Tag="BrowserAssistantSummarize" Click="OnCommand"
+                                                        Style="{StaticResource MakawPrimaryButtonStyle}" Padding="9,5" FontSize="11.5"
                                                         AutomationProperties.AutomationId="BrowserAssistantSummarizeButton" />
-                                                <Button x:Name="BrowserAssistantConfigButton" Content="Endpoint" Tag="BrowserAssistantToggleConfig" Click="OnCommand"
-                                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="9,5" FontSize="12"
+                                                <Button x:Name="BrowserAssistantConfigButton" Content="Providers" Tag="BrowserAssistantToggleConfig" Click="OnCommand"
+                                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5" FontSize="11.5"
                                                         AutomationProperties.AutomationId="BrowserAssistantConfigButton" />
                                                 <Button x:Name="BrowserAssistantClearButton" Content="Clear" Tag="BrowserAssistantClear" Click="OnCommand"
-                                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="9,5" FontSize="12"
+                                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5" FontSize="11.5"
                                                         AutomationProperties.AutomationId="BrowserAssistantClearButton" />
                                                 <Button x:Name="BrowserAssistantExportMdButton" Content=".md" Tag="BrowserAssistantExportMd" Click="OnCommand"
-                                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5" FontSize="12"
+                                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,5" FontSize="11.5"
                                                         ToolTipService.ToolTip="Export conversation as Markdown"
                                                         AutomationProperties.AutomationId="BrowserAssistantExportMdButton" />
                                                 <Button x:Name="BrowserAssistantExportPdfButton" Content=".pdf" Tag="BrowserAssistantExportPdf" Click="OnCommand"
-                                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5" FontSize="12"
+                                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,5" FontSize="11.5"
                                                         ToolTipService.ToolTip="Export conversation as PDF"
                                                         AutomationProperties.AutomationId="BrowserAssistantExportPdfButton" />
                                             </StackPanel>
-                                            <CheckBox x:Name="BrowserAssistantIncludePage" Content="Use active page context" IsChecked="True" FontSize="12" />
+                                            <CheckBox x:Name="BrowserAssistantIncludePage" Content="Use active page context" IsChecked="True" FontSize="12"
+                                                      AutomationProperties.AutomationId="BrowserAssistantIncludePage" />
                                         </StackPanel>
                                         <Border Grid.Row="1" x:Name="BrowserAssistantConfigPanel" Visibility="Collapsed" Padding="10" CornerRadius="8"
                                                 Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
                                             <StackPanel Spacing="6">
-                                                <TextBox x:Name="BrowserAssistantEndpointBox" Header="Chat Completions URL" FontSize="12" />
-                                                <TextBox x:Name="BrowserAssistantModelBox" Header="Model" FontSize="12" />
-                                                <PasswordBox x:Name="BrowserAssistantKeyBox" Header="API Key (optional)" FontSize="12" />
+                                                <TextBlock x:Name="BrowserAssistantProviderSummary" Text="Active provider: checking…" FontSize="12" TextWrapping="Wrap" />
+                                                <Button Content="Configure AI Providers &amp; Auto-Switch…" Tag="AiToolProviders" Click="OnCommand"
+                                                        Style="{StaticResource MakawSecondaryButtonStyle}" HorizontalAlignment="Stretch" FontSize="12" />
                                             </StackPanel>
                                         </Border>
                                         <ListView Grid.Row="2" x:Name="BrowserAssistantList" SelectionMode="None"
@@ -5693,11 +5884,11 @@
                             </Border>
 
                             <Grid Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                                <!-- Upgraded Centered Hero New Tab Page -->
-                                <ScrollViewer Canvas.ZIndex="5" x:Name="BrowserOverlay" VerticalScrollBarVisibility="Auto" Padding="32,36"
-                                              Background="{ThemeResource MakawCanvasBrush}">
-                                    <StackPanel Spacing="22" MaxWidth="740" HorizontalAlignment="Center" VerticalAlignment="Top">
-                                        <StackPanel Spacing="12" Padding="0,8">
+                                <!-- Upgraded Full-Width Desktop New Tab Page -->
+                                <ScrollViewer Canvas.ZIndex="5" x:Name="BrowserOverlay" VerticalScrollBarVisibility="Auto" Padding="24,18"
+                                              SizeChanged="OnBrowserOverlaySizeChanged" Background="{ThemeResource MakawCanvasBrush}">
+                                    <StackPanel Spacing="16" HorizontalAlignment="Stretch" VerticalAlignment="Top">
+                                        <StackPanel Spacing="8" Padding="0,2">
                                             <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
                                                 <Border Width="34" Height="34" CornerRadius="9" Background="#223B82F6">
                                                     <FontIcon Glyph="&#xE774;" FontSize="17" Foreground="#60A5FA" />
@@ -5710,7 +5901,7 @@
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                        AutomationProperties.AutomationId="BrowserExplanation" />
                                             <TextBox x:Name="BrowserNewTabSearch" PlaceholderText="Search Google or enter an HTTPS address…"
-                                                     CornerRadius="20" Padding="18,10" MaxLength="2048" Width="560" HorizontalAlignment="Center"
+                                                     CornerRadius="20" Padding="18,10" MaxLength="2048" MaxWidth="1040" HorizontalAlignment="Stretch"
                                                      Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}"
                                                      KeyDown="OnBrowserNewTabSearchKeyDown"
                                                      AutomationProperties.Name="Search or enter address" AutomationProperties.AutomationId="BrowserNewTabSearch" />
@@ -5725,8 +5916,8 @@
                                                         ToolTipService.ToolTip="Edit Speed Dial shortcuts"
                                                         AutomationProperties.Name="Edit Speed Dial shortcuts" AutomationProperties.AutomationId="BrowserEditShortcutsBtn" />
                                             </Grid>
-                                            <VariableSizedWrapGrid x:Name="BrowserQuickLinksPanel" Orientation="Horizontal"
-                                                                   ItemWidth="240" ItemHeight="78" />
+                                            <Grid x:Name="BrowserQuickLinksPanel" ColumnSpacing="10" RowSpacing="10" HorizontalAlignment="Stretch"
+                                                  AutomationProperties.Name="Quick Access shortcuts" AutomationProperties.AutomationId="BrowserQuickLinksPanel" />
                                         </StackPanel>
 
                                         <StackPanel x:Name="BrowserRecentHistorySection" Spacing="8" Visibility="Collapsed">
@@ -5738,47 +5929,38 @@
                                                         ToolTipService.ToolTip="Clear recent pages"
                                                         AutomationProperties.Name="Clear recent pages" AutomationProperties.AutomationId="BrowserRecentClearButton" />
                                             </Grid>
-                                            <Border Style="{StaticResource SurfaceCardStyle}" Padding="4">
-                                                <ListView x:Name="BrowserRecentHistoryList" SelectionMode="None" IsItemClickEnabled="True"
-                                                          ItemClick="OnBrowserHistoryItemClick">
-                                                    <ListView.ItemTemplate>
-                                                        <DataTemplate>
-                                                            <Grid Padding="4,6" ColumnSpacing="12">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="*" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <StackPanel Spacing="1">
-                                                                    <TextBlock Text="{Binding Title}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                                                    <TextBlock Text="{Binding Host}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                                                                </StackPanel>
-                                                                <TextBlock Grid.Column="1" Text="{Binding VisitedLabel}" FontSize="12" VerticalAlignment="Center"
-                                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                                <Button Grid.Column="2" Tag="{Binding Id}" Click="OnBrowserRecentRemoveClick"
-                                                                        Padding="6,4" Background="Transparent" BorderThickness="0"
-                                                                        ToolTipService.ToolTip="Remove this recent page"
-                                                                        AutomationProperties.Name="Remove recent page">
-                                                                    <FontIcon Glyph="&#xE711;" FontSize="10" />
-                                                                </Button>
-                                                            </Grid>
-                                                        </DataTemplate>
-                                                    </ListView.ItemTemplate>
-                                                </ListView>
-                                            </Border>
+                                            <Grid x:Name="BrowserRecentHistoryGrid" ColumnSpacing="10" RowSpacing="10" HorizontalAlignment="Stretch"
+                                                  AutomationProperties.Name="Recently visited pages" AutomationProperties.AutomationId="BrowserRecentHistoryGrid" />
                                         </StackPanel>
 
                                         <!-- Discover News Feed (WD-PARITY-NEWSDISCOVER) -->
-                                        <StackPanel x:Name="BrowserDiscoverSection" Spacing="8"
+                                        <StackPanel x:Name="BrowserDiscoverSection" Spacing="10"
                                                     AutomationProperties.Name="Discover news feed" AutomationProperties.AutomationId="BrowserDiscoverSection">
-                                            <Grid>
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
                                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                     <FontIcon Glyph="&#xE774;" FontSize="15" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                                     <TextBlock Text="Discover" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
                                                 </StackPanel>
-                                                <Button x:Name="BrowserDiscoverRefreshBtn" Tag="BrowserDiscoverRefresh" Click="OnCommand"
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" VerticalAlignment="Center">
+                                                    <ToggleButton x:Name="BrowserDiscoverBucketAllBtn" Content="All" Tag="BrowserDiscoverBucket_All" Click="OnCommand" IsChecked="True" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketAllBtn" />
+                                                    <ToggleButton x:Name="BrowserDiscoverBucketTechBtn" Content="Tech &amp; AI" Tag="BrowserDiscoverBucket_Tech" Click="OnCommand" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketTechBtn" />
+                                                    <ToggleButton x:Name="BrowserDiscoverBucketBusinessBtn" Content="Business" Tag="BrowserDiscoverBucket_Business" Click="OnCommand" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketBusinessBtn" />
+                                                    <ToggleButton x:Name="BrowserDiscoverBucketScienceBtn" Content="Science" Tag="BrowserDiscoverBucket_Science" Click="OnCommand" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketScienceBtn" />
+                                                    <ToggleButton x:Name="BrowserDiscoverBucketWorldBtn" Content="World" Tag="BrowserDiscoverBucket_World" Click="OnCommand" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketWorldBtn" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" x:Name="BrowserDiscoverStatusText" Text="Trending stories from cached feeds…"
+                                                           FontSize="11.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="BrowserDiscoverStatusText" />
+                                                <Button Grid.Column="3" x:Name="BrowserDiscoverRefreshBtn" Tag="BrowserDiscoverRefresh" Click="OnCommand"
                                                         Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,4" FontSize="12"
-                                                        HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                        VerticalAlignment="Center"
                                                         ToolTipService.ToolTip="Refresh Discover feeds"
                                                         AutomationProperties.Name="Refresh Discover feeds" AutomationProperties.AutomationId="BrowserDiscoverRefreshBtn">
                                                     <StackPanel Orientation="Horizontal" Spacing="5">
@@ -5787,66 +5969,68 @@
                                                     </StackPanel>
                                                 </Button>
                                             </Grid>
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <ToggleButton x:Name="BrowserDiscoverBucketAllBtn" Content="All" Tag="BrowserDiscoverBucket_All" Click="OnCommand" IsChecked="True" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketAllBtn" />
-                                                <ToggleButton x:Name="BrowserDiscoverBucketTechBtn" Content="Tech &amp; AI" Tag="BrowserDiscoverBucket_Tech" Click="OnCommand" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketTechBtn" />
-                                                <ToggleButton x:Name="BrowserDiscoverBucketBusinessBtn" Content="Business" Tag="BrowserDiscoverBucket_Business" Click="OnCommand" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketBusinessBtn" />
-                                                <ToggleButton x:Name="BrowserDiscoverBucketScienceBtn" Content="Science" Tag="BrowserDiscoverBucket_Science" Click="OnCommand" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketScienceBtn" />
-                                                <ToggleButton x:Name="BrowserDiscoverBucketWorldBtn" Content="World" Tag="BrowserDiscoverBucket_World" Click="OnCommand" Style="{StaticResource MakawRibbonToggleButtonStyle}" Padding="10,4" FontSize="12" AutomationProperties.AutomationId="BrowserDiscoverBucketWorldBtn" />
-                                            </StackPanel>
-                                            <TextBlock x:Name="BrowserDiscoverStatusText" Text="Trending stories from cached feeds…"
-                                                       FontSize="11.5" TextTrimming="CharacterEllipsis"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                       AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="BrowserDiscoverStatusText" />
-                                            <StackPanel x:Name="BrowserDiscoverCardsPanel" Spacing="6"
-                                                        AutomationProperties.Name="Discover articles" AutomationProperties.AutomationId="BrowserDiscoverCardsPanel" />
+                                            <Grid x:Name="BrowserDiscoverCardsPanel" ColumnSpacing="14" RowSpacing="14" HorizontalAlignment="Stretch"
+                                                  AutomationProperties.Name="Discover articles" AutomationProperties.AutomationId="BrowserDiscoverCardsPanel" />
                                         </StackPanel>
                                     </StackPanel>
                                 </ScrollViewer>
 
-                                <!-- Floating Blocked Pop-up Consent Toast -->
-                                <Border Canvas.ZIndex="12" x:Name="BrowserPopupBanner" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top"
-                                        Margin="12,10,12,0" Padding="12,7" CornerRadius="8"
-                                        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                                        AutomationProperties.Name="Pop-up blocked alert" AutomationProperties.AutomationId="BrowserPopupBanner">
-                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <FontIcon Glyph="&#xEA18;" FontSize="14" Foreground="#F59E0B" VerticalAlignment="Center" />
-                                        <TextBlock x:Name="BrowserPopupBannerText" Text="Blocked pop-up window" VerticalAlignment="Center" FontSize="12.5"
-                                                   AutomationProperties.AutomationId="BrowserPopupBannerText" />
-                                        <Button x:Name="BrowserPopupAllowButton" Content="Allow once" Tag="BrowserPopupAllowOnce" Click="OnCommand"
-                                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="9,4" FontSize="12"
-                                                AutomationProperties.AutomationId="BrowserPopupAllowButton" />
-                                        <Button x:Name="BrowserPopupDismissButton" Content="Dismiss" Tag="BrowserPopupDismiss" Click="OnCommand"
-                                                Padding="8,4" FontSize="12" Background="Transparent" BorderThickness="0"
-                                                AutomationProperties.AutomationId="BrowserPopupDismissButton" />
+                                <!-- Dedicated Full-Width Dark Incognito New-Tab Landing (Zero-Leak Isolation) -->
+                                <ScrollViewer Canvas.ZIndex="6" x:Name="BrowserPrivateOverlay" Visibility="Collapsed"
+                                              VerticalScrollBarVisibility="Auto" Padding="28,28" Background="#202124"
+                                              AutomationProperties.Name="Incognito New Tab" AutomationProperties.AutomationId="BrowserPrivateOverlay">
+                                    <StackPanel Spacing="22" HorizontalAlignment="Stretch" VerticalAlignment="Top">
+                                        <StackPanel Spacing="10">
+                                            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
+                                                <Border Width="44" Height="44" CornerRadius="22" Background="#5B21B6">
+                                                    <FontIcon Glyph="&#xE727;" FontSize="22" Foreground="#F5F3FF" />
+                                                </Border>
+                                                <TextBlock Text="You've gone incognito" FontSize="24" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <TextBlock Text="Tabs opened here run inside an isolated WebView2 InPrivate profile. Closing all Incognito tabs wipes cookies, site storage, and cache."
+                                                       TextWrapping="Wrap" TextAlignment="Center" Foreground="#CBD5E1" FontSize="13.5" />
+                                            <TextBox x:Name="BrowserPrivateSearchBox" PlaceholderText="Search Google Incognito or enter an HTTPS address…"
+                                                     CornerRadius="20" Padding="18,10" MaxLength="2048" MaxWidth="960" HorizontalAlignment="Stretch"
+                                                     Background="#2B2C2F" BorderBrush="#7C3AED" Foreground="#F8FAFC"
+                                                     KeyDown="OnBrowserPrivateSearchKeyDown"
+                                                     AutomationProperties.Name="Search Incognito" AutomationProperties.AutomationId="BrowserPrivateSearchBox" />
+                                        </StackPanel>
+                                        <Grid ColumnSpacing="16" HorizontalAlignment="Stretch">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" CornerRadius="10" Padding="18,16" Background="#2B2C2F" BorderBrush="#3C4043" BorderThickness="1">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Text="What Makaw does NOT save in Incognito" FontWeight="SemiBold" FontSize="13.5" Foreground="#A8C7FA" TextWrapping="Wrap" />
+                                                    <TextBlock Text="• Browsing history, omnibox suggestions, and tab session restore slots" FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                                                    <TextBlock Text="• Discover news telemetry or regular bookmark autofill leaks" FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                                                    <TextBlock Text="• Search queries or Command Palette tab listings" FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Grid.Column="1" CornerRadius="10" Padding="18,16" Background="#2B2C2F" BorderBrush="#3C4043" BorderThickness="1">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Text="Active Privacy Protections" FontWeight="SemiBold" FontSize="13.5" Foreground="#34D399" TextWrapping="Wrap" />
+                                                    <TextBlock Text="• Dedicated WebView2 InPrivate profile container" FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                                                    <TextBlock Text="• Content Shield ad, tracker, clickjacking &amp; pop-under blocker active" FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                                                    <TextBlock Text="• Downloads automatically route into isolated Downloads → Vault" FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Grid.Column="2" CornerRadius="10" Padding="18,16" Background="#2B2C2F" BorderBrush="#3C4043" BorderThickness="1">
+                                                <StackPanel Spacing="10">
+                                                    <TextBlock Text="Private Session Controls" FontWeight="SemiBold" FontSize="13.5" Foreground="#E2E8F0" />
+                                                    <Button x:Name="BrowserPrivateCloseAllBtn" Content="Close All Incognito Tabs" Tag="BrowserCloseAllPrivate" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="14,8" HorizontalAlignment="Stretch"
+                                                            AutomationProperties.AutomationId="BrowserPrivateCloseAllBtn" />
+                                                    <Button x:Name="BrowserPrivateVaultBtn" Content="Open Private Vault…" Tag="OpenPrivateVault" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="14,8" HorizontalAlignment="Stretch"
+                                                            AutomationProperties.AutomationId="BrowserPrivateVaultBtn" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
                                     </StackPanel>
-                                </Border>
-
-                                <!-- Floating Find-on-Page Bar -->
-                                <Border Canvas.ZIndex="10" x:Name="BrowserFindBar" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                        Margin="0,10,14,0" Padding="8,6" CornerRadius="8"
-                                        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                                        AutomationProperties.Name="Find on page" AutomationProperties.AutomationId="BrowserFindBar">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <TextBox x:Name="BrowserFindInput" Width="210" PlaceholderText="Find on page…"
-                                                 TextChanged="OnBrowserFindInputChanged" KeyDown="OnBrowserFindKeyDown"
-                                                 AutomationProperties.Name="Find on page text" AutomationProperties.AutomationId="BrowserFindInput" />
-                                        <Button x:Name="BrowserFindPrevButton" Tag="BrowserFindPrev" Click="OnCommand" Padding="8,6"
-                                                ToolTipService.ToolTip="Previous match (Shift+Enter)" AutomationProperties.Name="Previous match">
-                                            <FontIcon Glyph="&#xE70E;" FontSize="12" />
-                                        </Button>
-                                        <Button x:Name="BrowserFindNextButton" Tag="BrowserFindNext" Click="OnCommand" Padding="8,6"
-                                                ToolTipService.ToolTip="Next match (Enter)" AutomationProperties.Name="Next match">
-                                            <FontIcon Glyph="&#xE70D;" FontSize="12" />
-                                        </Button>
-                                        <Button x:Name="BrowserFindCloseButton" Tag="BrowserFindClose" Click="OnCommand" Padding="8,6"
-                                                ToolTipService.ToolTip="Close Find (Esc)" AutomationProperties.Name="Close Find">
-                                            <FontIcon Glyph="&#xE711;" FontSize="12" />
-                                        </Button>
-                                    </StackPanel>
-                                </Border>
+                                </ScrollViewer>
 
                                 <Grid Canvas.ZIndex="0" x:Name="BrowserViewport" AutomationProperties.Name="Web page" />
                             </Grid>
@@ -9300,6 +9484,404 @@
                                 AutomationProperties.AutomationId="AiToolStopBtn" />
                     </Grid>
                 </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- 8. FULL-WORKSPACE CATEGORIZED MAKAW & COMPASS SETTINGS PANEL -->
+        <Grid Grid.Row="1" Grid.RowSpan="2" x:Name="MakawSettingsPanel" Visibility="Collapsed" Canvas.ZIndex="32"
+              Background="{ThemeResource MakawCanvasBrush}"
+              AutomationProperties.Name="Makaw Settings" AutomationProperties.AutomationId="MakawSettingsPanel">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="244" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Category Navigation Rail -->
+            <Border Grid.Column="0" Background="{ThemeResource LayerFillColorAltBrush}"
+                    BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="0,0,1,0" Padding="14,16">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Settings" FontSize="18" FontWeight="SemiBold" Margin="4,0,0,6" />
+                    <TextBox x:Name="SettingsSearchBox" PlaceholderText="Filter settings…" FontSize="12" Margin="0,0,0,8"
+                             TextChanged="OnSettingsSearchChanged" AutomationProperties.AutomationId="SettingsSearchBox" />
+                    <ToggleButton x:Name="SettingsCategoryGeneralBtn" Content="General &amp; Appearance" Tag="General" Click="OnSettingsCategoryClick"
+                                  IsChecked="True" Style="{StaticResource MakawSegmentToggleStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                                  AutomationProperties.AutomationId="SettingsCategoryGeneralBtn" />
+                    <ToggleButton x:Name="SettingsCategoryBrowserBtn" Content="Compass Browser" Tag="Browser" Click="OnSettingsCategoryClick"
+                                  Style="{StaticResource MakawSegmentToggleStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                                  AutomationProperties.AutomationId="SettingsCategoryBrowserBtn" />
+                    <ToggleButton x:Name="SettingsCategoryPrivacyBtn" Content="Shields &amp; Privacy" Tag="Privacy" Click="OnSettingsCategoryClick"
+                                  Style="{StaticResource MakawSegmentToggleStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                                  AutomationProperties.AutomationId="SettingsCategoryPrivacyBtn" />
+                    <ToggleButton x:Name="SettingsCategoryDownloadsBtn" Content="Downloads" Tag="Downloads" Click="OnSettingsCategoryClick"
+                                  Style="{StaticResource MakawSegmentToggleStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                                  AutomationProperties.AutomationId="SettingsCategoryDownloadsBtn" />
+                    <ToggleButton x:Name="SettingsCategoryVaultBtn" Content="Privacy Gate &amp; Vault" Tag="Vault" Click="OnSettingsCategoryClick"
+                                  Style="{StaticResource MakawSegmentToggleStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                                  AutomationProperties.AutomationId="SettingsCategoryVaultBtn" />
+                    <ToggleButton x:Name="SettingsCategoryMediaAiBtn" Content="Media, Audio &amp; AI" Tag="MediaAi" Click="OnSettingsCategoryClick"
+                                  Style="{StaticResource MakawSegmentToggleStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                                  AutomationProperties.AutomationId="SettingsCategoryMediaAiBtn" />
+                    <ToggleButton x:Name="SettingsCategorySystemBtn" Content="Storage, Updates &amp; About" Tag="System" Click="OnSettingsCategoryClick"
+                                  Style="{StaticResource MakawSegmentToggleStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                                  AutomationProperties.AutomationId="SettingsCategorySystemBtn" />
+                </StackPanel>
+            </Border>
+
+            <!-- Right Settings Content Pane -->
+            <Grid Grid.Column="1" Padding="24,18" RowSpacing="14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2">
+                        <TextBlock x:Name="SettingsHeaderTitle" Text="General &amp; Appearance" FontSize="20" FontWeight="SemiBold"
+                                   AutomationProperties.AutomationId="SettingsHeaderTitle" />
+                        <TextBlock Text="Changes save automatically across Makaw Windows Desktop." FontSize="12"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" x:Name="SettingsCloseBtn" Tag="CloseSettingsPanel" Click="OnCommand"
+                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="12,6" VerticalAlignment="Center"
+                            ToolTipService.ToolTip="Close Settings (Esc)" AutomationProperties.AutomationId="SettingsCloseBtn">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE711;" FontSize="11" />
+                            <TextBlock Text="Close" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="18" HorizontalAlignment="Stretch" Padding="0,0,12,24">
+
+                        <!-- 1. General & Appearance -->
+                        <StackPanel x:Name="SettingsCatGeneral" Spacing="14" AutomationProperties.AutomationId="SettingsCatGeneral">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Appearance &amp; Theme" FontSize="13.5" FontWeight="SemiBold" />
+                                        <ComboBox x:Name="SettingsThemeCombo" Header="Appearance Theme" HorizontalAlignment="Stretch" SelectionChanged="OnMakawSettingChanged"
+                                                  AutomationProperties.AutomationId="SettingsThemeCombo">
+                                            <ComboBoxItem Content="System" Tag="System" />
+                                            <ComboBoxItem Content="Dark" Tag="Dark" />
+                                            <ComboBoxItem Content="Light" Tag="Light" />
+                                        </ComboBox>
+                                        <CheckBox x:Name="SettingsBookmarksBarToggle" Content="Always show Bookmarks Bar in Compass Browser"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsBookmarksBarToggle" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Startup &amp; Default Workspace" FontSize="13.5" FontWeight="SemiBold" />
+                                        <ComboBox x:Name="SettingsStartupCombo" Header="On Startup" HorizontalAlignment="Stretch" SelectionChanged="OnMakawSettingChanged"
+                                                  AutomationProperties.AutomationId="SettingsStartupCombo">
+                                            <ComboBoxItem Content="Resume last Compass tabs" Tag="ResumeLast" />
+                                            <ComboBoxItem Content="Open fresh New Tab (don't restore previous tabs)" Tag="StartAtHome" />
+                                        </ComboBox>
+                                        <ComboBox x:Name="SettingsDefaultWorkspaceCombo" Header="Initial Workspace on Launch" HorizontalAlignment="Stretch" SelectionChanged="OnMakawSettingChanged"
+                                                  AutomationProperties.AutomationId="SettingsDefaultWorkspaceCombo">
+                                            <ComboBoxItem Content="Perch (Home)" Tag="Home" />
+                                            <ComboBoxItem Content="Compass (Browser)" Tag="Compass" />
+                                            <ComboBoxItem Content="Folio (Documents)" Tag="Folio" />
+                                            <ComboBoxItem Content="Lounge (Music &amp; Video)" Tag="Lounge" />
+                                            <ComboBoxItem Content="Anvil (Code Studio)" Tag="Anvil" />
+                                            <ComboBoxItem Content="Iris (Gallery)" Tag="Iris" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 2. Compass Browser -->
+                        <StackPanel x:Name="SettingsCatBrowser" Visibility="Collapsed" Spacing="14" AutomationProperties.AutomationId="SettingsCatBrowser">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Search &amp; Rendering" FontSize="13.5" FontWeight="SemiBold" />
+                                        <ComboBox x:Name="BrowserSettingsSearchEngineCombo" Header="Default Search Engine" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="OnMakawSettingChanged" AutomationProperties.AutomationId="BrowserSettingsSearchEngineCombo">
+                                            <ComboBoxItem Content="Google" Tag="Google" />
+                                            <ComboBoxItem Content="DuckDuckGo" Tag="DuckDuckGo" />
+                                            <ComboBoxItem Content="Bing" Tag="Bing" />
+                                            <ComboBoxItem Content="Brave" Tag="Brave" />
+                                            <ComboBoxItem Content="Ecosia" Tag="Ecosia" />
+                                            <ComboBoxItem Content="Custom URL template" Tag="Custom" />
+                                        </ComboBox>
+                                        <TextBox x:Name="BrowserSettingsCustomSearchBox" Header="Custom Search URL (use {q} for query)" HorizontalAlignment="Stretch"
+                                                 PlaceholderText="https://search.example.com/?q={q}" LostFocus="OnMakawSettingLostFocus"
+                                                 AutomationProperties.AutomationId="BrowserSettingsCustomSearchBox" />
+                                        <ComboBox x:Name="BrowserSettingsDefaultZoomCombo" Header="Default Page Zoom" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="OnMakawSettingChanged" AutomationProperties.AutomationId="BrowserSettingsDefaultZoomCombo">
+                                            <ComboBoxItem Content="75%" Tag="75" />
+                                            <ComboBoxItem Content="90%" Tag="90" />
+                                            <ComboBoxItem Content="100%" Tag="100" />
+                                            <ComboBoxItem Content="110%" Tag="110" />
+                                            <ComboBoxItem Content="125%" Tag="125" />
+                                            <ComboBoxItem Content="150%" Tag="150" />
+                                        </ComboBox>
+                                        <ComboBox x:Name="BrowserSettingsUaCombo" Header="Default Site Mode (User Agent)" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="OnMakawSettingChanged" AutomationProperties.AutomationId="BrowserSettingsUaCombo">
+                                            <ComboBoxItem Content="Desktop" Tag="Desktop" />
+                                            <ComboBoxItem Content="Mobile" Tag="Mobile" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="New Tab, Permissions &amp; Library" FontSize="13.5" FontWeight="SemiBold" />
+                                        <ComboBox x:Name="BrowserSettingsPermissionsCombo" Header="Site Permissions (Camera, Mic, Location)" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="OnMakawSettingChanged" AutomationProperties.AutomationId="BrowserSettingsPermissionsCombo">
+                                            <ComboBoxItem Content="Ask before allowing (Recommended)" Tag="Ask" />
+                                            <ComboBoxItem Content="Block automatically" Tag="Block" />
+                                        </ComboBox>
+                                        <CheckBox x:Name="BrowserSettingsDevToolsToggle" Content="Enable Developer Tools (F12 / Inspect)"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="BrowserSettingsDevToolsToggle" />
+                                        <CheckBox x:Name="BrowserSettingsNtpShortcutsToggle" Content="Show Speed Dial shortcuts on New Tab page"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="BrowserSettingsNtpShortcutsToggle" />
+                                        <CheckBox x:Name="BrowserSettingsNtpHistoryToggle" Content="Show Recently Visited on New Tab page"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="BrowserSettingsNtpHistoryToggle" />
+                                        <CheckBox x:Name="BrowserSettingsNtpDiscoverToggle" Content="Show Discover news feed on New Tab page"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="BrowserSettingsNtpDiscoverToggle" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                            <Button Content="Import Bookmarks HTML…" Tag="BrowserImportBookmarks" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}" />
+                                            <Button Content="Export Bookmarks HTML…" Tag="BrowserExportBookmarks" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}" />
+                                        </StackPanel>
+                                        <Button Content="Open Password Manager…" Tag="OpenPasswordManager" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}" HorizontalAlignment="Left" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 3. Shields & Privacy -->
+                        <StackPanel x:Name="SettingsCatPrivacy" Visibility="Collapsed" Spacing="14" AutomationProperties.AutomationId="SettingsCatPrivacy">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="6">
+                                        <CheckBox x:Name="SettingsShieldToggle" Content="Enable Compass Content Shield (Master Switch)"
+                                                  FontWeight="SemiBold" Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsShieldToggle" />
+                                        <TextBlock Text="Granular Shield Protections (Android Parity)" FontSize="12.5" FontWeight="SemiBold" Margin="0,4,0,2" />
+                                        <CheckBox x:Name="SettingsBlockAdsToggle" Content="Ad blocking" Click="OnMakawSettingCheckClick" />
+                                        <CheckBox x:Name="SettingsBlockTrackersToggle" Content="Tracker blocking" Click="OnMakawSettingCheckClick" />
+                                        <CheckBox x:Name="SettingsBlockPopupsToggle" Content="Pop-up &amp; pop-under blocking" Click="OnMakawSettingCheckClick" />
+                                        <CheckBox x:Name="SettingsBlockAnnoyancesToggle" Content="Annoyances &amp; overlay blocking" Click="OnMakawSettingCheckClick" />
+                                        <CheckBox x:Name="SettingsBlockMalwareToggle" Content="Malware &amp; cryptominer blocking" Click="OnMakawSettingCheckClick" />
+                                        <CheckBox x:Name="SettingsBlockClickjackingToggle" Content="Clickjacking &amp; invisible overlay sweep" Click="OnMakawSettingCheckClick" />
+                                        <CheckBox x:Name="SettingsBlockTabnabbingToggle" Content="Tabnabbing protection" Click="OnMakawSettingCheckClick" />
+                                        <CheckBox x:Name="SettingsBlockNotificationsToggle" Content="Block notification prompt spam" Click="OnMakawSettingCheckClick" />
+                                        <CheckBox x:Name="SettingsBlockDriveByToggle" Content="Drive-by executable download guard" Click="OnMakawSettingCheckClick" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Transport &amp; Site Allowlist" FontSize="13.5" FontWeight="SemiBold" />
+                                        <CheckBox x:Name="SettingsHttpsOnlyToggle" Content="HTTPS-Only Mode (automatically upgrade HTTP navigation to HTTPS)"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsHttpsOnlyToggle" />
+                                        <CheckBox x:Name="SettingsDoNotTrackToggle" Content="Enable WebView2 Tracking Prevention &amp; Do Not Track"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsDoNotTrackToggle" />
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="Paused Sites (Shield Allowlist)" FontSize="12.5" FontWeight="SemiBold" />
+                                            <StackPanel x:Name="SettingsPausedHostsPanel" Spacing="4" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                            <Button x:Name="SettingsResetShieldsBtn" Content="Reset Shields to Default" Click="OnResetShieldsClick" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsResetShieldsBtn" />
+                                            <Button x:Name="BrowserSettingsClearDataBtn" Content="Clear Browsing Data…" Tag="BrowserClearBrowsingData" Click="OnCommand"
+                                                    Style="{StaticResource MakawSecondaryButtonStyle}" AutomationProperties.AutomationId="BrowserSettingsClearDataBtn" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 4. Downloads -->
+                        <StackPanel x:Name="SettingsCatDownloads" Visibility="Collapsed" Spacing="14" AutomationProperties.AutomationId="SettingsCatDownloads">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Destination &amp; Prompts" FontSize="13.5" FontWeight="SemiBold" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="BrowserSettingsDownloadDirBox" Header="Default Download Location" HorizontalAlignment="Stretch"
+                                                     LostFocus="OnMakawSettingLostFocus" AutomationProperties.AutomationId="BrowserSettingsDownloadDirBox" />
+                                            <Button Grid.Column="1" x:Name="BrowserSettingsPickDownloadDirBtn" Content="Browse…" Click="OnPickDefaultDownloadDirClick"
+                                                    VerticalAlignment="Bottom" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="BrowserSettingsPickDownloadDirBtn" />
+                                        </Grid>
+                                        <CheckBox x:Name="SettingsAskWhereToSaveToggle" Content="Always ask where to save each file before downloading"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsAskWhereToSaveToggle" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Segmented Engine &amp; Bandwidth" FontSize="13.5" FontWeight="SemiBold" />
+                                        <ComboBox x:Name="SettingsDownloadCapCombo" Header="Download Bandwidth Speed Limit" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="OnMakawSettingChanged" AutomationProperties.AutomationId="SettingsDownloadCapCombo">
+                                            <ComboBoxItem Content="Unlimited" Tag="0" />
+                                            <ComboBoxItem Content="256 KB/s" Tag="256" />
+                                            <ComboBoxItem Content="512 KB/s" Tag="512" />
+                                            <ComboBoxItem Content="1 MB/s" Tag="1024" />
+                                            <ComboBoxItem Content="5 MB/s" Tag="5120" />
+                                        </ComboBox>
+                                        <ComboBox x:Name="SettingsDownloadSegmentsCombo" Header="Default Parallel Download Segments" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="OnMakawSettingChanged" AutomationProperties.AutomationId="SettingsDownloadSegmentsCombo">
+                                            <ComboBoxItem Content="4 segments (Fastest)" Tag="4" />
+                                            <ComboBoxItem Content="2 segments" Tag="2" />
+                                            <ComboBoxItem Content="1 stream" Tag="1" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 5. Privacy Gate & Vault -->
+                        <StackPanel x:Name="SettingsCatVault" Visibility="Collapsed" Spacing="14" AutomationProperties.AutomationId="SettingsCatVault">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Privacy Gate &amp; Auto-Lock" FontSize="13.5" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="SettingsPinStatusText" Text="PIN status: checking…" FontSize="12.5" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <ComboBox x:Name="SettingsGateTimeoutCombo" Header="Privacy Gate Session Timeout" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="OnMakawSettingChanged" AutomationProperties.AutomationId="SettingsGateTimeoutCombo">
+                                            <ComboBoxItem Content="30 seconds" Tag="30" />
+                                            <ComboBoxItem Content="60 seconds" Tag="60" />
+                                            <ComboBoxItem Content="180 seconds" Tag="180" />
+                                            <ComboBoxItem Content="300 seconds" Tag="300" />
+                                        </ComboBox>
+                                        <CheckBox x:Name="SettingsAutoLockToggle" Content="Automatically lock Privacy Gate when Makaw is minimized"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsAutoLockToggle" />
+                                        <CheckBox x:Name="SettingsRequirePinIncognitoToggle" Content="Require Privacy Gate PIN before opening Incognito tabs"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsRequirePinIncognitoToggle" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Vault, PIN &amp; Password Actions" FontSize="13.5" FontWeight="SemiBold" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="SettingsChangePinButton" Content="Set / Change PIN…" Click="OnSettingsChangePinClick" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsChangePinButton" />
+                                            <Button x:Name="SettingsRemovePinBtn" Content="Remove PIN" Click="OnSettingsRemovePinClick" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsRemovePinBtn" />
+                                            <Button x:Name="SettingsLockNowButton" Content="Lock Gate Now" Click="OnSettingsLockNowClick" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsLockNowButton" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="SettingsOpenVaultButton" Content="Open Private Vault…" Tag="OpenPrivateVault" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsOpenVaultButton" />
+                                            <Button x:Name="SettingsOpenPasswordsButton" Content="Open Password Manager…" Tag="OpenPasswordManager" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsOpenPasswordsButton" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 6. Media, Audio & AI -->
+                        <StackPanel x:Name="SettingsCatMediaAi" Visibility="Collapsed" Spacing="14" AutomationProperties.AutomationId="SettingsCatMediaAi">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="10">
+                                        <TextBlock Text="Echo Lyrics &amp; Cinema Library" FontSize="13.5" FontWeight="SemiBold" />
+                                        <CheckBox x:Name="SettingsAutoLyricsToggle" Content="Auto-fetch synced lyrics when playing tracks in Echo"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsAutoLyricsToggle" />
+                                        <CheckBox x:Name="SettingsSaveLrcToggle" Content="Save downloaded .lrc lyrics alongside audio / MakawLyrics"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsSaveLrcToggle" />
+                                        <CheckBox x:Name="SettingsHideVaultCinemaToggle" Content="Hide Private Vault folder inside Cinema Video Library"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsHideVaultCinemaToggle" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="10">
+                                        <TextBlock Text="Quick Launchers (AI &amp; Hardware DSP)" FontSize="13.5" FontWeight="SemiBold" />
+                                        <Button Content="Manage AI Providers &amp; Auto-Switch…" Tag="AiToolProviders" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                                        <Button Content="Echo 5-Band Hardware EQ…" Tag="MusicEqualizer" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                                        <Button Content="Cinema Playback Settings…" Tag="VideoSettings" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 7. Storage, Updates & About -->
+                        <StackPanel x:Name="SettingsCatSystem" Visibility="Collapsed" Spacing="14" AutomationProperties.AutomationId="SettingsCatSystem">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="10">
+                                        <TextBlock Text="Local Profile &amp; Cache Footprint" FontWeight="SemiBold" FontSize="13.5" />
+                                        <TextBlock x:Name="SettingsStorageSummaryText" Text="Calculating storage…" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="SettingsStorageSummaryText" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                            <Button x:Name="SettingsClearCacheBtn" Content="Clear WebView2 Cache" Click="OnSettingsClearCacheClick" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsClearCacheBtn" />
+                                            <Button x:Name="SettingsOpenProfileBtn" Content="Open Profile Folder" Click="OnSettingsOpenProfileClick" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsOpenProfileBtn" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="SettingsAboutDiagnosticsText" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="SettingsAboutDiagnosticsText" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" CornerRadius="10" Padding="18,16" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Updates &amp; Settings Portability" FontWeight="SemiBold" FontSize="13.5" />
+                                        <ComboBox x:Name="SettingsChannelCombo" Header="Windows Release Update Channel" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="OnMakawSettingChanged" AutomationProperties.AutomationId="SettingsChannelCombo">
+                                            <ComboBoxItem Content="Stable" Tag="Stable" />
+                                            <ComboBoxItem Content="Beta (include prereleases)" Tag="Beta" />
+                                        </ComboBox>
+                                        <CheckBox x:Name="SettingsAutoCheckUpdatesToggle" Content="Check for updates in the background"
+                                                  Click="OnMakawSettingCheckClick" AutomationProperties.AutomationId="SettingsAutoCheckUpdatesToggle" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="Check for Updates Now…" Tag="CheckUpdates" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}" />
+                                            <Button Content="Keyboard Shortcuts…" Tag="HelpShortcuts" Click="OnCommand" Style="{StaticResource MakawSecondaryButtonStyle}" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="SettingsExportJsonBtn" Content="Export Settings JSON…" Click="OnSettingsExportJsonClick" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsExportJsonBtn" />
+                                            <Button x:Name="SettingsImportJsonBtn" Content="Import Settings JSON…" Click="OnSettingsImportJsonClick" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsImportJsonBtn" />
+                                            <Button x:Name="SettingsResetDefaultsBtn" Content="Reset All Settings…" Click="OnSettingsResetDefaultsClick" Style="{StaticResource MakawSecondaryButtonStyle}"
+                                                    AutomationProperties.AutomationId="SettingsResetDefaultsBtn" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
         </Grid>
 

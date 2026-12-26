@@ -513,7 +513,18 @@ public sealed partial class MainWindow
         AddCmd("\uE8A1", "Anvil Shell Text / Interactive View", "Switch between the xterm.js terminal and plain transcript", "", "TerminalTextToggle");
         AddCmd("\uE7A7", "Reset Pane Sizes", "Restore default sidebar and inspector widths", "", "ResetPanes");
         AddCmd("\uE765", "Keyboard Shortcuts", "View all Makaw keyboard shortcuts", "F1", "HelpShortcuts");
-        AddCmd("\uE713", "Makaw Settings", "Theme, Shield, Privacy Gate timeout, AI endpoint & updates", "Ctrl+,", "OpenSettings");
+        AddCmd("\uE713", "Makaw Settings", "Appearance, Startup, Shields, Downloads, Vault, Media & Updates", "Ctrl+,", "OpenSettings");
+        AddCmd("\uE774", "Compass: Browser Settings…", "Search engine, Content Shield, zoom, permissions & Clear Browsing Data", "", "OpenBrowserSettings");
+        AddCmd("\uE82D", "Compass: Reader Mode", "Extract clean article reading view from active web page", "", "BrowserReaderMode");
+        AddCmd("\uE8C1", "Compass: Translate Page", "Open active page in Google Translate", "", "BrowserTranslatePage");
+        AddCmd("\uE8EA", "Compass: Toggle Desktop / Mobile Site", "Switch user-agent between Desktop and Mobile", "", "BrowserToggleMobileUa");
+        AddCmd("\uE749", "Compass: Print / Export PDF…", "Open print dialog or save page as PDF", "", "BrowserPrintPdf");
+        AddCmd("\uEB9F", "Compass: Capture Page Screenshot…", "Save visible page screenshot as PNG", "", "BrowserCaptureScreenshot");
+        AddCmd("\uEC7A", "Compass: Developer Tools (F12)", "Inspect DOM, Network & Console in WebView2 DevTools", "F12", "BrowserDevTools");
+        AddCmd("\uE74D", "Compass: Clear Browsing Data…", "Clear WebView2 cache, cookies, history or downloads by time range", "", "BrowserClearBrowsingData");
+        AddCmd("\uE727", "Compass: Close All Incognito Tabs", "Close all Private tabs and wipe InPrivate cookies & cache", "", "BrowserCloseAllPrivate");
+        AddCmd("\uE792", "Compass: Export Bookmarks (HTML)…", "Export saved bookmarks as standard Netscape HTML", "", "BrowserExportBookmarks");
+        AddCmd("\uE8E5", "Compass: Import Bookmarks (HTML)…", "Import bookmarks from Chrome/Edge/Firefox HTML", "", "BrowserImportBookmarks");
         AddCmd("\uE72E", "Private Vault", "DPAPI-protected hidden storage guarded by Privacy Gate", "", "OpenPrivateVault");
         AddCmd("\uE8D7", "Password Manager & Autofill", "DPAPI saved logins, same-site autofill & CSV/HTML import", "", "OpenPasswordManager");
         AddCmd("\uE72E", "Lock Privacy Gate Now", "Immediately clear unlocked session and re-lock Vault", "", "LockPrivacyGate");
@@ -545,6 +556,7 @@ public sealed partial class MainWindow
         for (var i = 0; i < _tabs.Count; i++)
         {
             var tab = _tabs[i];
+            if (tab.IsPrivate) continue;
             var title = string.IsNullOrWhiteSpace(tab.Header.Text) ? "New Tab" : tab.Header.Text;
             var host = tab.CommittedDestination ?? "Blank tab";
             items.Add(new PaletteItem("\uE774", $"Tab: {title}", $"Switch to tab · {host}", "", () =>
@@ -771,6 +783,19 @@ public sealed partial class MainWindow
                 args.Handled = true;
                 return;
             }
+
+            if (_unified && MakawSettingsPanel is not null && MakawSettingsPanel.Visibility == Visibility.Visible && !IsFocusInTextInput())
+            {
+                MakawSettingsPanel.Visibility = Visibility.Collapsed;
+                args.Handled = true;
+                return;
+            }
+        }
+
+        if (args.Key == VirtualKey.F12 && !_paletteOpen && _unified && InBrowser &&
+            !KeyIsDown(VirtualKey.Control) && !KeyIsDown(VirtualKey.Shift) && !KeyIsDown(VirtualKey.Menu))
+        {
+            if (Execute("BrowserDevTools")) { args.Handled = true; return; }
         }
 
         if ((args.Key == VirtualKey.Left || args.Key == VirtualKey.Right) && !_paletteOpen && _unified &&

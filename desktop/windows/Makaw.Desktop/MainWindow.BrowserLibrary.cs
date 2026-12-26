@@ -21,6 +21,8 @@ public sealed partial class MainWindow
     private bool _bookmarksBarVisible = true;
     private bool _browserFindVisible;
     private bool _browserLibraryMutated;
+    private int _lastBrowserShortcutCols;
+    private int _lastBrowserDiscoverCols;
 
     private static readonly (string Title, string Url, string Badge, string ColorHex)[] DefaultQuickLinks =
     [
@@ -72,14 +74,34 @@ public sealed partial class MainWindow
             () => _unified && InBrowser && _browserFindVisible);
         Add("BrowserClearHistory", ClearBrowserHistory,
             () => _unified && InBrowser && _browserHistory.Count > 0);
+        Add("BrowserSiteInfo", () => _ = ShowSiteInfoFlyoutAsync(),
+            () => _unified && InBrowser);
+        Add("BrowserReaderMode", () => _ = ToggleBrowserReaderModeAsync(),
+            () => _unified && InBrowser && ActiveTab?.Engine?.State == BrowserLoadState.Ready);
+        Add("BrowserTranslatePage", TranslateCurrentBrowserPage,
+            () => _unified && InBrowser && ActiveTab?.Engine?.Address is not null);
+        Add("BrowserToggleMobileUa", ToggleMobileUserAgent,
+            () => _unified && InBrowser);
+        Add("BrowserPrintPdf", () => _ = PrintOrExportPagePdfAsync(),
+            () => _unified && InBrowser && ActiveTab?.Engine?.State == BrowserLoadState.Ready);
+        Add("BrowserCaptureScreenshot", () => _ = CaptureBrowserScreenshotAsync(),
+            () => _unified && InBrowser && ActiveTab?.Engine?.State == BrowserLoadState.Ready);
+        Add("BrowserDevTools", () => ActiveTab?.Engine?.OpenDevTools(),
+            () => _unified && InBrowser && ActiveTab?.Engine?.State == BrowserLoadState.Ready);
+        Add("BrowserClearBrowsingData", () => _ = ShowClearBrowsingDataDialogAsync(),
+            () => _unified && !_closing && !_modalDialogOpen);
+        Add("BrowserExportBookmarks", () => _ = ExportBookmarksHtmlAsync(),
+            () => _unified && _browserBookmarks.Count > 0 && !_modalDialogOpen);
+        Add("BrowserImportBookmarks", () => _ = ImportBookmarksHtmlFromLibraryAsync(),
+            () => _unified && !_closing && !_modalDialogOpen);
 
         return
         [
             BrowserBookmarkButton, BrowserBookmarksButton,
-            BrowserHistoryButton,
+            BrowserHistoryButton, BrowserSiteInfoButton,
             BrowserFindButton, BrowserFindPrevButton, BrowserFindNextButton, BrowserFindCloseButton,
             BrowserDrawerCloseButton, DrawerDownloadsTab, DrawerBookmarksTab, DrawerHistoryTab, BrowserClearHistoryButton,
-            BrowserRecentClearButton
+            BrowserRecentClearButton, BrowserExportBookmarksBtn, BrowserImportBookmarksBtn
         ];
     }
 
@@ -144,6 +166,11 @@ public sealed partial class MainWindow
         BrowserShieldLabel.Text = !BrowserContentShield.Enabled
             ? "Shield Off"
             : sitePaused ? "Shield · Paused" : blocked > 0 ? $"Shield · {blocked}" : "Shield";
+        if (BrowserShieldBadge is not null)
+        {
+            BrowserShieldBadge.Visibility = BrowserContentShield.Enabled && !sitePaused && blocked > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BrowserShieldBadge.Text = blocked > 99 ? "99+" : blocked.ToString();
+        }
         ToolTipService.SetToolTip(BrowserShieldButton, !BrowserContentShield.Enabled
             ? "Content Shield paused (click to resume)"
             : sitePaused
@@ -155,20 +182,28 @@ public sealed partial class MainWindow
 
     private void ToggleCurrentPageBookmark()
     {
-        if (!_unified || _browserLibrary is null || ActiveTab?.Engine?.Address is not { } uri) return;
+        if (!_unified || _browserLibrary is null || ActiveTab is not { Engine: { Address: { } uri } eng } tab) return;
         _browserLibraryMutated = true;
-        var title = ActiveTab.Engine.Title;
+        var isPriv = tab.IsPrivate;
+        var title = eng.Title;
         var added = _browserLibrary.ToggleBookmark(uri.AbsoluteUri, title);
         _browserBookmarks = _browserLibrary.ReadBookmarks();
         RefreshBookmarksBar();
         RefreshBookmarksDrawer();
         UpdateBrowserSurface();
-        BrowserStatus.Text = added ? $"Bookmarked “{title}”" : $"Removed bookmark “{title}”";
+        var note = added
+            ? (isPriv ? $"Bookmarked “{title}” (saved to Bookmarks)" : $"Bookmarked “{title}”")
+            : $"Removed bookmark “{title}”";
+        BrowserStatus.Text = note;
+        if (isPriv && added) ShowMakawToast("Bookmark saved to regular Bookmarks");
     }
 
     private void ToggleBookmarksBar()
     {
+        EnsureAppSettingsLoaded();
         _bookmarksBarVisible = !_bookmarksBarVisible;
+        _appSettings.ShowBookmarksBar = _bookmarksBarVisible;
+        MakawSettingsStore.Save(_profilePath, _appSettings);
         RefreshBookmarksBar();
     }
 
@@ -176,7 +211,8 @@ public sealed partial class MainWindow
     {
         if (!_unified) return;
         BrowserBookmarksBarItems.Children.Clear();
-        var visible = InBrowser && _bookmarksBarVisible && _browserBookmarks.Count > 0;
+        var isPriv = ActiveTab?.IsPrivate == true;
+        var visible = InBrowser && _bookmarksBarVisible && !isPriv && _browserBookmarks.Count > 0;
         BrowserBookmarksBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;
 
@@ -292,47 +328,171 @@ public sealed partial class MainWindow
         BrowserStatus.Text = "Browser history cleared.";
     }
 
+    private int ComputeBrowserShortcutColumns()
+    {
+        var w = BrowserOverlay?.ActualWidth > 0 ? BrowserOverlay.ActualWidth : 1280;
+        return w >= 1320 ? 6 : w >= 1040 ? 5 : w >= 780 ? 4 : w >= 520 ? 3 : 2;
+    }
+
+    private int ComputeBrowserDiscoverColumns()
+    {
+        var w = BrowserOverlay?.ActualWidth > 0 ? BrowserOverlay.ActualWidth : 1280;
+        return w >= 1320 ? 4 : w >= 940 ? 3 : w >= 620 ? 2 : 1;
+    }
+
+    private void OnBrowserOverlaySizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (!_unified || _closing || !_initialized || ActiveTab?.IsPrivate == true) return;
+        var sCols = ComputeBrowserShortcutColumns();
+        var dCols = ComputeBrowserDiscoverColumns();
+        if (sCols != _lastBrowserShortcutCols) RefreshBrowserNewTab();
+        else if (dCols != _lastBrowserDiscoverCols) RenderNewsDiscoverCards();
+    }
+
     private void RefreshBrowserNewTab()
     {
         if (!_unified) return;
-        BrowserQuickLinksPanel.Children.Clear();
-
-        // Editable Speed Dial (Android parity): persisted shortcuts seeded
-        // from the defaults, with bookmarks merged in by URL.
-        EnsureBrowserShortcutsLoaded();
-        MergeBookmarksIntoShortcuts();
-        var shortcutColors = new[] { "#3B82F6", "#6366F1", "#0EA5E9", "#64748B", "#EF4444", "#F59E0B", "#10B981", "#EC4899" };
-        var shown = 0;
-        foreach (var (title, url) in _browserShortcuts)
+        if (ActiveTab?.IsPrivate == true)
         {
-            if (shown >= 11) break;
-            // Keep the original default badges/colors for the seeded tiles.
-            var badge = string.IsNullOrWhiteSpace(title) ? "★" : title[..1].ToUpperInvariant();
-            var colorHex = shortcutColors[shown % shortcutColors.Length];
-            foreach (var d in DefaultQuickLinks)
-            {
-                if (string.Equals(d.Url, url, StringComparison.OrdinalIgnoreCase))
-                {
-                    badge = d.Badge;
-                    colorHex = d.ColorHex;
-                    break;
-                }
-            }
-            var host = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.IdnHost : url;
-            BrowserQuickLinksPanel.Children.Add(CreateQuickLinkButton(string.IsNullOrWhiteSpace(title) ? host : title, host, url, badge, colorHex));
-            shown++;
+            BrowserQuickLinksPanel.Children.Clear();
+            BrowserQuickLinksPanel.ColumnDefinitions.Clear();
+            BrowserQuickLinksPanel.RowDefinitions.Clear();
+            BrowserRecentHistorySection.Visibility = Visibility.Collapsed;
+            BrowserRecentHistoryGrid.Children.Clear();
+            return;
         }
-        var editTile = CreateQuickLinkButton("Edit", "Shortcuts", "", "Edit", "#64748B", "\uE70F");
-        AutomationProperties.SetAutomationId(editTile, "BrowserEditShortcutsTile");
-        editTile.Click += (_, _) => _ = ShowEditBrowserShortcutsDialogAsync();
-        BrowserQuickLinksPanel.Children.Add(editTile);
+        EnsureAppSettingsLoaded();
+        BrowserQuickLinksPanel.Children.Clear();
+        BrowserQuickLinksPanel.ColumnDefinitions.Clear();
+        BrowserQuickLinksPanel.RowDefinitions.Clear();
 
-        var recent = _browserHistory.Take(4).ToArray();
+        if (_appSettings.ShowNewTabShortcuts)
+        {
+            EnsureBrowserShortcutsLoaded();
+            MergeBookmarksIntoShortcuts();
+            var shortcutColors = new[] { "#3B82F6", "#6366F1", "#0EA5E9", "#64748B", "#EF4444", "#F59E0B", "#10B981", "#EC4899" };
+            var tiles = new List<Button>();
+            var shown = 0;
+            foreach (var (title, url) in _browserShortcuts)
+            {
+                if (shown >= 12) break;
+                var badge = string.IsNullOrWhiteSpace(title) ? "★" : title[..1].ToUpperInvariant();
+                var colorHex = shortcutColors[shown % shortcutColors.Length];
+                foreach (var d in DefaultQuickLinks)
+                {
+                    if (string.Equals(d.Url, url, StringComparison.OrdinalIgnoreCase))
+                    {
+                        badge = d.Badge;
+                        colorHex = d.ColorHex;
+                        break;
+                    }
+                }
+                var host = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.IdnHost : url;
+                tiles.Add(CreateQuickLinkButton(string.IsNullOrWhiteSpace(title) ? host : title, host, url, badge, colorHex));
+                shown++;
+            }
+
+            _lastBrowserShortcutCols = ComputeBrowserShortcutColumns();
+            var cols = _lastBrowserShortcutCols;
+            for (var c = 0; c < cols; c++)
+                BrowserQuickLinksPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var rows = Math.Max(1, (int)Math.Ceiling(tiles.Count / (double)cols));
+            for (var r = 0; r < rows; r++)
+                BrowserQuickLinksPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (var i = 0; i < tiles.Count; i++)
+            {
+                var tile = tiles[i];
+                Grid.SetRow(tile, i / cols);
+                Grid.SetColumn(tile, i % cols);
+                BrowserQuickLinksPanel.Children.Add(tile);
+            }
+        }
+
+        var recent = _appSettings.ShowNewTabRecentHistory ? _browserHistory.Take(4).ToArray() : [];
         BrowserRecentHistorySection.Visibility = recent.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        BrowserRecentHistoryList.ItemsSource = recent;
+        BrowserRecentHistoryGrid.Children.Clear();
+        BrowserRecentHistoryGrid.ColumnDefinitions.Clear();
+        BrowserRecentHistoryGrid.RowDefinitions.Clear();
+        if (recent.Length > 0)
+        {
+            var rCols = (BrowserOverlay?.ActualWidth ?? 1280) >= 1100 ? Math.Min(4, recent.Length) : Math.Min(2, recent.Length);
+            for (var c = 0; c < rCols; c++)
+                BrowserRecentHistoryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var rRows = Math.Max(1, (int)Math.Ceiling(recent.Length / (double)rCols));
+            for (var r = 0; r < rRows; r++)
+                BrowserRecentHistoryGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (var i = 0; i < recent.Length; i++)
+            {
+                var entry = recent[i];
+                var card = CreateRecentHistoryTile(entry);
+                Grid.SetRow(card, i / rCols);
+                Grid.SetColumn(card, i % rCols);
+                BrowserRecentHistoryGrid.Children.Add(card);
+            }
+        }
 
-        // Discover feed: cache-first render + background revalidation.
-        KickoffNewsDiscoverRefresh();
+        BrowserDiscoverSection.Visibility = _appSettings.ShowNewTabDiscover ? Visibility.Visible : Visibility.Collapsed;
+        if (_appSettings.ShowNewTabDiscover) KickoffNewsDiscoverRefresh();
+    }
+
+    private Border CreateRecentHistoryTile(BrowserHistoryItem entry)
+    {
+        var openBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(10, 8, 10, 8),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+        };
+        var labels = new StackPanel { Spacing = 2 };
+        labels.Children.Add(new TextBlock
+        {
+            Text = entry.Title,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["BodyStrongTextBlockStyle"],
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        labels.Children.Add(new TextBlock
+        {
+            Text = $"{entry.Host} · {entry.VisitedLabel}",
+            FontSize = 11,
+            Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextFillColorSecondaryBrush"],
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        openBtn.Content = labels;
+        openBtn.Click += (_, _) => OpenUrlInActiveTab(entry.Url);
+
+        var removeBtn = new Button
+        {
+            Tag = entry.Id,
+            Padding = new Thickness(6),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 10 },
+        };
+        ToolTipService.SetToolTip(removeBtn, "Remove this recent page");
+        AutomationProperties.SetName(removeBtn, "Remove recent page");
+        removeBtn.Click += OnBrowserRecentRemoveClick;
+
+        var layout = new Grid { ColumnSpacing = 4 };
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.Children.Add(openBtn);
+        layout.Children.Add(removeBtn);
+        Grid.SetColumn(removeBtn, 1);
+
+        var border = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["MakawCardBrush"],
+            BorderBrush = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["MakawBorderBrush"],
+            BorderThickness = new Thickness(1),
+            Child = layout,
+        };
+        ToolTipService.SetToolTip(border, $"{entry.Title}\n{entry.Url}");
+        return border;
     }
 
     private Button CreateQuickLinkButton(string title, string subtitle, string url, string badgeText, string colorHex, string? glyph = null)
@@ -393,9 +553,10 @@ public sealed partial class MainWindow
         var btn = new Button
         {
             Content = row,
-            Width = 216,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            MinHeight = 64,
             Padding = new Thickness(12, 10, 12, 10),
-            Margin = new Thickness(0, 0, 8, 8),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             CornerRadius = new CornerRadius(10)
         };
@@ -481,6 +642,7 @@ public sealed partial class MainWindow
         if (!_browserFindVisible) return;
         _browserFindVisible = false;
         BrowserFindBar.Visibility = Visibility.Collapsed;
+        if (BrowserFindCountText is not null) BrowserFindCountText.Text = "";
         _ = ActiveTab?.Engine?.ClearFindSelectionAsync();
         RefreshCommands();
     }
@@ -490,11 +652,271 @@ public sealed partial class MainWindow
         var query = BrowserFindInput.Text;
         if (ActiveTab?.Engine is { } engine && !string.IsNullOrEmpty(query))
         {
-            await engine.FindInPageAsync(query, backwards);
+            var (current, total) = await engine.FindInPageAsync(query, backwards);
+            if (BrowserFindCountText is not null)
+                BrowserFindCountText.Text = total == 0 ? "0 / 0" : $"{current} / {total}";
         }
     }
 
-    private void OnBrowserFindInputChanged(object sender, TextChangedEventArgs args) => RefreshCommands();
+    private void OnBrowserFindInputChanged(object sender, TextChangedEventArgs args)
+    {
+        if (string.IsNullOrEmpty(BrowserFindInput.Text))
+        {
+            if (BrowserFindCountText is not null) BrowserFindCountText.Text = "";
+            _ = ActiveTab?.Engine?.ClearFindSelectionAsync();
+        }
+        RefreshCommands();
+    }
+
+    private Task ShowSiteInfoFlyoutAsync()
+    {
+        if (ActiveTab?.Engine is not { } eng)
+        {
+            ShowMakawToast("Compass · New Tab");
+            return Task.CompletedTask;
+        }
+        var uri = eng.Address;
+        var host = uri?.IdnHost ?? "New Tab";
+        var https = uri is not null && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        var blocked = eng.BlockedCount + eng.BlockedPopupCount + eng.BlockedDialogsCount;
+        var paused = uri is not null && BrowserContentShield.IsSitePaused(host);
+
+        var stack = new StackPanel { Spacing = 8, MinWidth = 260, Padding = new Thickness(4) };
+        stack.Children.Add(new TextBlock
+        {
+            Text = uri is null ? "Compass New Tab" : https ? $"Connection is secure ({host})" : $"Connection not encrypted ({host})",
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = ActiveTab.IsPrivate
+                ? $"Incognito isolated · Shield blocked {blocked} item(s)"
+                : $"Content Shield blocked {blocked} item(s) on this page",
+            FontSize = 12,
+            Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextFillColorSecondaryBrush"],
+        });
+
+        Flyout? flyout = null;
+        if (uri is not null)
+        {
+            var shieldSwitch = new ToggleSwitch
+            {
+                Header = $"Makaw Shield on {host}",
+                IsOn = BrowserContentShield.Enabled && !paused,
+            };
+            AutomationProperties.SetAutomationId(shieldSwitch, "SiteInfoShieldSwitch");
+            shieldSwitch.Toggled += (_, _) =>
+            {
+                ToggleCurrentSiteShieldPause();
+                flyout?.Hide();
+            };
+            stack.Children.Add(shieldSwitch);
+
+            var copyBtn = new Button { Content = "Copy Page Link", HorizontalAlignment = HorizontalAlignment.Stretch };
+            copyBtn.Click += (_, _) =>
+            {
+                var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                pkg.SetText(uri.AbsoluteUri);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+                ShowMakawToast("Copied page URL");
+                flyout?.Hide();
+            };
+            stack.Children.Add(copyBtn);
+        }
+
+        var settingsBtn = new Button { Content = "Browser & Shield Settings…", HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetAutomationId(settingsBtn, "SiteInfoBrowserSettingsBtn");
+        settingsBtn.Click += (_, _) =>
+        {
+            flyout?.Hide();
+            Execute("OpenBrowserSettings");
+        };
+        stack.Children.Add(settingsBtn);
+
+        flyout = new Flyout { Content = stack };
+        flyout.ShowAt(BrowserSiteInfoButton);
+        return Task.CompletedTask;
+    }
+
+    private async Task ToggleBrowserReaderModeAsync()
+    {
+        if (ActiveTab?.Engine is not { } eng) return;
+        var dark = Root.ActualTheme == ElementTheme.Dark;
+        if (!await eng.EnterReaderModeAsync(dark))
+            ShowMakawToast("Could not extract article text for Reader Mode on this page.");
+    }
+
+    private void TranslateCurrentBrowserPage()
+    {
+        if (ActiveTab?.Engine?.Address is not { } uri) return;
+        var translated = $"https://translate.google.com/translate?sl=auto&tl=en&u={Uri.EscapeDataString(uri.AbsoluteUri)}";
+        OpenUrlInActiveTab(translated);
+    }
+
+    private void ToggleMobileUserAgent()
+    {
+        EnsureAppSettingsLoaded();
+        var nextMobile = !string.Equals(_appSettings.DesktopSiteMode, "Mobile", StringComparison.OrdinalIgnoreCase);
+        _appSettings.DesktopSiteMode = nextMobile ? "Mobile" : "Desktop";
+        MakawSettingsStore.Save(_profilePath, _appSettings);
+        ActiveTab?.Engine?.SetMobileUserAgent(nextMobile);
+        UpdateBrowserSurface();
+        ShowMakawToast(nextMobile ? "Switched to Mobile site" : "Switched to Desktop site");
+    }
+
+    private async Task PrintOrExportPagePdfAsync()
+    {
+        if (ActiveTab?.Engine is not { } eng || _modalDialogOpen || _closing || Root.XamlRoot is not { } root) return;
+        var dlg = new ContentDialog
+        {
+            XamlRoot = root,
+            RequestedTheme = Root.ActualTheme,
+            Title = "Print or Save Page as PDF",
+            Content = "Open the system Print dialog, or export this web page directly as a PDF document.",
+            PrimaryButtonText = "Save PDF…",
+            SecondaryButtonText = "Print Dialog…",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        ContentDialogResult res;
+        _modalDialogOpen = true;
+        try { res = await dlg.ShowAsync(); }
+        finally { _modalDialogOpen = false; }
+
+        if (res == ContentDialogResult.Secondary)
+        {
+            eng.ShowPrintUi();
+        }
+        else if (res == ContentDialogResult.Primary)
+        {
+            var outPath = await DocumentPicker.PickSaveFileAsync(
+                AppWindow.Id,
+                $"page-{DateTime.Now:yyyyMMdd-HHmmss}.pdf",
+                "PDF Document",
+                ".pdf",
+                _lifetime.Token);
+            if (!string.IsNullOrEmpty(outPath) && await eng.PrintToPdfAsync(outPath))
+                ShowMakawToast($"Saved PDF: {Path.GetFileName(outPath)}");
+        }
+    }
+
+    private async Task CaptureBrowserScreenshotAsync()
+    {
+        if (ActiveTab?.Engine is not { } eng || _modalDialogOpen || _closing) return;
+        var outPath = await DocumentPicker.PickSaveFileAsync(
+            AppWindow.Id,
+            $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png",
+            "PNG Image",
+            ".png",
+            _lifetime.Token);
+        if (!string.IsNullOrEmpty(outPath) && await eng.CaptureScreenshotAsync(outPath))
+            ShowMakawToast($"Saved screenshot: {Path.GetFileName(outPath)}");
+    }
+
+    private async Task ShowClearBrowsingDataDialogAsync()
+    {
+        if (_modalDialogOpen || _closing || Root.XamlRoot is not { } root) return;
+        var rangeCombo = new ComboBox
+        {
+            Header = "Time Range",
+            ItemsSource = new[] { "Last hour", "Last 24 hours", "Last 7 days", "All time" },
+            SelectedIndex = 3,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationProperties.SetAutomationId(rangeCombo, "ClearDataRangeCombo");
+
+        var histChk = new CheckBox { Content = "Browsing history", IsChecked = true };
+        var cookiesChk = new CheckBox { Content = "Cookies and site data", IsChecked = true };
+        var cacheChk = new CheckBox { Content = "Cached images and files", IsChecked = true };
+        var dlChk = new CheckBox { Content = "Download history (keeps saved files on disk)", IsChecked = false };
+
+        var dlg = new ContentDialog
+        {
+            XamlRoot = root,
+            RequestedTheme = Root.ActualTheme,
+            Title = "Clear Browsing Data",
+            Content = new StackPanel { Spacing = 8, MinWidth = 380, Children = { rangeCombo, histChk, cookiesChk, cacheChk, dlChk } },
+            PrimaryButtonText = "Clear Data",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        AutomationProperties.SetAutomationId(dlg, "ClearBrowsingDataDialog");
+
+        ContentDialogResult res;
+        _modalDialogOpen = true;
+        try { res = await dlg.ShowAsync(); }
+        finally { _modalDialogOpen = false; }
+        if (res != ContentDialogResult.Primary) return;
+
+        DateTimeOffset? since = rangeCombo.SelectedIndex switch
+        {
+            0 => DateTimeOffset.UtcNow.AddHours(-1),
+            1 => DateTimeOffset.UtcNow.AddHours(-24),
+            2 => DateTimeOffset.UtcNow.AddDays(-7),
+            _ => null,
+        };
+
+        if (histChk.IsChecked == true && _browserLibrary is not null)
+        {
+            _browserLibraryMutated = true;
+            _browserLibrary.ClearHistorySince(since);
+            _browserHistory = _browserLibrary.ReadHistory();
+            if (_browserDrawer == BrowserDrawerMode.History) RefreshHistoryDrawer();
+            RefreshBrowserNewTab();
+        }
+
+        Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds kinds = 0;
+        if (histChk.IsChecked == true) kinds |= Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.BrowsingHistory;
+        if (cookiesChk.IsChecked == true) kinds |= Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.Cookies | Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.AllDomStorage;
+        if (cacheChk.IsChecked == true) kinds |= Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.DiskCache;
+        if (kinds != 0)
+        {
+            var regularEng = _tabs.Select(t => t.Engine).FirstOrDefault(e => e is not null && !e.IsPrivate);
+            if (regularEng is not null) await regularEng.ClearProfileDataAsync(kinds, since);
+        }
+
+        if (dlChk.IsChecked == true) ClearCompletedDownloadsHistory();
+        ShowMakawToast("Selected browsing data cleared");
+    }
+
+    private async Task ExportBookmarksHtmlAsync()
+    {
+        if (_browserBookmarks.Count == 0 || _modalDialogOpen || _closing) return;
+        var path = await DocumentPicker.PickSaveFileAsync(
+            AppWindow.Id,
+            $"makaw-bookmarks-{DateTime.Now:yyyyMMdd}.html",
+            "Netscape Bookmarks HTML",
+            ".html",
+            _lifetime.Token);
+        if (string.IsNullOrEmpty(path)) return;
+        var html = BrowserLibraryStore.ExportBookmarksHtml(_browserBookmarks);
+        await File.WriteAllTextAsync(path, html, System.Text.Encoding.UTF8, _lifetime.Token);
+        ShowMakawToast($"Exported {_browserBookmarks.Count} bookmarks");
+    }
+
+    private async Task ImportBookmarksHtmlFromLibraryAsync()
+    {
+        if (_browserLibrary is null || _modalDialogOpen || _closing) return;
+        var path = await DocumentPicker.PickFileByExtensionsAsync(
+            AppWindow.Id, Microsoft.Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary, [".html", ".htm"], _lifetime.Token);
+        if (string.IsNullOrEmpty(path)) return;
+        var html = await File.ReadAllTextAsync(path, _lifetime.Token);
+        var items = PasswordVaultService.ImportNetscapeBookmarksHtml(html);
+        var added = 0;
+        foreach (var (url, title) in items)
+        {
+            if (!_browserLibrary.IsBookmarked(url))
+            {
+                _browserLibrary.ToggleBookmark(url, title);
+                added++;
+            }
+        }
+        _browserBookmarks = _browserLibrary.ReadBookmarks();
+        RefreshBookmarksBar();
+        RefreshBookmarksDrawer();
+        ShowMakawToast($"Imported {added} bookmarks");
+    }
 
     private void OnBrowserFindKeyDown(object sender, KeyRoutedEventArgs args)
     {

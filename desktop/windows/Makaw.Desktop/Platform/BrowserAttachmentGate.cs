@@ -13,7 +13,7 @@ internal sealed class BrowserAttachmentGate(CoreWebView2 core,
     Func<Uri, BrowserDownloadRequest?, bool> offer, Action<Exception> failed) : IDisposable
 {
     private sealed record Header(string name, string value);
-    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(15);
     private CoreWebView2DevToolsProtocolEventReceiver? _receiver;
     private string? _mainFrame;
     private BrowserDownloadRequest? _offer;

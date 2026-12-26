@@ -34,6 +34,8 @@
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
+    <x:Double x:Key="ContentDialogMaxWidth">680</x:Double>
+
     <Style x:Key="NavRailToggleStyle" TargetType="ToggleButton">
         <Setter Property="Height" Value="38" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />

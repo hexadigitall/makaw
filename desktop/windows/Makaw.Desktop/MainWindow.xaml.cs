@@ -181,7 +181,22 @@ public sealed partial class MainWindow : Window
             SetStatus(_unified
                 ? (recent.Count == 0 ? "Ready · Perch, Lounge, Folio, Compass, Anvil & Iris" : "Reading activity restored")
                 : (recent.Count == 0 ? (_docxPreview ? "Ready to open a PDF or DOCX" : "Ready to open a PDF") : "Reading activity restored"));
-            if (!_unified)
+            if (_unified)
+            {
+                EnsureAppSettingsLoaded();
+                if (!string.Equals(_appSettings.DefaultWorkspace, "Home", StringComparison.OrdinalIgnoreCase))
+                {
+                    switch (_appSettings.DefaultWorkspace)
+                    {
+                        case "Compass": ShowBrowser(); break;
+                        case "Folio": ShowWorkspace(true); break;
+                        case "Lounge": ShowPanel(ShellPanel.Music); break;
+                        case "Anvil": ShowStudio(); break;
+                        case "Iris": ShowPanel(ShellPanel.Gallery); break;
+                    }
+                }
+            }
+            else
             {
                 if (_musicPreview) { ShowPanel(ShellPanel.Music); }
                 else if (_browserPreview) { ShowBrowser(); }
@@ -922,6 +937,10 @@ public sealed partial class MainWindow : Window
                 _terminalStandaloneMode = false;
             }
             if (Issue.IsOpen) Issue.IsOpen = false;
+        }
+        if (MakawSettingsPanel is not null && MakawSettingsPanel.Visibility == Visibility.Visible)
+        {
+            MakawSettingsPanel.Visibility = Visibility.Collapsed;
         }
         _panel = panel;
         HomePage.Visibility = panel == ShellPanel.Home ? Visibility.Visible : Visibility.Collapsed;

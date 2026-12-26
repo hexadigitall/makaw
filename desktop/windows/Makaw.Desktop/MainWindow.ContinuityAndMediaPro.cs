@@ -625,10 +625,46 @@ public sealed partial class MainWindow
             status.Text = $"Copied stream URL ({url.Length} chars) to clipboard.";
         };
 
-        var stitchBtn = new Button { Content = "FFmpeg Stitch…" };
+        var isPriv = ActiveTab?.IsPrivate == true;
+        var downloadBtn = new Button { Content = isPriv ? "Download to Vault" : "Download Stream" };
+        AutomationProperties.SetAutomationId(downloadBtn, "SnifferDownloadButton");
+        downloadBtn.Click += (_, _) =>
+        {
+            var url = urlBox.Text.Trim();
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))
+            {
+                status.Text = "Select or enter a valid HTTP/HTTPS stream URL first.";
+                return;
+            }
+            if (_segmentedDownloads is null)
+            {
+                status.Text = "Downloads manager is unavailable.";
+                return;
+            }
+            try
+            {
+                var dest = isPriv ? GetPrivateDownloadsFolder() : GetPublicDefaultDownloadFolder();
+                var seg = _segmentedDownloads.EnqueueAsync(url, dest, maxSegments: _appSettings.DownloadSegments, isPrivate: isPriv).GetAwaiter().GetResult();
+                if (isPriv) _downloadsVaultMode = true;
+                _downloadTimer ??= CreateDownloadTimer();
+                _downloadTimer.Start();
+                RebuildDownloadListView(selectTag: seg);
+                status.Text = isPriv ? $"Queued in Vault downloads: {seg.FileName}" : $"Queued download: {seg.FileName}";
+                ShowMakawToast(status.Text);
+            }
+            catch (Exception ex) { status.Text = ex.Message; }
+        };
+
+        var stitchBtn = new Button { Content = "FFmpeg Stitch…", IsEnabled = !isPriv };
         AutomationProperties.SetAutomationId(stitchBtn, "SnifferStitchButton");
+        if (isPriv) ToolTipService.SetToolTip(stitchBtn, "Stream stitching is unavailable in Incognito (matches Android)");
         stitchBtn.Click += async (_, _) =>
         {
+            if (isPriv)
+            {
+                status.Text = "Stream stitching is unavailable in Incognito.";
+                return;
+            }
             var url = urlBox.Text.Trim();
             var classified = MediaSnifferService.TryClassifyMediaUrl(url);
             if (classified is null)
@@ -664,10 +700,11 @@ public sealed partial class MainWindow
                 status.Text = msg;
                 if (ok) ShowMakawToast(msg);
             }
-            finally { stitchBtn.IsEnabled = true; }
+            finally { stitchBtn.IsEnabled = !isPriv; }
         };
 
         var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        actionRow.Children.Add(downloadBtn);
         actionRow.Children.Add(copyBtn);
         actionRow.Children.Add(stitchBtn);
 

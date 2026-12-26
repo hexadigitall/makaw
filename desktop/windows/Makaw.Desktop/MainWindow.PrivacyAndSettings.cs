@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using Makaw.Desktop.Data;
 using Makaw.Desktop.Domain;
 using Makaw.Desktop.Platform;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Windows.Security.Credentials.UI;
 using Windows.System;
@@ -27,9 +29,13 @@ public sealed partial class MainWindow
 
         EnsureAppSettingsLoaded();
 
-        Add("OpenSettings", () => _ = ShowUnifiedSettingsDialogAsync(),
+        Add("OpenSettings", () => OpenMakawSettings("General"),
             () => _unified && _initialized && !_closing && !_modalDialogOpen,
             (VirtualKey)188, VirtualKeyModifiers.Control);
+        Add("OpenBrowserSettings", () => OpenMakawSettings("Browser"),
+            () => _unified && _initialized && !_closing && !_modalDialogOpen);
+        Add("CloseSettingsPanel", () => { MakawSettingsPanel.Visibility = Visibility.Collapsed; RefreshCommands(); },
+            () => _unified && MakawSettingsPanel.Visibility == Visibility.Visible);
         Add("OpenPrivateVault", () => _ = ShowPrivateVaultDialogAsync(),
             () => _unified && _initialized && !_closing && !_modalDialogOpen);
         Add("OpenPasswordManager", () => _ = ShowPasswordManagerDialogAsync(),
@@ -45,7 +51,7 @@ public sealed partial class MainWindow
         return
         [
             HomeActivityDocsToggle, HomeActivityAllToggle,
-            BrowserPasswordsButton
+            BrowserPasswordsButton, BrowserSettingsMenu, ToolSwitchSettingsMenu, SettingsCloseBtn
         ];
     }
 
@@ -54,7 +60,11 @@ public sealed partial class MainWindow
         if (_appSettingsLoaded || string.IsNullOrEmpty(_profilePath)) return;
         _appSettingsLoaded = true;
         _appSettings = MakawSettingsStore.Read(_profilePath);
-        BrowserContentShield.Enabled = _appSettings.ContentShieldEnabled;
+        _appSettings.ShieldPausedHosts ??= [];
+        BrowserContentShield.ApplySettings(_appSettings);
+        BrowserAddress.SearchEngineId = string.IsNullOrWhiteSpace(_appSettings.SearchEngine) ? "Google" : _appSettings.SearchEngine;
+        BrowserAddress.CustomSearchTemplate = _appSettings.CustomSearchUrl ?? "";
+        _bookmarksBarVisible = _appSettings.ShowBookmarksBar;
     }
 
     // ==================== 1. NON-INTRUSIVE GLOBAL TOAST ====================
@@ -823,192 +833,462 @@ public sealed partial class MainWindow
         }
     }
 
-    // ==================== 5. UNIFIED GLOBAL SETTINGS DIALOG (WD-PARITY-SETTINGS) ====================
+    // ==================== 5. CATEGORIZED FULL-WORKSPACE MAKAW & BROWSER SETTINGS ====================
 
-    private async Task ShowUnifiedSettingsDialogAsync()
+    private bool _syncingSettingsUi;
+    private string _activeSettingsCategory = "General";
+
+    private void OpenMakawSettings(string category = "General")
     {
-        if (_modalDialogOpen || _closing || Root.XamlRoot is not { } root) return;
-        _modalDialogOpen = true;
+        if (!_unified || _closing) return;
+        EnsureAppSettingsLoaded();
+        if (AiToolPanel is not null) AiToolPanel.Visibility = Visibility.Collapsed;
+        MakawSettingsPanel.Visibility = Visibility.Visible;
+        LoadSettingsIntoPanelUi();
+        SelectSettingsCategory(category);
+        RefreshCommands();
+    }
+
+    private void OnSettingsCategoryClick(object sender, RoutedEventArgs args)
+    {
+        if (sender is ToggleButton { Tag: string cat })
+        {
+            SelectSettingsCategory(cat);
+        }
+    }
+
+    private void SelectSettingsCategory(string category)
+    {
+        _activeSettingsCategory = category;
+        if (!string.IsNullOrEmpty(SettingsSearchBox.Text)) SettingsSearchBox.Text = "";
+        ToggleButton[] navButtons =
+        [
+            SettingsCategoryGeneralBtn, SettingsCategoryBrowserBtn, SettingsCategoryPrivacyBtn,
+            SettingsCategoryDownloadsBtn, SettingsCategoryVaultBtn, SettingsCategoryMediaAiBtn,
+            SettingsCategorySystemBtn
+        ];
+        foreach (var b in navButtons)
+            b.IsChecked = string.Equals(b.Tag as string, category, StringComparison.OrdinalIgnoreCase);
+
+        SettingsCatGeneral.Visibility = category == "General" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsCatBrowser.Visibility = category == "Browser" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsCatPrivacy.Visibility = category == "Privacy" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsCatDownloads.Visibility = category == "Downloads" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsCatVault.Visibility = category == "Vault" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsCatMediaAi.Visibility = category == "MediaAi" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsCatSystem.Visibility = category == "System" ? Visibility.Visible : Visibility.Collapsed;
+
+        SettingsHeaderTitle.Text = category switch
+        {
+            "Browser" => "Compass Browser Settings",
+            "Privacy" => "Shields & Privacy",
+            "Downloads" => "Downloads",
+            "Vault" => "Privacy Gate & Vault",
+            "MediaAi" => "Media, Audio & AI",
+            "System" => "Storage, Updates & About",
+            _ => "General & Appearance",
+        };
+        if (category == "System") RefreshStorageDiagnosticsText();
+        if (category == "Privacy") RefreshPausedHostsListUi();
+        if (category == "Vault") RefreshPinStatusText();
+    }
+
+    private void OnSettingsSearchChanged(object sender, TextChangedEventArgs args)
+    {
+        if (!_initialized || _closing || SettingsSearchBox is null || SettingsHeaderTitle is null) return;
+        var q = SettingsSearchBox.Text.Trim();
+        if (q.Length == 0)
+        {
+            SelectSettingsCategory(_activeSettingsCategory);
+            return;
+        }
+        SettingsHeaderTitle.Text = $"Filtered Settings: “{q}”";
+        var all = new (StackPanel Panel, string Text)[]
+        {
+            (SettingsCatGeneral, "general appearance theme dark light system startup workspace bookmarks bar"),
+            (SettingsCatBrowser, "compass browser search engine google duckduckgo bing brave ecosia custom zoom mobile user agent devtools new tab shortcuts history discover permissions password bookmarks"),
+            (SettingsCatPrivacy, "shield privacy ad tracker popup annoyance malware clickjacking tabnabbing notification drive-by https do not track paused clear browsing data"),
+            (SettingsCatDownloads, "downloads default folder location ask bandwidth cap speed limit segments"),
+            (SettingsCatVault, "privacy gate pin timeout auto lock incognito vault password manager"),
+            (SettingsCatMediaAi, "media audio lyrics lrc cinema vault ai providers equalizer video"),
+            (SettingsCatSystem, "storage cache webview2 profile updates stable beta export import reset shortcuts diagnostics"),
+        };
+        foreach (var (panel, keywords) in all)
+        {
+            panel.Visibility = keywords.Contains(q, StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+    }
+
+    private static void SelectComboByTag(ComboBox combo, string tag)
+    {
+        for (var i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem item &&
+                string.Equals(item.Tag?.ToString(), tag, StringComparison.OrdinalIgnoreCase))
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+        }
+        if (combo.Items.Count > 0) combo.SelectedIndex = 0;
+    }
+
+    private void LoadSettingsIntoPanelUi()
+    {
+        _syncingSettingsUi = true;
         try
         {
-            EnsureAppSettingsLoaded();
+            SelectComboByTag(SettingsThemeCombo, _themePreference);
+            SelectComboByTag(SettingsStartupCombo, _appSettings.StartupBehavior);
+            SelectComboByTag(SettingsDefaultWorkspaceCombo, _appSettings.DefaultWorkspace);
+            SettingsBookmarksBarToggle.IsChecked = _appSettings.ShowBookmarksBar;
 
-            var themes = new[] { "System", "Dark", "Light" };
-            var themeCombo = new ComboBox
-            {
-                Header = "Appearance Theme",
-                ItemsSource = themes,
-                SelectedIndex = Math.Max(0, Array.IndexOf(themes, _themePreference)),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-            };
-            AutomationProperties.SetAutomationId(themeCombo, "SettingsThemeCombo");
+            SelectComboByTag(BrowserSettingsSearchEngineCombo, _appSettings.SearchEngine);
+            BrowserSettingsCustomSearchBox.Text = _appSettings.CustomSearchUrl ?? "";
+            SelectComboByTag(BrowserSettingsDefaultZoomCombo, _appSettings.DefaultZoomPercent.ToString());
+            SelectComboByTag(BrowserSettingsUaCombo, _appSettings.DesktopSiteMode);
+            SelectComboByTag(BrowserSettingsPermissionsCombo, _appSettings.SitePermissionDefault);
+            BrowserSettingsDevToolsToggle.IsChecked = _appSettings.DevToolsEnabled;
+            BrowserSettingsNtpShortcutsToggle.IsChecked = _appSettings.ShowNewTabShortcuts;
+            BrowserSettingsNtpHistoryToggle.IsChecked = _appSettings.ShowNewTabRecentHistory;
+            BrowserSettingsNtpDiscoverToggle.IsChecked = _appSettings.ShowNewTabDiscover;
 
-            var shieldCheck = new CheckBox
-            {
-                Content = "Enable Compass Content Shield (ad, pop-up & script dialog protection)",
-                IsChecked = BrowserContentShield.Enabled,
-            };
-            AutomationProperties.SetAutomationId(shieldCheck, "SettingsShieldToggle");
+            SettingsShieldToggle.IsChecked = _appSettings.ContentShieldEnabled;
+            SettingsBlockAdsToggle.IsChecked = _appSettings.BlockAds;
+            SettingsBlockTrackersToggle.IsChecked = _appSettings.BlockTrackers;
+            SettingsBlockPopupsToggle.IsChecked = _appSettings.BlockPopups;
+            SettingsBlockAnnoyancesToggle.IsChecked = _appSettings.BlockAnnoyances;
+            SettingsBlockMalwareToggle.IsChecked = _appSettings.BlockMalware;
+            SettingsBlockClickjackingToggle.IsChecked = _appSettings.BlockClickjacking;
+            SettingsBlockTabnabbingToggle.IsChecked = _appSettings.BlockTabnabbing;
+            SettingsBlockNotificationsToggle.IsChecked = _appSettings.BlockNotifications;
+            SettingsBlockDriveByToggle.IsChecked = _appSettings.BlockDriveByDownloads;
+            SettingsHttpsOnlyToggle.IsChecked = _appSettings.HttpsOnlyMode;
+            SettingsDoNotTrackToggle.IsChecked = _appSettings.DoNotTrack;
 
-            var timeouts = new[] { 30, 60, 180, 300 };
-            var timeoutCombo = new ComboBox
-            {
-                Header = "Privacy Gate Session Timeout",
-                ItemsSource = timeouts.Select(s => $"{s} seconds").ToArray(),
-                SelectedIndex = Math.Max(0, Array.IndexOf(timeouts, _appSettings.PrivacyGateTimeoutSeconds)),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-            };
-            AutomationProperties.SetAutomationId(timeoutCombo, "SettingsGateTimeoutCombo");
+            BrowserSettingsDownloadDirBox.Text = GetPublicDefaultDownloadFolder();
+            SettingsAskWhereToSaveToggle.IsChecked = _appSettings.AskWhereToSave;
+            SelectComboByTag(SettingsDownloadCapCombo, _appSettings.DownloadBandwidthCapKBps.ToString());
+            SelectComboByTag(SettingsDownloadSegmentsCombo, _appSettings.DownloadSegments.ToString());
 
-            var autoLockCheck = new CheckBox
-            {
-                Content = "Automatically lock Privacy Gate when Makaw is minimized",
-                IsChecked = _appSettings.AutoLockOnMinimize,
-            };
-            AutomationProperties.SetAutomationId(autoLockCheck, "SettingsAutoLockToggle");
+            SelectComboByTag(SettingsGateTimeoutCombo, _appSettings.PrivacyGateTimeoutSeconds.ToString());
+            SettingsAutoLockToggle.IsChecked = _appSettings.AutoLockOnMinimize;
+            SettingsRequirePinIncognitoToggle.IsChecked = _appSettings.RequirePinForIncognito;
 
-            var endpointBox = new TextBox
-            {
-                Header = "Compass AI Endpoint",
-                Text = _assistantSettings.EndpointUrl,
-            };
-            var modelBox = new TextBox
-            {
-                Header = "Compass AI Model",
-                Text = _assistantSettings.Model,
-            };
-            AutomationProperties.SetAutomationId(endpointBox, "SettingsEndpointInput");
-            AutomationProperties.SetAutomationId(modelBox, "SettingsModelInput");
+            SettingsAutoLyricsToggle.IsChecked = _appSettings.AutoFetchLyrics;
+            SettingsSaveLrcToggle.IsChecked = _appSettings.SaveLrcLyrics;
+            SettingsHideVaultCinemaToggle.IsChecked = _appSettings.HideVaultInCinema;
 
-            var channels = new[] { "Stable", "Beta" };
-            var channelCombo = new ComboBox
-            {
-                Header = "Update Channel",
-                ItemsSource = channels,
-                SelectedIndex = Math.Max(0, Array.IndexOf(channels, _appSettings.UpdateChannel)),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-            };
-            AutomationProperties.SetAutomationId(channelCombo, "SettingsChannelCombo");
+            SelectComboByTag(SettingsChannelCombo, _appSettings.UpdateChannel);
+            SettingsAutoCheckUpdatesToggle.IsChecked = _appSettings.AutoCheckUpdates;
 
-            var openVaultBtn = new Button { Content = "Open Private Vault…" };
-            var openPwdBtn = new Button { Content = "Open Password Manager…" };
-            var changePinBtn = new Button { Content = "Change PIN…" };
-            var lockNowBtn = new Button { Content = "Lock Gate Now" };
-            AutomationProperties.SetAutomationId(openVaultBtn, "SettingsOpenVaultButton");
-            AutomationProperties.SetAutomationId(openPwdBtn, "SettingsOpenPasswordsButton");
-            AutomationProperties.SetAutomationId(changePinBtn, "SettingsChangePinButton");
-            AutomationProperties.SetAutomationId(lockNowBtn, "SettingsLockNowButton");
-
-            var capValues = new[] { 0, 256, 512, 1024, 5120 };
-            var capLabels = new[] { "Unlimited", "256 KB/s", "512 KB/s", "1 MB/s", "5 MB/s" };
-            var dlCapCombo = new ComboBox
-            {
-                Header = "Download Bandwidth Cap",
-                ItemsSource = capLabels,
-                SelectedIndex = Math.Max(0, Array.IndexOf(capValues, _appSettings.DownloadBandwidthCapKBps)),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-            };
-            AutomationProperties.SetAutomationId(dlCapCombo, "SettingsDownloadCapCombo");
-
-            var launchAfter = "";
-            ContentDialog? dlg = null;
-
-            openVaultBtn.Click += (_, _) => { launchAfter = "vault"; dlg?.Hide(); };
-            openPwdBtn.Click += (_, _) => { launchAfter = "passwords"; dlg?.Hide(); };
-            changePinBtn.Click += (_, _) => { launchAfter = "changepin"; dlg?.Hide(); };
-            lockNowBtn.Click += (_, _) => { LockPrivacyGate(); };
-
-            var quickRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children = { openVaultBtn, openPwdBtn, changePinBtn, lockNowBtn },
-            };
-
-            var stack = new StackPanel
-            {
-                Spacing = 10,
-                MinWidth = 460,
-                Children =
-                {
-                    themeCombo,
-                    shieldCheck,
-                    timeoutCombo,
-                    autoLockCheck,
-                    dlCapCombo,
-                    endpointBox,
-                    modelBox,
-                    channelCombo,
-                    quickRow,
-                },
-            };
-
-            dlg = new ContentDialog
-            {
-                XamlRoot = root,
-                RequestedTheme = Root.ActualTheme,
-                Title = "Makaw Settings",
-                Content = new ScrollViewer { MaxHeight = 440, Content = stack },
-                PrimaryButtonText = "Save Settings",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            AutomationProperties.SetAutomationId(dlg, "UnifiedSettingsDialog");
-
-            var res = await dlg.ShowAsync();
-            if (res == ContentDialogResult.Primary)
-            {
-                var chosenTheme = themeCombo.SelectedItem as string ?? "System";
-                var shieldEnabled = shieldCheck.IsChecked == true;
-                var timeoutIdx = Math.Clamp(timeoutCombo.SelectedIndex, 0, timeouts.Length - 1);
-                var autoLock = autoLockCheck.IsChecked == true;
-                var channel = channelCombo.SelectedItem as string ?? "Stable";
-                var capIdx = Math.Clamp(dlCapCombo.SelectedIndex, 0, capValues.Length - 1);
-
-                _appSettings = new MakawAppSettings
-                {
-                    Theme = chosenTheme,
-                    ContentShieldEnabled = shieldEnabled,
-                    PrivacyGateTimeoutSeconds = timeouts[timeoutIdx],
-                    AutoLockOnMinimize = autoLock,
-                    UpdateChannel = channel,
-                    AiEndpointUrl = string.IsNullOrWhiteSpace(endpointBox.Text) ? _assistantSettings.EndpointUrl : endpointBox.Text.Trim(),
-                    AiModel = string.IsNullOrWhiteSpace(modelBox.Text) ? _assistantSettings.Model : modelBox.Text.Trim(),
-                    DownloadBandwidthCapKBps = capValues[capIdx],
-                };
-                MakawSettingsStore.Save(_profilePath, _appSettings);
-                _segmentedDownloads?.SetBandwidthCapKBps(_appSettings.DownloadBandwidthCapKBps);
-                SyncDownloadCapComboSelection();
-
-                ApplyThemePreference(chosenTheme);
-                BrowserContentShield.Enabled = shieldEnabled;
-                foreach (var tab in _tabs) tab.Engine?.SyncShieldSetting();
-                if (PrivacyGateService.IsConfigured(_profilePath))
-                {
-                    PrivacyGateService.UpdatePolicy(_profilePath, _appSettings.PrivacyGateTimeoutSeconds, autoLock);
-                }
-
-                _assistantSettings.EndpointUrl = _appSettings.AiEndpointUrl;
-                _assistantSettings.Model = _appSettings.AiModel;
-                if (BrowserAssistantEndpointBox is not null) BrowserAssistantEndpointBox.Text = _appSettings.AiEndpointUrl;
-                if (BrowserAssistantModelBox is not null) BrowserAssistantModelBox.Text = _appSettings.AiModel;
-                SaveAssistantSettings();
-
-                UpdateBrowserSurface();
-                ShowMakawToast("Settings saved");
-                SetStatus("Saved Makaw Settings");
-            }
-
-            if (launchAfter == "vault") _ = DispatcherQueue.TryEnqueue(() => Execute("OpenPrivateVault"));
-            else if (launchAfter == "passwords") _ = DispatcherQueue.TryEnqueue(() => Execute("OpenPasswordManager"));
-            else if (launchAfter == "changepin") _ = DispatcherQueue.TryEnqueue(() => Execute("ChangePrivacyPin"));
+            RefreshPinStatusText();
+            RefreshPausedHostsListUi();
+            RefreshStorageDiagnosticsText();
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         finally
         {
-            _modalDialogOpen = false;
-            RefreshCommands();
+            _syncingSettingsUi = false;
         }
+    }
+
+    private void OnMakawSettingChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_syncingSettingsUi || !_initialized || _closing) return;
+        PersistSettingsFromPanelUi();
+    }
+
+    private void OnMakawSettingCheckClick(object sender, RoutedEventArgs args)
+    {
+        if (_syncingSettingsUi || !_initialized || _closing) return;
+        PersistSettingsFromPanelUi();
+    }
+
+    private void OnMakawSettingLostFocus(object sender, RoutedEventArgs args)
+    {
+        if (_syncingSettingsUi || !_initialized || _closing) return;
+        PersistSettingsFromPanelUi();
+    }
+
+    private void PersistSettingsFromPanelUi()
+    {
+        EnsureAppSettingsLoaded();
+        static string TagOf(ComboBox c, string fallback) =>
+            (c.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? fallback;
+
+        var theme = TagOf(SettingsThemeCombo, _themePreference);
+        _appSettings.Theme = theme;
+        _appSettings.StartupBehavior = TagOf(SettingsStartupCombo, "ResumeLast");
+        _appSettings.DefaultWorkspace = TagOf(SettingsDefaultWorkspaceCombo, "Home");
+        _appSettings.ShowBookmarksBar = SettingsBookmarksBarToggle.IsChecked == true;
+        _bookmarksBarVisible = _appSettings.ShowBookmarksBar;
+
+        _appSettings.SearchEngine = TagOf(BrowserSettingsSearchEngineCombo, "Google");
+        _appSettings.CustomSearchUrl = BrowserSettingsCustomSearchBox.Text.Trim();
+        BrowserAddress.SearchEngineId = _appSettings.SearchEngine;
+        BrowserAddress.CustomSearchTemplate = _appSettings.CustomSearchUrl;
+        _appSettings.DefaultZoomPercent = int.TryParse(TagOf(BrowserSettingsDefaultZoomCombo, "100"), out var zp) ? zp : 100;
+        _appSettings.DesktopSiteMode = TagOf(BrowserSettingsUaCombo, "Desktop");
+        _appSettings.SitePermissionDefault = TagOf(BrowserSettingsPermissionsCombo, "Ask");
+        _appSettings.DevToolsEnabled = BrowserSettingsDevToolsToggle.IsChecked == true;
+        _appSettings.ShowNewTabShortcuts = BrowserSettingsNtpShortcutsToggle.IsChecked == true;
+        _appSettings.ShowNewTabRecentHistory = BrowserSettingsNtpHistoryToggle.IsChecked == true;
+        _appSettings.ShowNewTabDiscover = BrowserSettingsNtpDiscoverToggle.IsChecked == true;
+
+        _appSettings.ContentShieldEnabled = SettingsShieldToggle.IsChecked == true;
+        _appSettings.BlockAds = SettingsBlockAdsToggle.IsChecked == true;
+        _appSettings.BlockTrackers = SettingsBlockTrackersToggle.IsChecked == true;
+        _appSettings.BlockPopups = SettingsBlockPopupsToggle.IsChecked == true;
+        _appSettings.BlockAnnoyances = SettingsBlockAnnoyancesToggle.IsChecked == true;
+        _appSettings.BlockMalware = SettingsBlockMalwareToggle.IsChecked == true;
+        _appSettings.BlockClickjacking = SettingsBlockClickjackingToggle.IsChecked == true;
+        _appSettings.BlockTabnabbing = SettingsBlockTabnabbingToggle.IsChecked == true;
+        _appSettings.BlockNotifications = SettingsBlockNotificationsToggle.IsChecked == true;
+        _appSettings.BlockDriveByDownloads = SettingsBlockDriveByToggle.IsChecked == true;
+        _appSettings.HttpsOnlyMode = SettingsHttpsOnlyToggle.IsChecked == true;
+        _appSettings.DoNotTrack = SettingsDoNotTrackToggle.IsChecked == true;
+        _appSettings.ShieldPausedHosts = [.. BrowserContentShield.GetPausedHosts()];
+
+        _appSettings.DefaultDownloadFolder = BrowserSettingsDownloadDirBox.Text.Trim();
+        _appSettings.AskWhereToSave = SettingsAskWhereToSaveToggle.IsChecked == true;
+        _appSettings.DownloadBandwidthCapKBps = int.TryParse(TagOf(SettingsDownloadCapCombo, "0"), out var cap) ? cap : 0;
+        _appSettings.DownloadSegments = int.TryParse(TagOf(SettingsDownloadSegmentsCombo, "4"), out var segs) ? segs : 4;
+
+        _appSettings.PrivacyGateTimeoutSeconds = int.TryParse(TagOf(SettingsGateTimeoutCombo, "60"), out var tsec) ? tsec : 60;
+        _appSettings.AutoLockOnMinimize = SettingsAutoLockToggle.IsChecked == true;
+        _appSettings.RequirePinForIncognito = SettingsRequirePinIncognitoToggle.IsChecked == true;
+
+        _appSettings.AutoFetchLyrics = SettingsAutoLyricsToggle.IsChecked == true;
+        _appSettings.SaveLrcLyrics = SettingsSaveLrcToggle.IsChecked == true;
+        _appSettings.HideVaultInCinema = SettingsHideVaultCinemaToggle.IsChecked == true;
+
+        _appSettings.UpdateChannel = TagOf(SettingsChannelCombo, "Stable");
+        _appSettings.AutoCheckUpdates = SettingsAutoCheckUpdatesToggle.IsChecked == true;
+
+        MakawSettingsStore.Save(_profilePath, _appSettings);
+
+        ApplyThemePreference(theme);
+        BrowserContentShield.ApplySettings(_appSettings);
+        _segmentedDownloads?.SetBandwidthCapKBps(_appSettings.DownloadBandwidthCapKBps);
+        SyncDownloadCapComboSelection();
+
+        var isMobile = string.Equals(_appSettings.DesktopSiteMode, "Mobile", StringComparison.OrdinalIgnoreCase);
+        foreach (var tab in _tabs)
+        {
+            if (tab.Engine is not { } eng) continue;
+            eng.SyncShieldSetting();
+            eng.SetDevToolsEnabled(_appSettings.DevToolsEnabled);
+            eng.SetSitePermissionPolicy(_appSettings.SitePermissionDefault, _appSettings.DoNotTrack);
+            if (eng.IsMobileUserAgent != isMobile) eng.SetMobileUserAgent(isMobile);
+        }
+        if (PrivacyGateService.IsConfigured(_profilePath))
+        {
+            PrivacyGateService.UpdatePolicy(_profilePath, _appSettings.PrivacyGateTimeoutSeconds, _appSettings.AutoLockOnMinimize);
+        }
+        UpdateBrowserSurface();
+    }
+
+    private void RefreshPinStatusText()
+    {
+        if (SettingsPinStatusText is null) return;
+        var configured = PrivacyGateService.IsConfigured(_profilePath);
+        SettingsPinStatusText.Text = configured
+            ? (_privacySession.IsUnlocked(DateTimeOffset.UtcNow)
+                ? "PIN configured (PBKDF2-SHA256) · Gate currently UNLOCKED"
+                : "PIN configured (PBKDF2-SHA256) · Gate LOCKED")
+            : "No PIN configured (set one to lock Vault & Incognito with Privacy Gate)";
+        if (SettingsRemovePinBtn is not null) SettingsRemovePinBtn.IsEnabled = configured;
+        if (SettingsLockNowButton is not null) SettingsLockNowButton.IsEnabled = configured;
+    }
+
+    private void RefreshPausedHostsListUi()
+    {
+        if (SettingsPausedHostsPanel is null) return;
+        SettingsPausedHostsPanel.Children.Clear();
+        var hosts = BrowserContentShield.GetPausedHosts();
+        if (hosts.Count == 0)
+        {
+            SettingsPausedHostsPanel.Children.Add(new TextBlock
+            {
+                Text = "No sites are paused. Every site receives full Content Shield protection.",
+                FontSize = 12,
+                Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextFillColorSecondaryBrush"],
+            });
+            return;
+        }
+        foreach (var h in hosts)
+        {
+            var host = h;
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new TextBlock { Text = host, VerticalAlignment = VerticalAlignment.Center, FontSize = 12.5 });
+            var remBtn = new Button { Content = "Resume Shield", Padding = new Thickness(8, 3, 8, 3), FontSize = 11.5 };
+            remBtn.Click += (_, _) =>
+            {
+                BrowserContentShield.RemovePausedHost(host);
+                _appSettings.ShieldPausedHosts = [.. BrowserContentShield.GetPausedHosts()];
+                MakawSettingsStore.Save(_profilePath, _appSettings);
+                foreach (var tab in _tabs) tab.Engine?.SyncShieldSetting();
+                RefreshPausedHostsListUi();
+                UpdateBrowserSurface();
+            };
+            Grid.SetColumn(remBtn, 1);
+            row.Children.Add(remBtn);
+            SettingsPausedHostsPanel.Children.Add(row);
+        }
+    }
+
+    private void RefreshStorageDiagnosticsText()
+    {
+        if (SettingsStorageSummaryText is null || string.IsNullOrEmpty(_profilePath)) return;
+        static string FmtBytes(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / (1024.0 * 1024.0):0.1} MB" : $"{bytes / 1024.0:0.0} KB";
+        static long DirSize(string p)
+        {
+            if (!Directory.Exists(p)) return 0;
+            try { return Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories).Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } }); }
+            catch { return 0; }
+        }
+        static long FileSize(string p) => File.Exists(p) ? new FileInfo(p).Length : 0;
+
+        var webCache = DirSize(_browserDataPath);
+        var libDb = FileSize(Path.Combine(_profilePath, BrowserLibraryStore.FileName));
+        var updatesDir = DirSize(Path.Combine(_profilePath, "updates"));
+        var exportsDir = DirSize(Path.Combine(_profilePath, "exports"));
+        var vaultDir = DirSize(Path.Combine(_profilePath, "vault"));
+
+        SettingsStorageSummaryText.Text =
+            $"WebView2 Profile & Cache: {FmtBytes(webCache)} · Browser DB: {FmtBytes(libDb)} · Vault: {FmtBytes(vaultDir)} · Exports: {FmtBytes(exportsDir)} · Updates: {FmtBytes(updatesDir)}";
+
+        var ver = DesktopUpdateService.CurrentVersion;
+        var ffmpeg = MediaSnifferService.FindFfmpegPath() is { } ff ? ff : "Not found on PATH";
+        SettingsAboutDiagnosticsText.Text =
+            $"Makaw Windows Desktop v{ver.Major}.{ver.Minor}.{ver.Build} · Profile: {_profilePath} · FFmpeg: {ffmpeg}";
+    }
+
+    private void OnResetShieldsClick(object sender, RoutedEventArgs args)
+    {
+        var d = new MakawAppSettings();
+        _appSettings.ContentShieldEnabled = d.ContentShieldEnabled;
+        _appSettings.BlockAds = d.BlockAds;
+        _appSettings.BlockTrackers = d.BlockTrackers;
+        _appSettings.BlockPopups = d.BlockPopups;
+        _appSettings.BlockAnnoyances = d.BlockAnnoyances;
+        _appSettings.BlockMalware = d.BlockMalware;
+        _appSettings.BlockClickjacking = d.BlockClickjacking;
+        _appSettings.BlockTabnabbing = d.BlockTabnabbing;
+        _appSettings.BlockNotifications = d.BlockNotifications;
+        _appSettings.BlockDriveByDownloads = d.BlockDriveByDownloads;
+        _appSettings.HttpsOnlyMode = d.HttpsOnlyMode;
+        _appSettings.DoNotTrack = d.DoNotTrack;
+        _appSettings.ShieldPausedHosts = [];
+        BrowserContentShield.ApplySettings(_appSettings);
+        MakawSettingsStore.Save(_profilePath, _appSettings);
+        LoadSettingsIntoPanelUi();
+        foreach (var tab in _tabs) tab.Engine?.SyncShieldSetting();
+        UpdateBrowserSurface();
+        ShowMakawToast("Reset Content Shield settings to default");
+    }
+
+    private async void OnPickDefaultDownloadDirClick(object sender, RoutedEventArgs args)
+    {
+        if (_modalDialogOpen || _closing) return;
+        var picked = await DocumentPicker.PickFolderAsync(AppWindow.Id, _lifetime.Token);
+        if (string.IsNullOrEmpty(picked)) return;
+        BrowserSettingsDownloadDirBox.Text = picked;
+        PersistSettingsFromPanelUi();
+        ShowMakawToast($"Download location updated: {picked}");
+    }
+
+    private async void OnSettingsChangePinClick(object sender, RoutedEventArgs args)
+    {
+        await ShowChangePrivacyPinDialogFlowAsync();
+        RefreshPinStatusText();
+    }
+
+    private async void OnSettingsRemovePinClick(object sender, RoutedEventArgs args)
+    {
+        if (!PrivacyGateService.IsConfigured(_profilePath)) return;
+        var unlocked = await EnsurePrivacyGateUnlockedAsync("remove Privacy Gate PIN");
+        if (!unlocked) return;
+        PrivacyGateService.RemovePin(_profilePath);
+        _privacySession.Lock();
+        RefreshPinStatusText();
+        ShowMakawToast("Privacy Gate PIN removed");
+    }
+
+    private void OnSettingsLockNowClick(object sender, RoutedEventArgs args)
+    {
+        LockPrivacyGate();
+        RefreshPinStatusText();
+    }
+
+    private async void OnSettingsClearCacheClick(object sender, RoutedEventArgs args)
+    {
+        var eng = _tabs.Select(t => t.Engine).FirstOrDefault(e => e is not null && !e.IsPrivate);
+        if (eng is not null)
+        {
+            await eng.ClearProfileDataAsync(Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.DiskCache);
+        }
+        RefreshStorageDiagnosticsText();
+        ShowMakawToast("Cleared WebView2 disk cache");
+    }
+
+    private void OnSettingsOpenProfileClick(object sender, RoutedEventArgs args)
+    {
+        if (string.IsNullOrEmpty(_profilePath)) return;
+        try { Process.Start(new ProcessStartInfo(_profilePath) { UseShellExecute = true }); }
+        catch { }
+    }
+
+    private async void OnSettingsExportJsonClick(object sender, RoutedEventArgs args)
+    {
+        if (_modalDialogOpen || _closing) return;
+        var path = await DocumentPicker.PickSaveFileAsync(
+            AppWindow.Id,
+            $"makaw-settings-{DateTime.Now:yyyyMMdd}.json",
+            "Makaw Settings JSON",
+            ".json",
+            _lifetime.Token);
+        if (string.IsNullOrEmpty(path)) return;
+        MakawSettingsStore.ExportSettingsJson(_profilePath, path);
+        ShowMakawToast($"Exported settings to {Path.GetFileName(path)}");
+    }
+
+    private async void OnSettingsImportJsonClick(object sender, RoutedEventArgs args)
+    {
+        if (_modalDialogOpen || _closing) return;
+        var path = await DocumentPicker.PickFileByExtensionsAsync(
+            AppWindow.Id, Microsoft.Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary, [".json"], _lifetime.Token);
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            _appSettings = MakawSettingsStore.ImportSettingsJson(_profilePath, path);
+            BrowserContentShield.ApplySettings(_appSettings);
+            BrowserAddress.SearchEngineId = _appSettings.SearchEngine;
+            BrowserAddress.CustomSearchTemplate = _appSettings.CustomSearchUrl;
+            _bookmarksBarVisible = _appSettings.ShowBookmarksBar;
+            ApplyThemePreference(_appSettings.Theme);
+            LoadSettingsIntoPanelUi();
+            UpdateBrowserSurface();
+            ShowMakawToast("Imported settings JSON");
+        }
+        catch (Exception ex) { ShowMakawToast($"Import failed: {ex.Message}"); }
+    }
+
+    private void OnSettingsResetDefaultsClick(object sender, RoutedEventArgs args)
+    {
+        _appSettings = MakawSettingsStore.ResetSettings(_profilePath);
+        BrowserContentShield.ApplySettings(_appSettings);
+        BrowserAddress.SearchEngineId = _appSettings.SearchEngine;
+        BrowserAddress.CustomSearchTemplate = _appSettings.CustomSearchUrl;
+        _bookmarksBarVisible = _appSettings.ShowBookmarksBar;
+        ApplyThemePreference(_appSettings.Theme);
+        LoadSettingsIntoPanelUi();
+        UpdateBrowserSurface();
+        ShowMakawToast("Reset all settings to defaults");
     }
 
     // ==================== 6. UNIFIED PERCH ACTIVITY FEED (WD-PARITY-ACTIVITY) ====================

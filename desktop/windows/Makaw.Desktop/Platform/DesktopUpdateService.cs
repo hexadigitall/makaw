@@ -65,7 +65,7 @@ internal static class DesktopUpdateService
         }
     }
 
-    internal static async Task<DesktopUpdateCheckResult> CheckForUpdateAsync(CancellationToken token)
+    internal static async Task<DesktopUpdateCheckResult> CheckForUpdateAsync(CancellationToken token, bool includePrerelease = false)
     {
         var current = CurrentVersion;
 
@@ -78,11 +78,11 @@ internal static class DesktopUpdateService
                 return new DesktopUpdateCheckResult(DesktopUpdateStatus.Error, current,
                     ErrorMessage: "Invalid MAKAW_UPDATE_FEED_URL.");
             }
-            return await CheckJsonFeedAsync(feedUri, current, token);
+            return await CheckJsonFeedAsync(feedUri, current, token, includePrerelease);
         }
 
         var apiUri = new Uri(ReleasesApiUrl);
-        var apiResult = await CheckJsonFeedAsync(apiUri, current, token);
+        var apiResult = await CheckJsonFeedAsync(apiUri, current, token, includePrerelease);
         if (apiResult.Status != DesktopUpdateStatus.Error)
         {
             return apiResult;
@@ -183,7 +183,7 @@ internal static class DesktopUpdateService
         }
     }
 
-    private static async Task<DesktopUpdateCheckResult> CheckJsonFeedAsync(Uri uri, Version current, CancellationToken token)
+    private static async Task<DesktopUpdateCheckResult> CheckJsonFeedAsync(Uri uri, Version current, CancellationToken token, bool includePrerelease = false)
     {
         try
         {
@@ -209,7 +209,7 @@ internal static class DesktopUpdateService
             {
                 foreach (var item in doc.RootElement.EnumerateArray())
                 {
-                    if (TryParseRelease(item) is { } parsed &&
+                    if (TryParseRelease(item, includePrerelease) is { } parsed &&
                         (best is null || parsed.Version > best.Version))
                     {
                         best = parsed;
@@ -218,7 +218,7 @@ internal static class DesktopUpdateService
             }
             else if (doc.RootElement.ValueKind == JsonValueKind.Object)
             {
-                best = TryParseRelease(doc.RootElement);
+                best = TryParseRelease(doc.RootElement, includePrerelease);
             }
 
             if (best is not null && best.Version > current)
@@ -297,11 +297,11 @@ internal static class DesktopUpdateService
         }
     }
 
-    private static DesktopUpdateInfo? TryParseRelease(JsonElement item)
+    private static DesktopUpdateInfo? TryParseRelease(JsonElement item, bool includePrerelease = false)
     {
         if (item.ValueKind != JsonValueKind.Object) return null;
         if (item.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) return null;
-        if (item.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True) return null;
+        if (!includePrerelease && item.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True) return null;
 
         var tag = item.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
         if (string.IsNullOrWhiteSpace(tag) || !TryParseWindowsTag(tag, out var version)) return null;

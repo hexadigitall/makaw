@@ -42,6 +42,12 @@ public sealed partial class MainWindow
         if (string.IsNullOrEmpty(_profilePath)) return "System";
         try
         {
+            var settings = MakawSettingsStore.Read(_profilePath);
+            if (settings.Theme is "Dark" or "Light" or "System" &&
+                File.Exists(Path.Combine(_profilePath, "makaw-settings.json")))
+            {
+                return settings.Theme;
+            }
             if (!File.Exists(ShellPreferencesPath)) return "System";
             var parsed = JsonSerializer.Deserialize<ShellPreferencesDto>(File.ReadAllText(ShellPreferencesPath));
             if (parsed?.Theme is "Dark" or "Light" or "System")
@@ -55,6 +61,15 @@ public sealed partial class MainWindow
 
     private void LoadShellPreferences()
     {
+        if (!string.IsNullOrEmpty(_profilePath))
+        {
+            var settings = MakawSettingsStore.Read(_profilePath);
+            if (settings.Theme is "Dark" or "Light" or "System")
+            {
+                _themePreference = settings.Theme;
+                return;
+            }
+        }
         _themePreference = ReadShellThemePreference();
     }
 
@@ -65,6 +80,13 @@ public sealed partial class MainWindow
         {
             Directory.CreateDirectory(_profilePath);
             File.WriteAllText(ShellPreferencesPath, JsonSerializer.Serialize(new ShellPreferencesDto { Theme = _themePreference }));
+            var cur = _appSettingsLoaded ? _appSettings : MakawSettingsStore.Read(_profilePath);
+            if (!string.Equals(cur.Theme, _themePreference, StringComparison.Ordinal))
+            {
+                cur.Theme = _themePreference;
+                _appSettings = cur;
+                MakawSettingsStore.Save(_profilePath, cur);
+            }
         }
         catch { }
     }
@@ -370,7 +392,9 @@ public sealed partial class MainWindow
 
         _ = Task.Run(async () =>
         {
-            var result = await DesktopUpdateService.CheckForUpdateAsync(cts.Token);
+            EnsureAppSettingsLoaded();
+            var includeBeta = string.Equals(_appSettings.UpdateChannel, "Beta", StringComparison.OrdinalIgnoreCase);
+            var result = await DesktopUpdateService.CheckForUpdateAsync(cts.Token, includeBeta);
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (cts.IsCancellationRequested || _closing) return;

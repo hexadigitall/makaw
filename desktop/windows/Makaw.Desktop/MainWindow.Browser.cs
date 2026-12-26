@@ -51,9 +51,10 @@ public sealed partial class MainWindow
         Add("Browser", ShowBrowser, () => _initialized && !_closing, VirtualKey.Number4);
         Add("BrowserNew", OpenBrowserTab, () => _initialized && !_closing && _tabs.Count < BrowserSession.TabLimit, VirtualKey.T);
         Add("BrowserNewPrivate", () => _ = OpenPrivateBrowserTabAsync(), () => _unified && _initialized && !_closing && _tabs.Count < BrowserSession.TabLimit);
+        Add("BrowserCloseAllPrivate", () => _ = CloseAllPrivateTabsAsync(), () => _unified && InBrowser && _tabs.Any(t => t.IsPrivate));
         Add("BrowserReopenClosed", ReopenClosedBrowserTab, () => _unified && InBrowser && _closedBrowserTabs.Count > 0 && _tabs.Count < BrowserSession.TabLimit);
         Add("BrowserShieldSiteToggle", ToggleCurrentSiteShieldPause, () => _unified && InBrowser && ActiveTab?.Engine?.Address is not null);
-        Add("BrowserClose", () => CloseBrowserTab(ActiveTab), () => InBrowser && ActiveTab is not null);
+        Add("BrowserClose", () => CloseBrowserTab(ActiveTab), () => InBrowser && ActiveTab is not null && !ActiveTab.IsPinned);
         Add("BrowserFocus", FocusAddress, () => InBrowser, VirtualKey.L);
         Add("BrowserGo", SubmitBrowserAddress, () => InBrowser && ActiveTab is { } tab &&
             tab.Engine?.State != BrowserLoadState.Starting && !string.IsNullOrWhiteSpace(BrowserAddressBox.Text));
@@ -74,7 +75,8 @@ public sealed partial class MainWindow
             () => InBrowser && ActiveTab?.Engine?.LastBlockedPopupUri is not null);
         return [BrowserNavigation, BrowserBack, BrowserForward, BrowserReload,
             BrowserGo, BrowserZoomButton, BrowserPopupAllowButton,
-            BrowserPopupDismissButton, BrowserNewPrivateMenu, BrowserReopenClosedMenu, BrowserShieldSiteMenu,
+            BrowserPopupDismissButton, BrowserNewPrivateMenu, BrowserCloseAllPrivateMenu, BrowserPrivateCloseAllBtn,
+            BrowserReopenClosedMenu, BrowserShieldSiteMenu,
             .. RegisterBrowserDownloadsCommands()];
     }
 
@@ -94,14 +96,66 @@ public sealed partial class MainWindow
 
     private async Task OpenPrivateBrowserTabAsync()
     {
-        if (_unified && PrivacyGateService.IsConfigured(_profilePath))
+        EnsureAppSettingsLoaded();
+        if (_unified && _appSettings.RequirePinForIncognito && PrivacyGateService.IsConfigured(_profilePath))
         {
             var unlocked = await EnsurePrivacyGateUnlockedAsync("open a Private tab");
             if (!unlocked) return;
         }
         if (!InBrowser) ShowPanel(ShellPanel.Browser);
         CreateBrowserTab(isPrivate: true);
-        FocusAddress();
+        if (BrowserPrivateSearchBox is not null && BrowserPrivateOverlay?.Visibility == Visibility.Visible)
+            BrowserPrivateSearchBox.Focus(FocusState.Programmatic);
+        else
+            FocusAddress();
+    }
+
+    private void OnBrowserPrivateSearchKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != VirtualKey.Enter) return;
+        var text = BrowserPrivateSearchBox.Text.Trim();
+        if (text.Length == 0) return;
+        BrowserPrivateSearchBox.Text = string.Empty;
+        OpenUrlInActiveTab(text);
+        args.Handled = true;
+    }
+
+    private Task CloseAllPrivateTabsAsync()
+    {
+        var privTabs = _tabs.Where(t => t.IsPrivate).ToArray();
+        if (privTabs.Length == 0) return Task.CompletedTask;
+        var lastEngine = privTabs.Select(t => t.Engine).LastOrDefault(e => e is not null);
+        _changingTabs = true;
+        foreach (var t in privTabs)
+        {
+            _tabs.Remove(t);
+            BrowserTabStrip.TabItems.Remove(t.Item);
+            if (t.Engine is { } eng && ReferenceEquals(eng, lastEngine))
+            {
+                t.Engine = null;
+                BrowserViewport.Children.Remove(eng.View);
+            }
+            else
+            {
+                ReleaseBrowserEngine(t);
+            }
+        }
+        if (_tabs.Count == 0)
+        {
+            BrowserTabStrip.SelectedItem = AddBrowserTab(null, isPrivate: false).Item;
+        }
+        else if (ActiveTab is null)
+        {
+            BrowserTabStrip.SelectedItem = _tabs[^1].Item;
+        }
+        _changingTabs = false;
+        ShowSelectedBrowserTab();
+        ShowMakawToast("Incognito tabs closed and session data cleared");
+        if (lastEngine is not null)
+        {
+            _ = ClearAndDisposePrivateEngineAsync(lastEngine);
+        }
+        return Task.CompletedTask;
     }
 
     private void ReopenClosedBrowserTab()
@@ -120,7 +174,10 @@ public sealed partial class MainWindow
     private void ToggleCurrentSiteShieldPause()
     {
         if (ActiveTab?.Engine?.Address is not { } uri) return;
+        EnsureAppSettingsLoaded();
         var paused = BrowserContentShield.ToggleSitePause(uri.IdnHost);
+        _appSettings.ShieldPausedHosts = [.. BrowserContentShield.GetPausedHosts()];
+        MakawSettingsStore.Save(_profilePath, _appSettings);
         foreach (var tab in _tabs) tab.Engine?.SyncShieldSetting();
         UpdateBrowserSurface();
         BrowserStatus.Text = paused
@@ -198,6 +255,16 @@ public sealed partial class MainWindow
                 CloseBrowserTab(other);
             }
         };
+        var closeRight = new MenuFlyoutItem { Text = "Close Tabs to the Right" };
+        closeRight.Click += (_, _) =>
+        {
+            var idx = _tabs.IndexOf(tab);
+            if (idx < 0) return;
+            foreach (var right in _tabs.Skip(idx + 1).Where(t => !t.IsPinned).ToArray())
+            {
+                CloseBrowserTab(right);
+            }
+        };
         var close = new MenuFlyoutItem { Text = "Close Tab" };
         close.Click += (_, _) => CloseBrowserTab(tab);
         flyout.Opening += (_, _) =>
@@ -205,13 +272,33 @@ public sealed partial class MainWindow
             pin.Text = tab.IsPinned ? "Unpin Tab" : "Pin Tab";
             close.IsEnabled = !tab.IsPinned;
             closeOthers.IsEnabled = _tabs.Any(t => t != tab && !t.IsPinned);
+            var idx = _tabs.IndexOf(tab);
+            closeRight.IsEnabled = idx >= 0 && _tabs.Skip(idx + 1).Any(t => !t.IsPinned);
         };
         flyout.Items.Add(duplicate);
         flyout.Items.Add(pin);
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(closeOthers);
+        flyout.Items.Add(closeRight);
         flyout.Items.Add(close);
         return flyout;
+    }
+
+    private void OnBrowserTabItemsChanged(TabView sender, Windows.Foundation.Collections.IVectorChangedEventArgs args)
+    {
+        if (_changingTabs || _tabs.Count == 0 || sender.TabItems.Count != _tabs.Count) return;
+        var reordered = new List<BrowserTab>(_tabs.Count);
+        foreach (var raw in sender.TabItems)
+        {
+            if (raw is TabViewItem tvi && _tabs.Find(t => t.Item == tvi) is { } match)
+                reordered.Add(match);
+        }
+        if (reordered.Count == _tabs.Count)
+        {
+            _tabs.Clear();
+            _tabs.AddRange(reordered);
+            _browserSessionDirty = true;
+        }
     }
 
     private void UpdateBrowserTabHeader(BrowserTab tab)
@@ -243,8 +330,10 @@ public sealed partial class MainWindow
 
     private void RestoreBrowserTabs()
     {
+        EnsureAppSettingsLoaded();
         _changingTabs = true;
-        if (_browserRestore.Session is { } session)
+        var startHomeOnly = _unified && string.Equals(_appSettings.StartupBehavior, "StartAtHome", StringComparison.OrdinalIgnoreCase);
+        if (!startHomeOnly && _browserRestore.Session is { } session)
         {
             var destinations = _unified
                 ? session.Tabs.Select(t => IsLoopbackUrl(t) ? null : t).ToArray()
@@ -255,7 +344,16 @@ public sealed partial class MainWindow
             }
             else
             {
-                foreach (var destination in destinations) AddBrowserTab(destination);
+                for (var i = 0; i < destinations.Length; i++)
+                {
+                    var tab = AddBrowserTab(destinations[i]);
+                    if (session.PinnedIndices.Contains(i))
+                    {
+                        tab.IsPinned = true;
+                        tab.Item.IsClosable = false;
+                        UpdateBrowserTabHeader(tab);
+                    }
+                }
                 BrowserTabStrip.SelectedItem = _tabs[Math.Clamp(session.SelectedIndex, 0, _tabs.Count - 1)].Item;
             }
         }
@@ -273,9 +371,10 @@ public sealed partial class MainWindow
         ShowSelectedBrowserTab();
     }
 
-    private void CloseBrowserTab(BrowserTab? tab)
+    private void CloseBrowserTab(BrowserTab? tab, bool force = false)
     {
         if (tab is null || !InBrowser) return;
+        if (tab.IsPinned && !force) return;
         var index = _tabs.IndexOf(tab);
         if (index < 0) return;
         if (!tab.IsPrivate && !string.IsNullOrWhiteSpace(tab.CommittedDestination))
@@ -283,17 +382,51 @@ public sealed partial class MainWindow
             _closedBrowserTabs.Push(tab.CommittedDestination);
         }
         var selected = ActiveTab;
+        var wasPrivate = tab.IsPrivate;
         _changingTabs = true;
-        if (!tab.IsPrivate) _browserSessionDirty = true;
+        if (!wasPrivate) _browserSessionDirty = true;
         _tabs.RemoveAt(index);
         BrowserTabStrip.TabItems.Remove(tab.Item);
-        ReleaseBrowserEngine(tab);
-        if (_tabs.Count != 0)
-            BrowserTabStrip.SelectedItem = selected is not null && selected != tab ? selected.Item : _tabs[Math.Min(index, _tabs.Count - 1)].Item;
+        var closingLastPrivate = wasPrivate && !_tabs.Any(t => t.IsPrivate);
+        if (closingLastPrivate && tab.Engine is { } privEng)
+        {
+            tab.Engine = null;
+            BrowserViewport.Children.Remove(privEng.View);
+            _ = ClearAndDisposePrivateEngineAsync(privEng);
+        }
+        else
+        {
+            ReleaseBrowserEngine(tab);
+        }
+
+        var hasRegularRemaining = _tabs.Any(t => !t.IsPrivate);
+        if (_tabs.Count == 0 || (!wasPrivate && !hasRegularRemaining))
+        {
+            // Android TabCloseTransition parity: closing the last regular tab
+            // never auto-reveals an open Private tab.
+            var fresh = AddBrowserTab(null, isPrivate: false);
+            BrowserTabStrip.SelectedItem = fresh.Item;
+        }
+        else if (selected is not null && selected != tab)
+        {
+            BrowserTabStrip.SelectedItem = selected.Item;
+        }
+        else
+        {
+            var sameMode = _tabs.Where(t => t.IsPrivate == wasPrivate).ToList();
+            var fallback = sameMode.Count > 0 ? sameMode[^1] : _tabs[Math.Min(index, _tabs.Count - 1)];
+            BrowserTabStrip.SelectedItem = fallback.Item;
+        }
         _changingTabs = false;
-        if (_tabs.Count == 0) CreateBrowserTab(false);
-        else ShowSelectedBrowserTab();
+        ShowSelectedBrowserTab();
         if (tab == selected) FocusAddress();
+    }
+
+    private static async Task ClearAndDisposePrivateEngineAsync(BrowserTabEngine engine)
+    {
+        try { await engine.ClearPrivateProfileDataAsync(); }
+        catch { }
+        finally { engine.Dispose(); }
     }
 
     private void OnBrowserAddTab(TabView sender, object args) => Execute("BrowserNew");
@@ -403,7 +536,9 @@ public sealed partial class MainWindow
             HideBrowserSuggestions();
             return;
         }
-        _browserSuggestions = OmniboxSuggestionEngine.Rank(q, _browserBookmarks, _browserHistory, 7);
+        // Incognito zero-leak: never surface browsing history in Private tab suggestions.
+        var historySource = ActiveTab?.IsPrivate == true ? [] : _browserHistory;
+        _browserSuggestions = OmniboxSuggestionEngine.Rank(q, _browserBookmarks, historySource, 7);
         BrowserSuggestList.ItemsSource = _browserSuggestions;
         BrowserSuggestList.SelectedIndex = -1;
         BrowserSuggestPopup.Visibility = _browserSuggestions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -478,15 +613,26 @@ public sealed partial class MainWindow
 
     private async Task OpenInBrowserTabAsync(BrowserTab tab, Uri address)
     {
+        EnsureAppSettingsLoaded();
         if (tab.Engine is null || tab.Engine.NeedsController)
         {
             ReleaseBrowserEngine(tab);
-            var allowDownloads = _downloadsPreview && !tab.IsPrivate;
+            var allowDownloads = _downloadsPreview;
+            var mobileUa = string.Equals(_appSettings.DesktopSiteMode, "Mobile", StringComparison.OrdinalIgnoreCase);
             var engine = tab.Engine = new BrowserTabEngine(
-                allowDownloads ? args => BeginBrowserDownload(tab, args) : null,
+                !_unified && allowDownloads && !tab.IsPrivate ? args => BeginBrowserDownload(tab, args) : null,
                 allowDownloads ? Path.Combine(_browserDataPath, "unapproved-downloads") : null,
                 _unified ? uri => OpenUrlInNewTab(uri, tab.IsPrivate) : null,
-                tab.IsPrivate);
+                tab.IsPrivate,
+                devToolsEnabled: _appSettings.DevToolsEnabled,
+                sitePermissionDefault: _appSettings.SitePermissionDefault,
+                mobileUserAgent: mobileUa,
+                doNotTrack: _appSettings.DoNotTrack,
+                requestPermission: _unified ? RequestSitePermissionAsync : null,
+                resolveDirectDownload: allowDownloads ? ResolveDirectBrowserDownloadPath : null,
+                onDirectDownloadStarted: allowDownloads ? (dlUri, path, op) => BeginDirectWebViewDownload(tab, dlUri, path, op) : null);
+            var initZoom = Math.Clamp(_appSettings.DefaultZoomPercent, 50, 250) / 100.0;
+            if (Math.Abs(initZoom - 1.0) > 0.01) engine.SetZoom(initZoom);
             AutomationProperties.SetName(engine.View, tab.IsPrivate ? "Private web page content" : "Web page content");
             engine.DestinationCommitted += destination =>
             {
@@ -510,13 +656,37 @@ public sealed partial class MainWindow
                 if (engine.State == BrowserLoadState.Ready || engine.Title != "New Tab")
                 {
                     UpdateBrowserTabHeader(tab);
-                    ToolTipService.SetToolTip(tab.Item, tab.IsPrivate ? $"Private · {engine.Title}" : engine.Title);
+                    ToolTipService.SetToolTip(tab.Item, tab.IsPrivate ? $"Incognito · {engine.Title}" : engine.Title);
                 }
                 if (tab == ActiveTab) UpdateBrowserSurface();
             };
             BrowserViewport.Children.Add(engine.View);
         }
         await tab.Engine.OpenAsync(address, GetBrowserEnvironmentAsync, _lifetime.Token);
+    }
+
+    private async Task<CoreWebView2PermissionState> RequestSitePermissionAsync(Uri uri, CoreWebView2PermissionKind kind)
+    {
+        if (_modalDialogOpen || _closing || Root.XamlRoot is not { } root)
+            return CoreWebView2PermissionState.Deny;
+        _modalDialogOpen = true;
+        try
+        {
+            var dlg = new ContentDialog
+            {
+                XamlRoot = root,
+                RequestedTheme = Root.ActualTheme,
+                Title = $"{uri.IdnHost} wants permission",
+                Content = $"Allow {uri.IdnHost} to access {kind}?",
+                PrimaryButtonText = "Allow",
+                CloseButtonText = "Block",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            var res = await dlg.ShowAsync();
+            return res == ContentDialogResult.Primary ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+        }
+        catch { return CoreWebView2PermissionState.Deny; }
+        finally { _modalDialogOpen = false; }
     }
 
     private Task<CoreWebView2Environment> GetBrowserEnvironmentAsync()
@@ -543,7 +713,8 @@ public sealed partial class MainWindow
         var snapshot = BrowserSession.Capture(
             _tabs.Select(tab => new BrowserTabAnchor(
                 _unified && (tab.IsPrivate || IsLoopbackUrl(tab.CommittedDestination)) ? null : tab.CommittedDestination,
-                tab.IsPrivate)).ToArray(),
+                tab.IsPrivate,
+                tab.IsPinned)).ToArray(),
             ActiveTab is { } selected ? _tabs.IndexOf(selected) : 0);
         if (!await Task.Run(() => store.TrySave(snapshot)))
             System.Diagnostics.Debug.WriteLine("Browser tab positions could not be saved in this profile.");
@@ -576,7 +747,7 @@ public sealed partial class MainWindow
         BrowserTabStrip.IsAddTabButtonVisible = _tabs.Count < BrowserSession.TabLimit;
         if (!_unified) BrowserDownloadsPanel.Visibility = InDownloads ? Visibility.Visible : Visibility.Collapsed;
         BrowserLoadProgress.Visibility = engine?.IsLoading == true ? Visibility.Visible : Visibility.Collapsed;
-        BrowserReloadIcon.Symbol = engine?.IsLoading == true ? Symbol.Cancel : Symbol.Refresh;
+        BrowserReloadIcon.Glyph = engine?.IsLoading == true ? "\uE711" : "\uE72C";
         ToolTipService.SetToolTip(BrowserReload, engine?.IsLoading == true ? "Stop loading" : "Reload (Ctrl+R)");
         var zoomPct = (int)Math.Round((engine?.ZoomFactor ?? 1.0) * 100);
         BrowserZoomButton.Content = $"{zoomPct}%";
@@ -592,12 +763,38 @@ public sealed partial class MainWindow
             BrowserPopupBanner.Visibility = Visibility.Collapsed;
         }
 
+        var isPriv = tab?.IsPrivate == true;
+        var privCount = _tabs.Count(t => t.IsPrivate);
+
+        // Dedicated dark Incognito surface vs theme canvas
+        if (isPriv)
+        {
+            BrowserAddressBar.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 32, 33, 36));
+            BrowserAddressBar.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 124, 58, 237));
+        }
+        else
+        {
+            BrowserAddressBar.ClearValue(Microsoft.UI.Xaml.Controls.Border.BackgroundProperty);
+            BrowserAddressBar.ClearValue(Microsoft.UI.Xaml.Controls.Border.BorderBrushProperty);
+        }
+
         // Only cover the page for New Tab or hard Network Failure — never hide progressive web loads!
-        BrowserOverlay.Visibility = ((!_unified && InDownloads) || state is BrowserLoadState.New or BrowserLoadState.Failed)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        BrowserPrivateBadge.Visibility = tab?.IsPrivate == true ? Visibility.Visible : Visibility.Collapsed;
-        if (tab?.IsPrivate == true && _browserDrawer == BrowserDrawerMode.Assistant)
+        var showNtp = (!_unified && InDownloads) || state is BrowserLoadState.New or BrowserLoadState.Failed;
+        var showPrivateNtp = isPriv && state == BrowserLoadState.New && (!InDownloads || _unified);
+        BrowserPrivateOverlay.Visibility = showPrivateNtp ? Visibility.Visible : Visibility.Collapsed;
+        BrowserOverlay.Visibility = (showNtp && !showPrivateNtp) ? Visibility.Visible : Visibility.Collapsed;
+        BrowserPrivateBadge.Visibility = isPriv ? Visibility.Visible : Visibility.Collapsed;
+        if (BrowserPrivateBadgeText is not null)
+            BrowserPrivateBadgeText.Text = privCount > 1 ? $"Incognito · {privCount}" : "Incognito";
+        if (BrowserMobileUaMenu is not null)
+            BrowserMobileUaMenu.IsChecked = engine?.IsMobileUserAgent ?? string.Equals(_appSettings.DesktopSiteMode, "Mobile", StringComparison.OrdinalIgnoreCase);
+
+        var engineLabel = BrowserAddress.GetSearchEngineLabel();
+        BrowserAddressBox.PlaceholderText = isPriv ? $"Search {engineLabel} Incognito or enter address…" : $"Search {engineLabel} or enter web address…";
+        if (BrowserNewTabSearch is not null) BrowserNewTabSearch.PlaceholderText = $"Search {engineLabel} or enter an HTTPS address…";
+        if (BrowserPrivateSearchBox is not null) BrowserPrivateSearchBox.PlaceholderText = $"Search {engineLabel} Incognito or enter an HTTPS address…";
+
+        if (isPriv && _browserDrawer == BrowserDrawerMode.Assistant)
         {
             SetBrowserDrawer(BrowserDrawerMode.None);
         }

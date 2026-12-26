@@ -67,7 +67,12 @@ internal sealed class BrowserSessionStore(string profileDirectory)
                 INSERT INTO browser_session(id, payload) VALUES (1, $payload)
                 ON CONFLICT(id) DO UPDATE SET payload = excluded.payload;
                 """;
-            command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(new { tabs = session.Tabs, selected = session.SelectedIndex }));
+            command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(new
+            {
+                tabs = session.Tabs,
+                selected = session.SelectedIndex,
+                pinned = session.PinnedIndices,
+            }));
             command.ExecuteNonQuery();
             transaction.Commit();
             return true;
@@ -110,7 +115,8 @@ internal sealed class BrowserSessionStore(string profileDirectory)
     {
         using var document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 3 });
         var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 2 ||
+        var propCount = root.ValueKind == JsonValueKind.Object ? root.EnumerateObject().Count() : 0;
+        if (propCount is < 2 or > 3 ||
             !root.TryGetProperty("tabs", out var entries) || entries.ValueKind != JsonValueKind.Array ||
             entries.GetArrayLength() is < 1 or > BrowserSession.TabLimit ||
             !root.TryGetProperty("selected", out var selection) || selection.ValueKind != JsonValueKind.Number ||
@@ -121,7 +127,16 @@ internal sealed class BrowserSessionStore(string profileDirectory)
             if (entry.ValueKind is not (JsonValueKind.Null or JsonValueKind.String)) return null;
             tabs.Add(entry.GetString());
         }
-        return BrowserSession.Validate(tabs, index);
+        var pinned = new List<int>();
+        if (root.TryGetProperty("pinned", out var pinnedEl) && pinnedEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var p in pinnedEl.EnumerateArray())
+            {
+                if (p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var pIdx))
+                    pinned.Add(pIdx);
+            }
+        }
+        return BrowserSession.Validate(tabs, index, pinned);
     }
 
     private static bool IsStorageFailure(Exception ex) => ex is IOException or UnauthorizedAccessException or SqliteException;

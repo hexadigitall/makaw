@@ -19,6 +19,8 @@ internal sealed class BrowserDownload(BrowserDownloadRequest request, DownloadSt
     private readonly long _requestedAt = Stopwatch.GetTimestamp();
     private BrowserDownloadRequest? _request = request;
     private DownloadDestination? _destination;
+    internal string RequestAddress { get; } = request.Address.AbsoluteUri;
+    internal string? SavedPath { get; private set; }
     internal bool HasDestination => _destination is not null;
     internal DownloadPhase Phase { get; private set; }
     internal string? Message { get; set; }
@@ -98,6 +100,7 @@ internal sealed class BrowserDownload(BrowserDownloadRequest request, DownloadSt
                 try
                 {
                     await Task.Run(() => destination.Commit(Received, Total));
+                    SavedPath = destination.FinalPath;
                     message = "Saved to " + destination.FinalPath;
                 }
                 catch (Exception ex) when (IsError(ex))

@@ -10,19 +10,41 @@ internal enum BrowserLoadState { New, Starting, Loading, Ready, Failed }
 
 // The shell owns effective visibility and focus. Each live tab owns one controller and
 // its navigation history. Downloads are denied unless the shell supplies an isolated host workflow.
-internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offered, string Notice)>? requestDownload = null,
-    string? unapprovedFolder = null, Action<Uri>? openInNewTab = null, bool isPrivate = false) : IDisposable
+internal sealed class BrowserTabEngine(
+    Func<BrowserDownloadRequest, (bool Offered, string Notice)>? requestDownload = null,
+    string? unapprovedFolder = null,
+    Action<Uri>? openInNewTab = null,
+    bool isPrivate = false,
+    bool devToolsEnabled = true,
+    string sitePermissionDefault = "Ask",
+    bool mobileUserAgent = false,
+    bool doNotTrack = true,
+    Func<Uri, CoreWebView2PermissionKind, Task<CoreWebView2PermissionState>>? requestPermission = null,
+    Func<Uri, string, long, bool, string?>? resolveDirectDownload = null,
+    Action<Uri, string, NativeDownloadOperation>? onDirectDownloadStarted = null) : IDisposable
 {
+    private const string MobileUserAgentString =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
     private CoreWebView2? _core;
     private BrowserAttachmentGate? _attachments;
     private DownloadStartingSubscription? _downloadSubscription;
     private readonly JsDialogFloodGuard _dialogGuard = new();
     private readonly List<SniffedMediaStream> _sniffedStreams = [];
+    private readonly Dictionary<string, CoreWebView2PermissionState> _permissionDecisions = new(StringComparer.OrdinalIgnoreCase);
+    private string _defaultUserAgent = "";
+    private bool _devToolsEnabled = devToolsEnabled;
+    private string _sitePermissionDefault = sitePermissionDefault;
+    private bool _mobileUserAgent = mobileUserAgent;
+    private bool _doNotTrack = doNotTrack;
+    private string? _lastFindQuery;
+    private int _lastFindIndex = -1;
     private ulong? _navigation;
     private Uri? _pageAddress;
     private Uri? _attachmentAddress;
     private bool _disposed;
     internal bool IsPrivate { get; } = isPrivate;
+    internal bool IsMobileUserAgent => _mobileUserAgent;
     internal WebView2 View { get; } = new() { AllowDrop = false };
     internal Uri? Address { get; private set; }
     internal string Title { get; private set; } = "New Tab";
@@ -55,18 +77,18 @@ internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offere
             Update(BrowserLoadState.Starting, "Starting the browser engine…");
             try
             {
-                var environment = await getEnvironment().WaitAsync(TimeSpan.FromSeconds(20), lifetime);
+                var environment = await getEnvironment().WaitAsync(TimeSpan.FromSeconds(30), lifetime);
                 if (_disposed || lifetime.IsCancellationRequested) return;
                 if (IsPrivate)
                 {
                     var options = environment.CreateCoreWebView2ControllerOptions();
                     options.ProfileName = "MakawPrivate";
                     options.IsInPrivateModeEnabled = true;
-                    await View.EnsureCoreWebView2Async(environment, options).AsTask().WaitAsync(TimeSpan.FromSeconds(20), lifetime);
+                    await View.EnsureCoreWebView2Async(environment, options).AsTask().WaitAsync(TimeSpan.FromSeconds(30), lifetime);
                 }
                 else
                 {
-                    await View.EnsureCoreWebView2Async(environment).AsTask().WaitAsync(TimeSpan.FromSeconds(20), lifetime);
+                    await View.EnsureCoreWebView2Async(environment).AsTask().WaitAsync(TimeSpan.FromSeconds(30), lifetime);
                 }
                 if (_disposed || lifetime.IsCancellationRequested) return;
                 var core = View.CoreWebView2 ?? throw new InvalidOperationException("Missing WebView2 controller.");
@@ -170,21 +192,34 @@ internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offere
 
     private async Task AttachAsync(CoreWebView2 core, CancellationToken lifetime)
     {
-        if (unapprovedFolder is not null)
+        if (unapprovedFolder is not null && !core.Profile.IsInPrivateModeEnabled)
         {
-            Directory.CreateDirectory(unapprovedFolder);
-            core.Profile.DefaultDownloadFolderPath = unapprovedFolder;
+            try
+            {
+                Directory.CreateDirectory(unapprovedFolder);
+                core.Profile.DefaultDownloadFolderPath = unapprovedFolder;
+            }
+            catch { }
         }
         _core = core;
         var settings = core.Settings;
+        _defaultUserAgent = settings.UserAgent;
         settings.IsPasswordAutosaveEnabled = false;
         settings.IsGeneralAutofillEnabled = false;
         settings.AreHostObjectsAllowed = false;
         settings.IsWebMessageEnabled = false;
-        settings.AreDevToolsEnabled = false;
+        settings.AreDevToolsEnabled = _devToolsEnabled;
         settings.AreDefaultContextMenusEnabled = true;
-        settings.AreBrowserAcceleratorKeysEnabled = false;
+        settings.AreBrowserAcceleratorKeysEnabled = true;
         settings.AreDefaultScriptDialogsEnabled = false;
+        if (_mobileUserAgent) settings.UserAgent = MobileUserAgentString;
+        try
+        {
+            core.Profile.PreferredTrackingPreventionLevel = (_doNotTrack || BrowserContentShield.BlockTrackers)
+                ? CoreWebView2TrackingPreventionLevel.Balanced
+                : CoreWebView2TrackingPreventionLevel.None;
+        }
+        catch { }
 
         core.ScriptDialogOpening += OnScriptDialogOpening;
         core.NavigationStarting += OnStarting;
@@ -263,22 +298,245 @@ internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offere
         }
     }
 
-    internal async Task FindInPageAsync(string query, bool backwards)
+    internal async Task<(int Current, int Total)> FindInPageAsync(string query, bool backwards)
     {
-        if (_core is not { } core || _disposed || NeedsController || string.IsNullOrEmpty(query)) return;
+        if (_core is not { } core || _disposed || NeedsController || string.IsNullOrEmpty(query)) return (0, 0);
         try
         {
+            var sameQuery = string.Equals(_lastFindQuery, query, StringComparison.Ordinal);
+            _lastFindQuery = query;
+            var step = backwards ? -1 : 1;
+            var startIdx = sameQuery ? _lastFindIndex + step : (backwards ? -1 : 0);
             var escaped = JsonSerializer.Serialize(query);
-            await core.ExecuteScriptAsync($"window.find({escaped}, false, {(backwards ? "true" : "false")}, true, false, false, false);");
+            var script = $$"""
+                (() => {
+                  const q = {{escaped}};
+                  const lower = q.toLowerCase();
+                  document.querySelectorAll('mark[data-makaw-find="1"]').forEach(m => {
+                    const p = m.parentNode;
+                    if (!p) return;
+                    p.replaceChild(document.createTextNode(m.textContent || ''), m);
+                    p.normalize();
+                  });
+                  if (!q || !document.body) return { current: 0, total: 0 };
+                  const skip = new Set(['SCRIPT','STYLE','NOSCRIPT','TEXTAREA','INPUT','SELECT']);
+                  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+                    acceptNode(node) {
+                      const el = node.parentElement;
+                      if (!el || skip.has(el.tagName)) return NodeFilter.FILTER_REJECT;
+                      const cs = getComputedStyle(el);
+                      if (cs.display === 'none' || cs.visibility === 'hidden') return NodeFilter.FILTER_REJECT;
+                      return (node.nodeValue || '').toLowerCase().includes(lower) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+                    }
+                  });
+                  const nodes = [];
+                  let n;
+                  while ((n = walker.nextNode())) nodes.push(n);
+                  const marks = [];
+                  for (const textNode of nodes) {
+                    const val = textNode.nodeValue || '';
+                    const valLower = val.toLowerCase();
+                    let pos = 0, idx;
+                    const frag = document.createDocumentFragment();
+                    while ((idx = valLower.indexOf(lower, pos)) !== -1) {
+                      if (idx > pos) frag.appendChild(document.createTextNode(val.slice(pos, idx)));
+                      const mark = document.createElement('mark');
+                      mark.setAttribute('data-makaw-find', '1');
+                      mark.style.cssText = 'background:#fde047;color:#111827;border-radius:2px;padding:0 1px;';
+                      mark.textContent = val.slice(idx, idx + q.length);
+                      frag.appendChild(mark);
+                      marks.push(mark);
+                      pos = idx + q.length;
+                    }
+                    if (pos < val.length) frag.appendChild(document.createTextNode(val.slice(pos)));
+                    textNode.parentNode && textNode.parentNode.replaceChild(frag, textNode);
+                  }
+                  const total = marks.length;
+                  if (total === 0) return { current: 0, total: 0 };
+                  let target = {{startIdx}};
+                  target = ((target % total) + total) % total;
+                  const active = marks[target];
+                  active.style.cssText = 'background:#fb923c;color:#111827;border-radius:2px;padding:0 1px;outline:2px solid #ea580c;';
+                  active.scrollIntoView({ block: 'center', inline: 'nearest' });
+                  return { current: target + 1, total };
+                })()
+                """;
+            var raw = await core.ExecuteScriptAsync(script);
+            using var doc = JsonDocument.Parse(raw);
+            var current = doc.RootElement.TryGetProperty("current", out var c) ? c.GetInt32() : 0;
+            var total = doc.RootElement.TryGetProperty("total", out var t) ? t.GetInt32() : 0;
+            _lastFindIndex = current > 0 ? current - 1 : -1;
+            return (current, total);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or JsonException)
+        {
+            return (0, 0);
+        }
     }
 
     internal async Task ClearFindSelectionAsync()
     {
+        _lastFindQuery = null;
+        _lastFindIndex = -1;
         if (_core is not { } core || _disposed || NeedsController) return;
-        try { await core.ExecuteScriptAsync("window.getSelection()?.removeAllRanges();"); }
+        try
+        {
+            await core.ExecuteScriptAsync("""
+                (() => {
+                  document.querySelectorAll('mark[data-makaw-find="1"]').forEach(m => {
+                    const p = m.parentNode;
+                    if (!p) return;
+                    p.replaceChild(document.createTextNode(m.textContent || ''), m);
+                    p.normalize();
+                  });
+                  window.getSelection()?.removeAllRanges();
+                })()
+                """);
+        }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+    }
+
+    internal void SetDevToolsEnabled(bool enabled)
+    {
+        _devToolsEnabled = enabled;
+        if (_core is { } core && !_disposed && !NeedsController) core.Settings.AreDevToolsEnabled = enabled;
+    }
+
+    internal void SetSitePermissionPolicy(string policy, bool doNotTrack)
+    {
+        _sitePermissionDefault = policy;
+        _doNotTrack = doNotTrack;
+        if (_core is { } core && !_disposed && !NeedsController)
+        {
+            try
+            {
+                core.Profile.PreferredTrackingPreventionLevel = (doNotTrack || BrowserContentShield.BlockTrackers)
+                    ? CoreWebView2TrackingPreventionLevel.Balanced
+                    : CoreWebView2TrackingPreventionLevel.None;
+            }
+            catch { }
+        }
+    }
+
+    internal void SetMobileUserAgent(bool mobile)
+    {
+        _mobileUserAgent = mobile;
+        if (_core is { } core && !_disposed && !NeedsController)
+        {
+            core.Settings.UserAgent = mobile ? MobileUserAgentString : _defaultUserAgent;
+            Reload();
+        }
+        Changed?.Invoke();
+    }
+
+    internal void OpenDevTools()
+    {
+        if (_core is { } core && !_disposed && !NeedsController)
+        {
+            core.Settings.AreDevToolsEnabled = true;
+            try { core.OpenDevToolsWindow(); } catch { }
+        }
+    }
+
+    internal void ShowPrintUi()
+    {
+        if (_core is { } core && !_disposed && !NeedsController)
+        {
+            try { core.ShowPrintUI(CoreWebView2PrintDialogKind.Browser); } catch { }
+        }
+    }
+
+    internal async Task<bool> PrintToPdfAsync(string path)
+    {
+        if (_core is not { } core || _disposed || NeedsController) return false;
+        return await core.PrintToPdfAsync(path, null);
+    }
+
+    internal async Task<bool> CaptureScreenshotAsync(string path)
+    {
+        if (_core is not { } core || _disposed || NeedsController) return false;
+        using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+        stream.Seek(0);
+        using var read = stream.AsStreamForRead();
+        await using var fs = File.Create(path);
+        await read.CopyToAsync(fs);
+        return true;
+    }
+
+    internal async Task<bool> EnterReaderModeAsync(bool darkTheme)
+    {
+        if (_core is not { } core || _disposed || NeedsController) return false;
+        try
+        {
+            var raw = await core.ExecuteScriptAsync("""
+                (() => {
+                  const title = document.title || location.hostname;
+                  const root = document.querySelector('article, main, [role="main"]') || document.body;
+                  const clone = root ? root.cloneNode(true) : null;
+                  if (!clone) return null;
+                  clone.querySelectorAll('script,style,nav,aside,footer,header,form,iframe,ins,.adsbygoogle').forEach(e => e.remove());
+                  const blocks = Array.from(clone.querySelectorAll('h1,h2,h3,p,blockquote,li,pre'))
+                    .map(el => ({ tag: el.tagName.toLowerCase(), text: (el.innerText || '').trim() }))
+                    .filter(b => b.text.length > 0 && (b.tag !== 'li' || b.text.length > 8))
+                    .slice(0, 400);
+                  return { title, url: location.href, blocks };
+                })()
+                """);
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            var title = doc.RootElement.TryGetProperty("title", out var t) ? t.GetString() ?? "Reader View" : "Reader View";
+            var url = doc.RootElement.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
+            var sb = new System.Text.StringBuilder();
+            var bg = darkTheme ? "#111827" : "#f8fafc";
+            var fg = darkTheme ? "#e5e7eb" : "#0f172a";
+            var muted = darkTheme ? "#9ca3af" : "#475569";
+            var link = darkTheme ? "#60a5fa" : "#2563eb";
+            var card = darkTheme ? "#1f2937" : "#ffffff";
+            sb.Append($"<!doctype html><html><head><meta charset='utf-8'><title>{System.Net.WebUtility.HtmlEncode(title)}</title>");
+            sb.Append($"<style>body{{margin:0;background:{bg};color:{fg};font:18px/1.75 Georgia,'Segoe UI',serif;}}main{{max-width:1040px;margin:28px auto;padding:32px 44px;background:{card};border-radius:12px;}}h1{{font-family:'Segoe UI',sans-serif;line-height:1.25;margin-top:0;}}a{{color:{link};}}.meta{{color:{muted};font:13px 'Segoe UI',sans-serif;margin-bottom:24px;}}pre{{overflow-x:auto;padding:12px;border-radius:8px;background:rgba(128,128,128,0.12);font-size:14px;}}blockquote{{border-left:3px solid {link};padding-left:14px;margin-left:0;color:{muted};}}</style></head><body><main>");
+            sb.Append($"<div class='meta'>Makaw Reader Mode · <a href='{System.Net.WebUtility.HtmlEncode(url)}'>Return to original page</a></div>");
+            sb.Append($"<h1>{System.Net.WebUtility.HtmlEncode(title)}</h1>");
+            if (doc.RootElement.TryGetProperty("blocks", out var blocks) && blocks.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var b in blocks.EnumerateArray())
+                {
+                    var tag = b.TryGetProperty("tag", out var tg) ? tg.GetString() ?? "p" : "p";
+                    var txt = b.TryGetProperty("text", out var tx) ? tx.GetString() ?? "" : "";
+                    var safeTag = tag is "h1" or "h2" or "h3" or "blockquote" or "pre" or "li" or "p" ? tag : "p";
+                    sb.Append($"<{safeTag}>{System.Net.WebUtility.HtmlEncode(txt)}</{safeTag}>");
+                }
+            }
+            sb.Append("</main></body></html>");
+            core.NavigateToString(sb.ToString());
+            SetNotice("Reader Mode enabled");
+            return true;
+        }
+        catch { return false; }
+    }
+
+    internal async Task ClearProfileDataAsync(CoreWebView2BrowsingDataKinds kinds, DateTimeOffset? since = null)
+    {
+        if (_core is not { } core || _disposed || NeedsController) return;
+        try
+        {
+            if (since is { } start)
+                await core.Profile.ClearBrowsingDataAsync(kinds, start, DateTimeOffset.UtcNow);
+            else
+                await core.Profile.ClearBrowsingDataAsync(kinds);
+        }
+        catch { }
+    }
+
+    internal async Task ClearPrivateProfileDataAsync()
+    {
+        if (_core is not { } core || _disposed || NeedsController || !IsPrivate) return;
+        try
+        {
+            await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.AllProfile)
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(4));
+        }
+        catch { }
     }
 
     private void OnStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
@@ -297,6 +555,18 @@ internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offere
             {
                 SetNotice("This address was blocked. Use HTTPS or HTTP links only.");
             }
+            return;
+        }
+
+        if (BrowserContentShield.HttpsOnlyMode &&
+            uri.Scheme == Uri.UriSchemeHttp &&
+            !uri.IsLoopback &&
+            !BrowserContentShield.IsSitePaused(uri.IdnHost))
+        {
+            args.Cancel = true;
+            var upgraded = new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = uri.IsDefaultPort ? -1 : uri.Port }.Uri;
+            SetNotice($"Upgrading to HTTPS ({upgraded.IdnHost})…");
+            RunNavigation(core => core.Navigate(upgraded.AbsoluteUri));
             return;
         }
 
@@ -433,7 +703,7 @@ internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offere
         Changed?.Invoke();
     }
 
-    private static void OnFrameStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
+    private void OnFrameStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
     {
         if (args.Uri == "about:blank" || args.Uri == "about:srcdoc") return;
         if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) || !BrowserAddress.Allows(uri))
@@ -441,7 +711,10 @@ internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offere
             args.Cancel = true;
             return;
         }
-        if (BrowserContentShield.Enabled && BrowserContentShield.IsBlockedAdHost(uri))
+        var pageHost = _pageAddress?.IdnHost ?? Address?.IdnHost;
+        if (BrowserContentShield.Enabled && !BrowserContentShield.IsSitePaused(pageHost) &&
+            (BrowserContentShield.BlockAds || BrowserContentShield.BlockTrackers || BrowserContentShield.BlockMalware) &&
+            BrowserContentShield.IsBlockedAdHost(uri))
         {
             args.Cancel = true;
         }
@@ -579,10 +852,55 @@ internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offere
         SetNotice("Opening external applications from a web page is disabled.");
     }
 
-    private static void OnPermission(CoreWebView2 sender, CoreWebView2PermissionRequestedEventArgs args)
+    private async void OnPermission(CoreWebView2 sender, CoreWebView2PermissionRequestedEventArgs args)
     {
         args.SavesInProfile = false;
-        args.State = CoreWebView2PermissionState.Deny;
+        if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri))
+        {
+            args.State = CoreWebView2PermissionState.Deny;
+            return;
+        }
+        var key = $"{uri.Scheme}://{uri.Authority}|{args.PermissionKind}";
+        if (_permissionDecisions.TryGetValue(key, out var cached))
+        {
+            args.State = cached;
+            return;
+        }
+        if (args.PermissionKind == CoreWebView2PermissionKind.Notifications &&
+            BrowserContentShield.Enabled && BrowserContentShield.BlockNotifications &&
+            !BrowserContentShield.IsSitePaused(uri.IdnHost))
+        {
+            args.State = CoreWebView2PermissionState.Deny;
+            _permissionDecisions[key] = CoreWebView2PermissionState.Deny;
+            SetNotice($"Shield blocked notification prompt from {uri.IdnHost}.");
+            return;
+        }
+        if (string.Equals(_sitePermissionDefault, "Block", StringComparison.OrdinalIgnoreCase))
+        {
+            args.State = CoreWebView2PermissionState.Deny;
+            _permissionDecisions[key] = CoreWebView2PermissionState.Deny;
+            return;
+        }
+        if (requestPermission is null)
+        {
+            args.State = CoreWebView2PermissionState.Default;
+            return;
+        }
+        var deferral = args.GetDeferral();
+        try
+        {
+            var decision = await requestPermission(uri, args.PermissionKind);
+            _permissionDecisions[key] = decision;
+            args.State = decision;
+        }
+        catch
+        {
+            args.State = CoreWebView2PermissionState.Deny;
+        }
+        finally
+        {
+            deferral.Complete();
+        }
     }
 
     private void OnDownload(NativeDownloadStartingArgs args)
@@ -599,6 +917,36 @@ internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offere
                 accepted = true;
                 return;
             }
+
+            if (resolveDirectDownload is not null &&
+                Uri.TryCreate(operation.Uri, UriKind.Absolute, out var dlUri))
+            {
+                var rawPath = operation.ResultFilePath;
+                var candidateName = !string.IsNullOrWhiteSpace(rawPath)
+                    ? Path.GetFileName(rawPath)
+                    : dlUri.Segments.LastOrDefault()?.Trim('/') ?? "download.bin";
+                if (string.IsNullOrWhiteSpace(candidateName)) candidateName = "download.bin";
+
+                var ext = Path.GetExtension(candidateName).ToLowerInvariant();
+                var dangerous = BrowserContentShield.Enabled && BrowserContentShield.BlockDriveByDownloads &&
+                                ext is ".exe" or ".msi" or ".bat" or ".cmd" or ".ps1" or ".vbs" or ".scr" or ".pif" or ".hta";
+                if (dangerous)
+                {
+                    SetNotice($"Blocked potentially dangerous drive-by file ({candidateName}).");
+                    return;
+                }
+
+                var targetPath = resolveDirectDownload(dlUri, candidateName, operation.TotalBytesToReceive, IsPrivate);
+                if (!string.IsNullOrWhiteSpace(targetPath))
+                {
+                    args.SetResultFilePath(targetPath);
+                    args.SetCancel(false);
+                    args.SetHandled(true);
+                    accepted = true;
+                    onDirectDownloadStarted?.Invoke(dlUri, targetPath, operation);
+                    return;
+                }
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException)
         {
@@ -606,8 +954,9 @@ internal sealed class BrowserTabEngine(Func<BrowserDownloadRequest, (bool Offere
         }
         try
         {
-            var message = _attachments is null ? "Downloads are unavailable in this preview. No file was saved." :
-                "This preview only saves approved website attachments. No file was saved.";
+            var message = resolveDirectDownload is null
+                ? "Downloads are disabled in this configuration."
+                : "Download was cancelled or could not be verified.";
             string? uriText = null;
             try { uriText = operation?.Uri; }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException) { }

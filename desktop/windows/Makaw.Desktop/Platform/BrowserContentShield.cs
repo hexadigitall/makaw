@@ -17,6 +17,53 @@ internal static class BrowserContentShield
     private static readonly HashSet<string> PausedHosts = new(StringComparer.OrdinalIgnoreCase);
 
     internal static bool Enabled { get; set; } = true;
+    internal static bool BlockAds { get; set; } = true;
+    internal static bool BlockTrackers { get; set; } = true;
+    internal static bool BlockPopups { get; set; } = true;
+    internal static bool BlockAnnoyances { get; set; } = true;
+    internal static bool BlockMalware { get; set; } = true;
+    internal static bool BlockClickjacking { get; set; } = true;
+    internal static bool BlockTabnabbing { get; set; } = true;
+    internal static bool BlockNotifications { get; set; } = true;
+    internal static bool BlockDriveByDownloads { get; set; } = true;
+    internal static bool HttpsOnlyMode { get; set; } = false;
+
+    internal static void ApplySettings(MakawAppSettings settings)
+    {
+        Enabled = settings.ContentShieldEnabled;
+        BlockAds = settings.BlockAds;
+        BlockTrackers = settings.BlockTrackers;
+        BlockPopups = settings.BlockPopups;
+        BlockAnnoyances = settings.BlockAnnoyances;
+        BlockMalware = settings.BlockMalware;
+        BlockClickjacking = settings.BlockClickjacking;
+        BlockTabnabbing = settings.BlockTabnabbing;
+        BlockNotifications = settings.BlockNotifications;
+        BlockDriveByDownloads = settings.BlockDriveByDownloads;
+        HttpsOnlyMode = settings.HttpsOnlyMode;
+        lock (PauseGate)
+        {
+            PausedHosts.Clear();
+            if (settings.ShieldPausedHosts is { } list)
+            {
+                foreach (var h in list)
+                {
+                    if (!string.IsNullOrWhiteSpace(h)) PausedHosts.Add(h.Trim());
+                }
+            }
+        }
+    }
+
+    internal static IReadOnlyList<string> GetPausedHosts()
+    {
+        lock (PauseGate) return PausedHosts.OrderBy(h => h, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    internal static bool RemovePausedHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        lock (PauseGate) return PausedHosts.Remove(host.Trim());
+    }
 
     internal static bool IsSitePaused(string? host)
     {
@@ -208,14 +255,17 @@ internal static class BrowserContentShield
         if (!Enabled || IsSitePaused(pageHost)) return false;
         if (context == CoreWebView2WebResourceContext.Document) return false;
 
-        if (IsBlockedAdHost(uri)) return true;
+        if ((BlockAds || BlockTrackers || BlockMalware) && IsBlockedAdHost(uri)) return true;
 
         var abs = uri.AbsoluteUri;
-        foreach (var token in SuspiciousSubresourceTokens)
+        if (BlockAds || BlockPopups || BlockAnnoyances)
         {
-            if (abs.Contains(token, StringComparison.OrdinalIgnoreCase))
+            foreach (var token in SuspiciousSubresourceTokens)
             {
-                return true;
+                if (abs.Contains(token, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
             }
         }
         return false;
@@ -224,9 +274,9 @@ internal static class BrowserContentShield
     internal static bool ShouldBlockTopLevelNavigation(Uri target, Uri? currentPage)
     {
         if (!Enabled || IsSitePaused(currentPage?.IdnHost)) return false;
-        if (IsBlockedAdHost(target)) return true;
+        if ((BlockAds || BlockMalware) && IsBlockedAdHost(target)) return true;
         var pathAndQuery = target.PathAndQuery;
-        return currentPage is not null &&
+        return BlockPopups && currentPage is not null &&
                !SameRegistrableDomain(currentPage, target) &&
                (pathAndQuery.Contains("popunder", StringComparison.OrdinalIgnoreCase) ||
                 pathAndQuery.Contains("clickunder", StringComparison.OrdinalIgnoreCase) ||
@@ -236,19 +286,22 @@ internal static class BrowserContentShield
     internal static PopupDecision ClassifyPopup(Uri target, Uri? openerPage, bool isUserInitiated, bool hasWindowSizeFeatures)
     {
         if (!BrowserAddress.Allows(target)) return PopupDecision.BlockHarmful;
-        if (Enabled && IsBlockedAdHost(target)) return PopupDecision.BlockHarmful;
+        if (!Enabled || !BlockPopups || IsSitePaused(openerPage?.IdnHost))
+            return hasWindowSizeFeatures ? PopupDecision.AllowAsPopup : PopupDecision.AllowInNewTab;
+
+        if ((BlockAds || BlockMalware) && IsBlockedAdHost(target)) return PopupDecision.BlockHarmful;
 
         var pq = target.PathAndQuery;
-        if (Enabled && (pq.Contains("popunder", StringComparison.OrdinalIgnoreCase) ||
-                        pq.Contains("clickunder", StringComparison.OrdinalIgnoreCase) ||
-                        pq.Contains("/afu.php", StringComparison.OrdinalIgnoreCase)))
+        if (pq.Contains("popunder", StringComparison.OrdinalIgnoreCase) ||
+            pq.Contains("clickunder", StringComparison.OrdinalIgnoreCase) ||
+            pq.Contains("/afu.php", StringComparison.OrdinalIgnoreCase))
         {
             return PopupDecision.BlockHarmful;
         }
 
         if (!isUserInitiated)
         {
-            return Enabled ? PopupDecision.BlockWithPrompt : PopupDecision.BlockWithPrompt;
+            return PopupDecision.BlockWithPrompt;
         }
 
         if (IsTrustedPopupHost(target))

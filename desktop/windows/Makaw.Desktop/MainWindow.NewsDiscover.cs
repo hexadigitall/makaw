@@ -93,7 +93,7 @@ public sealed partial class MainWindow
     /// cache is stale (Android widget _staleAfter = 1 h).</summary>
     private void KickoffNewsDiscoverRefresh()
     {
-        if (!_unified || _closing) return;
+        if (!_unified || _closing || ActiveTab?.IsPrivate == true) return;
         EnsureNewsFeedService();
         RenderNewsDiscoverCards();
         if (_newsDiscoverRefreshInFlight) return;
@@ -135,11 +135,20 @@ public sealed partial class MainWindow
     {
         if (BrowserDiscoverCardsPanel is null) return;
         var service = EnsureNewsFeedService();
+        _lastBrowserDiscoverCols = ComputeBrowserDiscoverColumns();
+        var cols = _lastBrowserDiscoverCols;
+
         BrowserDiscoverCardsPanel.Children.Clear();
+        BrowserDiscoverCardsPanel.ColumnDefinitions.Clear();
+        BrowserDiscoverCardsPanel.RowDefinitions.Clear();
+        for (var c = 0; c < cols; c++)
+            BrowserDiscoverCardsPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
         var cards = service.GetCardsForBucket(_newsDiscoverBucket, 24);
         if (cards.Count == 0)
         {
             BrowserDiscoverStatusText.Text = "No articles yet. Refresh to pull the latest stories.";
+            BrowserDiscoverCardsPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var empty = new TextBlock
             {
                 Text = "Discover stories will appear here once feeds sync.",
@@ -147,6 +156,7 @@ public sealed partial class MainWindow
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextFillColorSecondaryBrush"],
             };
+            Grid.SetColumnSpan(empty, cols);
             BrowserDiscoverCardsPanel.Children.Add(empty);
             return;
         }
@@ -154,19 +164,40 @@ public sealed partial class MainWindow
         BrowserDiscoverStatusText.Text = newest is { } t
             ? $"{cards.Count} stories · updated {NewsFeedService.FormatTimeAgo(t)}"
             : $"{cards.Count} stories";
+
+        var row = 0;
+        var col = 0;
         for (var i = 0; i < cards.Count; i++)
         {
             var card = cards[i];
-            var cardButton = i == 0 && !string.IsNullOrWhiteSpace(card.ImageUrl)
-                ? CreateNewsHeroCard(card)
-                : CreateNewsCompactCard(card);
+            var isLead = i == 0 && !string.IsNullOrWhiteSpace(card.ImageUrl) && cols >= 3;
+            var span = isLead ? 2 : 1;
+            if (col + span > cols)
+            {
+                row++;
+                col = 0;
+            }
+            while (BrowserDiscoverCardsPanel.RowDefinitions.Count <= row)
+                BrowserDiscoverCardsPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var cardButton = isLead ? CreateNewsHeroCard(card) : CreateNewsGridCard(card);
             var captured = card;
             cardButton.Click += (_, _) =>
             {
-                service.RecordTap(captured.Category);
+                if (ActiveTab?.IsPrivate != true) service.RecordTap(captured.Category);
                 OpenUrlInActiveTab(captured.Url);
             };
+            Grid.SetRow(cardButton, row);
+            Grid.SetColumn(cardButton, col);
+            if (span > 1) Grid.SetColumnSpan(cardButton, span);
             BrowserDiscoverCardsPanel.Children.Add(cardButton);
+
+            col += span;
+            if (col >= cols)
+            {
+                row++;
+                col = 0;
+            }
         }
     }
 
@@ -178,17 +209,21 @@ public sealed partial class MainWindow
             var image = new Image
             {
                 Stretch = Stretch.UniformToFill,
-                Height = 150,
-                Source = new BitmapImage(new Uri(card.ImageUrl!)) { DecodePixelWidth = 720 },
+                Height = 190,
+                Source = new BitmapImage(new Uri(card.ImageUrl!)) { DecodePixelWidth = 900 },
             };
             AutomationProperties.SetAutomationId(image, $"BrowserDiscoverHeroImage_{card.Id}");
-            panel.Children.Add(image);
+            panel.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Child = image,
+            });
         }
         catch { }
         panel.Children.Add(new TextBlock
         {
             Text = card.Title,
-            FontSize = 15,
+            FontSize = 16,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
@@ -205,9 +240,9 @@ public sealed partial class MainWindow
             panel.Children.Add(new TextBlock
             {
                 Text = card.Summary,
-                FontSize = 12,
+                FontSize = 12.5,
                 TextWrapping = TextWrapping.Wrap,
-                MaxLines = 2,
+                MaxLines = 3,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextFillColorSecondaryBrush"],
             });
@@ -216,9 +251,10 @@ public sealed partial class MainWindow
         {
             Content = panel,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(12),
-            Margin = new Thickness(0, 0, 0, 4),
+            VerticalContentAlignment = VerticalAlignment.Top,
+            Padding = new Thickness(14),
             CornerRadius = new CornerRadius(10),
         };
         ToolTipService.SetToolTip(btn, card.Url);
@@ -227,54 +263,63 @@ public sealed partial class MainWindow
         return btn;
     }
 
-    private Button CreateNewsCompactCard(NewsFeedItem card)
+    private Button CreateNewsGridCard(NewsFeedItem card)
     {
-        var labels = new StackPanel { Spacing = 2 };
-        labels.Children.Add(new TextBlock
-        {
-            Text = card.Title,
-            FontSize = 13,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap,
-            MaxLines = 2,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        labels.Children.Add(new TextBlock
-        {
-            Text = $"{card.Source} · {NewsFeedService.FormatTimeAgo(card.SortTime)}",
-            FontSize = 11,
-            Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextFillColorSecondaryBrush"],
-        });
-
-        var row = new Grid { ColumnSpacing = 12 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        if (!string.IsNullOrWhiteSpace(card.ImageUrl))
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(labels);
+        var panel = new StackPanel { Spacing = 8 };
         if (!string.IsNullOrWhiteSpace(card.ImageUrl))
         {
             try
             {
                 var image = new Image
                 {
-                    Width = 64,
-                    Height = 64,
+                    Height = 128,
                     Stretch = Stretch.UniformToFill,
-                    Source = new BitmapImage(new Uri(card.ImageUrl)) { DecodePixelWidth = 128 },
+                    Source = new BitmapImage(new Uri(card.ImageUrl)) { DecodePixelWidth = 480 },
                 };
-                Grid.SetColumn(image, 1);
-                row.Children.Add(image);
+                panel.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Child = image,
+                });
             }
             catch { }
         }
+        panel.Children.Add(new TextBlock
+        {
+            Text = card.Title,
+            FontSize = 13.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 3,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        if (string.IsNullOrWhiteSpace(card.ImageUrl) && !string.IsNullOrWhiteSpace(card.Summary))
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = card.Summary,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 3,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextFillColorSecondaryBrush"],
+            });
+        }
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"{card.Source} · {NewsFeedService.FormatTimeAgo(card.SortTime)}",
+            FontSize = 11,
+            Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextFillColorSecondaryBrush"],
+        });
 
         var btn = new Button
         {
-            Content = row,
+            Content = panel,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(12, 8, 12, 8),
-            Margin = new Thickness(0, 0, 0, 4),
+            VerticalContentAlignment = VerticalAlignment.Top,
+            Padding = new Thickness(12),
             CornerRadius = new CornerRadius(10),
         };
         ToolTipService.SetToolTip(btn, card.Url);
@@ -287,10 +332,25 @@ public sealed partial class MainWindow
 
     private string BrowserShortcutsPath => Path.Combine(_profilePath, "browser-shortcuts.json");
 
+    private string RemovedShortcutsPath => Path.Combine(_profilePath, "browser-shortcuts-removed.json");
+    private readonly HashSet<string> _removedShortcutUrls = new(StringComparer.OrdinalIgnoreCase);
+
     private void EnsureBrowserShortcutsLoaded()
     {
         if (_browserShortcutsLoaded) return;
         _browserShortcutsLoaded = true;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_profilePath) && File.Exists(RemovedShortcutsPath))
+            {
+                var rem = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(RemovedShortcutsPath, Encoding.UTF8));
+                if (rem is not null)
+                {
+                    foreach (var r in rem) if (!string.IsNullOrWhiteSpace(r)) _removedShortcutUrls.Add(r.Trim());
+                }
+            }
+        }
+        catch { }
         try
         {
             var path = BrowserShortcutsPath;
@@ -308,7 +368,7 @@ public sealed partial class MainWindow
             }
         }
         catch { }
-        if (_browserShortcuts.Count == 0)
+        if (_browserShortcuts.Count == 0 && _removedShortcutUrls.Count == 0)
         {
             foreach (var (title, url, _, _) in DefaultQuickLinks)
                 _browserShortcuts.Add((title, url));
@@ -322,11 +382,25 @@ public sealed partial class MainWindow
         var changed = false;
         foreach (var b in _browserBookmarks)
         {
-            if (string.IsNullOrWhiteSpace(b.Url) || !seen.Add(b.Url)) continue;
+            if (string.IsNullOrWhiteSpace(b.Url) || _removedShortcutUrls.Contains(b.Url) || !seen.Add(b.Url)) continue;
             _browserShortcuts.Add((string.IsNullOrWhiteSpace(b.Title) ? b.Host : b.Title, b.Url));
             changed = true;
         }
         if (changed) SaveBrowserShortcuts();
+    }
+
+    private void SaveRemovedShortcuts()
+    {
+        try
+        {
+            var path = RemovedShortcutsPath;
+            if (string.IsNullOrWhiteSpace(_profilePath) || FileExclusionFilter.ShouldExclude(path)) return;
+            Directory.CreateDirectory(_profilePath);
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_removedShortcutUrls.OrderBy(u => u).ToList()), new UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch { }
     }
 
     private void SaveBrowserShortcuts()
@@ -429,6 +503,7 @@ public sealed partial class MainWindow
                 return;
             }
             editing.Add((title, uri.AbsoluteUri));
+            _removedShortcutUrls.Remove(uri.AbsoluteUri);
             titleBox.Text = "";
             urlBox.Text = "";
             RebuildList();
@@ -460,9 +535,15 @@ public sealed partial class MainWindow
         finally { _modalDialogOpen = false; }
 
         if (res != ContentDialogResult.Primary) return;
+        var editedSet = new HashSet<string>(editing.Select(e => e.Url), StringComparer.OrdinalIgnoreCase);
+        foreach (var old in _browserShortcuts)
+        {
+            if (!editedSet.Contains(old.Url)) _removedShortcutUrls.Add(old.Url);
+        }
         _browserShortcuts.Clear();
         _browserShortcuts.AddRange(editing);
         SaveBrowserShortcuts();
+        SaveRemovedShortcuts();
         RefreshBrowserNewTab();
     }
 

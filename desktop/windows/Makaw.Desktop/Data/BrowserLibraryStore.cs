@@ -251,6 +251,49 @@ internal sealed class BrowserLibraryStore(string profileDirectory)
         }
     }
 
+    internal void ClearHistorySince(DateTimeOffset? since)
+    {
+        if (since is null)
+        {
+            ClearHistory();
+            return;
+        }
+        lock (_gate)
+        {
+            try
+            {
+                if (!HasDatabase()) return;
+                var cutoff = since.Value.UtcDateTime.ToString("o", CultureInfo.InvariantCulture);
+                using var connection = Open(SqliteOpenMode.ReadWrite);
+                using var del = connection.CreateCommand();
+                del.CommandText = "DELETE FROM history WHERE visited_utc >= $cutoff;";
+                del.Parameters.AddWithValue("$cutoff", cutoff);
+                del.ExecuteNonQuery();
+            }
+            catch (Exception ex) when (IsStorageFailure(ex)) { Report(ex); }
+        }
+    }
+
+    internal static string ExportBookmarksHtml(IReadOnlyList<BrowserBookmark> bookmarks)
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("<!DOCTYPE NETSCAPE-Bookmark-file-1>");
+        sb.AppendLine("<!-- This is an automatically generated file.");
+        sb.AppendLine("     It will be read and overwritten.");
+        sb.AppendLine("     DO NOT EDIT! -->");
+        sb.AppendLine("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">");
+        sb.AppendLine("<TITLE>Makaw Compass Bookmarks</TITLE>");
+        sb.AppendLine("<H1>Makaw Compass Bookmarks</H1>");
+        sb.AppendLine("<DL><p>");
+        foreach (var b in bookmarks)
+        {
+            var unix = DateTimeOffset.TryParse(b.CreatedUtc, out var dt) ? dt.ToUnixTimeSeconds() : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            sb.AppendLine($"    <DT><A HREF=\"{System.Net.WebUtility.HtmlEncode(b.Url)}\" ADD_DATE=\"{unix}\">{System.Net.WebUtility.HtmlEncode(b.Title)}</A>");
+        }
+        sb.AppendLine("</DL><p>");
+        return sb.ToString();
+    }
+
     internal void ClearHistory()
     {
         lock (_gate)

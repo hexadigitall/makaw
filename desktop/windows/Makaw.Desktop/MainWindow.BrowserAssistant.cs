@@ -72,12 +72,15 @@ public sealed partial class MainWindow
 
         Add("BrowserShieldToggle", () =>
         {
+            EnsureAppSettingsLoaded();
             BrowserContentShield.Enabled = !BrowserContentShield.Enabled;
+            _appSettings.ContentShieldEnabled = BrowserContentShield.Enabled;
+            MakawSettingsStore.Save(_profilePath, _appSettings);
             foreach (var tab in _tabs) tab.Engine?.SyncShieldSetting();
             UpdateBrowserSurface();
             BrowserStatus.Text = BrowserContentShield.Enabled
                 ? "Content Shield enabled (blocking ad, tracker, pop-up & overlay scripts)"
-                : "Content Shield paused for this session";
+                : "Content Shield disabled (saved to Browser Settings)";
         }, () => _unified && InBrowser);
 
         Add("BrowserAssistantDrawer", () =>
@@ -116,13 +119,10 @@ public sealed partial class MainWindow
 
         Add("BrowserAssistantToggleConfig", () =>
         {
+            SyncAssistantBoxesToActiveProvider();
             BrowserAssistantConfigPanel.Visibility = BrowserAssistantConfigPanel.Visibility == Visibility.Visible
                 ? Visibility.Collapsed
                 : Visibility.Visible;
-            if (BrowserAssistantConfigPanel.Visibility == Visibility.Collapsed)
-            {
-                SaveAssistantSettings();
-            }
         }, () => _unified && InBrowser);
 
         return
@@ -167,34 +167,12 @@ public sealed partial class MainWindow
 
     private void LoadAssistantSettings()
     {
-        try
-        {
-            if (File.Exists(AssistantSettingsPath))
-            {
-                var parsed = JsonSerializer.Deserialize<AssistantSettings>(File.ReadAllText(AssistantSettingsPath));
-                if (parsed is not null) _assistantSettings = parsed;
-            }
-        }
-        catch { }
-
-        BrowserAssistantEndpointBox.Text = _assistantSettings.EndpointUrl;
-        BrowserAssistantModelBox.Text = _assistantSettings.Model;
-        BrowserAssistantKeyBox.Password = _assistantSettings.ApiKey;
+        SyncAssistantBoxesToActiveProvider();
     }
 
     private void SaveAssistantSettings()
     {
-        var ep = BrowserAssistantEndpointBox.Text.Trim();
-        var model = BrowserAssistantModelBox.Text.Trim();
-        _assistantSettings.EndpointUrl = string.IsNullOrEmpty(ep) ? "http://localhost:11434/v1/chat/completions" : ep;
-        _assistantSettings.Model = string.IsNullOrEmpty(model) ? "llama3.2" : model;
-        _assistantSettings.ApiKey = BrowserAssistantKeyBox.Password;
-        try
-        {
-            Directory.CreateDirectory(_browserDataPath);
-            File.WriteAllText(AssistantSettingsPath, JsonSerializer.Serialize(_assistantSettings));
-        }
-        catch { }
+        SyncAssistantBoxesToActiveProvider();
     }
 
     private void OnBrowserAssistantInputChanged(object sender, TextChangedEventArgs args) => RefreshCommands();

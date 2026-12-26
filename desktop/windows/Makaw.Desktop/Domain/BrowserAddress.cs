@@ -5,7 +5,42 @@ internal enum AddressError { None, Empty, Invalid, NotSupported }
 internal static class BrowserAddress
 {
     internal const int MaxLength = 2048;
-    private const string Search = "https://www.google.com/search?q=";
+    internal static string SearchEngineId { get; set; } = "Google";
+    internal static string CustomSearchTemplate { get; set; } = "";
+
+    internal static string GetSearchEngineLabel(string? id = null) => (id ?? SearchEngineId) switch
+    {
+        "DuckDuckGo" => "DuckDuckGo",
+        "Bing" => "Bing",
+        "Brave" => "Brave",
+        "Ecosia" => "Ecosia",
+        "Custom" => "Custom Search",
+        _ => "Google",
+    };
+
+    internal static Uri BuildSearchUri(string query)
+    {
+        var encoded = Uri.EscapeDataString(query);
+        if (string.Equals(SearchEngineId, "Custom", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(CustomSearchTemplate))
+        {
+            var tmpl = CustomSearchTemplate.Trim();
+            var filled = tmpl.Contains("{q}", StringComparison.Ordinal)
+                ? tmpl.Replace("{q}", encoded, StringComparison.Ordinal)
+                : tmpl + encoded;
+            if (Uri.TryCreate(filled, UriKind.Absolute, out var customUri) && Allows(customUri))
+                return customUri;
+        }
+        var prefix = SearchEngineId switch
+        {
+            "DuckDuckGo" => "https://duckduckgo.com/?q=",
+            "Bing" => "https://www.bing.com/search?q=",
+            "Brave" => "https://search.brave.com/search?q=",
+            "Ecosia" => "https://www.ecosia.org/search?q=",
+            _ => "https://www.google.com/search?q=",
+        };
+        return new Uri(prefix + encoded);
+    }
 
     internal static bool Allows(Uri uri) => uri.IsAbsoluteUri && uri.Host.Length > 0 &&
         string.IsNullOrEmpty(uri.UserInfo) &&
@@ -41,7 +76,7 @@ internal static class BrowserAddress
             return AddressError.NotSupported;
 
         // Search is only invoked by submitted text, never by typing in the address field.
-        destination = new Uri(Search + Uri.EscapeDataString(value));
+        destination = BuildSearchUri(value);
         return AddressError.None;
     }
 
