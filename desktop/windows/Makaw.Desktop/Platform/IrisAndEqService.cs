@@ -611,6 +611,73 @@ internal static class PhotoEditorEngine
         var scale = maxEdge / (double)Math.Max(src.Width, src.Height);
         var nw = Math.Max(1, (int)Math.Round(src.Width * scale));
         var nh = Math.Max(1, (int)Math.Round(src.Height * scale));
+        return ResizeBilinear(src, nw, nh);
+    }
+
+    internal static PhotoPixelBuffer Upscale2x(PhotoPixelBuffer source)
+    {
+        if (source.Width <= 0 || source.Height <= 0) return source;
+        var maxEdge = Math.Max(source.Width, source.Height);
+        var scale = Math.Min(2.0, 4096.0 / Math.Max(1, maxEdge));
+        if (scale <= 1.0) return source;
+        var nw = Math.Max(1, (int)Math.Round(source.Width * scale));
+        var nh = Math.Max(1, (int)Math.Round(source.Height * scale));
+        var upscaled = ResizeBilinear(source, nw, nh);
+        var copy = (byte[])upscaled.Bgra32.Clone();
+        ApplyUnsharpMask(copy, nw, nh, 0.25);
+        return new PhotoPixelBuffer(nw, nh, copy);
+    }
+
+    internal static PhotoPixelBuffer MergeHdrFrames(IReadOnlyList<PhotoPixelBuffer> frames)
+    {
+        if (frames.Count == 0) return new PhotoPixelBuffer(1, 1, new byte[4]);
+        if (frames.Count == 1) return frames[0];
+
+        var w = frames[0].Width;
+        var h = frames[0].Height;
+        var aligned = new byte[frames.Count][];
+        for (var i = 0; i < frames.Count; i++)
+        {
+            var f = frames[i];
+            aligned[i] = f.Width == w && f.Height == h ? f.Bgra32 : ResizeBilinear(f, w, h).Bgra32;
+        }
+
+        var dst = new byte[w * h * 4];
+        var stride = w * 4;
+        Parallel.For(0, h, y =>
+        {
+            var row = y * stride;
+            for (var x = 0; x < w; x++)
+            {
+                var p = row + x * 4;
+                double sumB = 0, sumG = 0, sumR = 0, wTotal = 0;
+                for (var f = 0; f < aligned.Length; f++)
+                {
+                    var buf = aligned[f];
+                    double b = buf[p], g = buf[p + 1], r = buf[p + 2];
+                    var l = (0.114 * b + 0.587 * g + 0.299 * r) / 255.0;
+                    var wExp = Math.Exp(-((l - 0.5) * (l - 0.5)) / 0.08);
+                    var maxC = Math.Max(r, Math.Max(g, b));
+                    var minC = Math.Min(r, Math.Min(g, b));
+                    var wSat = 0.2 + (maxC - minC) / 255.0;
+                    var weight = Math.Max(0.001, wExp * wSat);
+                    sumB += b * weight;
+                    sumG += g * weight;
+                    sumR += r * weight;
+                    wTotal += weight;
+                }
+                dst[p] = ClampByte(sumB / wTotal);
+                dst[p + 1] = ClampByte(sumG / wTotal);
+                dst[p + 2] = ClampByte(sumR / wTotal);
+                dst[p + 3] = 255;
+            }
+        });
+        return new PhotoPixelBuffer(w, h, dst);
+    }
+
+    private static PhotoPixelBuffer ResizeBilinear(PhotoPixelBuffer src, int nw, int nh)
+    {
+        if (src.Width == nw && src.Height == nh) return src;
         var dst = new byte[nw * nh * 4];
         var xRatio = src.Width / (double)nw;
         var yRatio = src.Height / (double)nh;

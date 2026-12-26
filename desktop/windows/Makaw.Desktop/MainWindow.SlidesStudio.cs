@@ -31,6 +31,7 @@ public sealed partial class MainWindow
     private bool _slidesDirty;
     private bool _slidesEditVisible = true;
     private bool _slidesNotesVisible = true;
+    private bool _slidesShowSlideNumbers = true;
     private bool _slidesPresenting;
     private bool _slidesSorterView;
     private double _slidesZoom = 1.0;
@@ -295,7 +296,9 @@ public sealed partial class MainWindow
 
         SlideEditRightCol.Width = slide.Layout == SlideLayoutKind.TwoColumn && !slide.HasRichVisuals
             ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        SlideStageFooter.Text = $"{deck.FileName} · Slide {_activeSlideIndex + 1} of {deck.Slides.Count} · {Math.Round(_slidesZoom * 100)}%";
+        SlideStageFooter.Text = _slidesShowSlideNumbers
+            ? $"{deck.FileName} · Slide {_activeSlideIndex + 1} of {deck.Slides.Count} · {Math.Round(_slidesZoom * 100)}%"
+            : $"{deck.FileName} · {Math.Round(_slidesZoom * 100)}%";
         var slideA11y = $"Slide {_activeSlideIndex + 1}: {slide.Title}";
         AutomationProperties.SetName(SlideStageCard, slideA11y);
         AutomationProperties.SetName(SlideFidelityHost, slideA11y);
@@ -953,12 +956,20 @@ public sealed partial class MainWindow
                     ("OpenDocument Presentation (.odp)", ".odp"),
                     ("Flat OpenDocument Deck (.fodp)", ".fodp"),
                     ("PowerPoint Show (.ppsx)", ".ppsx"),
+                    ("PDF Presentation (.pdf)", ".pdf"),
                 ],
                 _lifetime.Token);
             if (string.IsNullOrEmpty(target)) return;
         }
 
         var outExt = Path.GetExtension(target).ToLowerInvariant();
+        if (outExt == ".pdf")
+        {
+            await ExportSlidesPdfToPathAsync(deck, target);
+            ShowMakawToast($"Exported PDF: {Path.GetFileName(target)}");
+            SetStatus($"Exported PDF deck: {Path.GetFileName(target)}");
+            return;
+        }
         await Task.Run(() =>
         {
             switch (outExt)
@@ -997,6 +1008,13 @@ public sealed partial class MainWindow
         var target = await DocumentPicker.PickSaveFileAsync(AppWindow.Id, baseName, "PDF Deck (.pdf)", ".pdf", _lifetime.Token);
         if (string.IsNullOrEmpty(target)) return;
 
+        await ExportSlidesPdfToPathAsync(deck, target);
+        SetStatus($"Exported PDF deck: {Path.GetFileName(target)}");
+    }
+
+    private async Task ExportSlidesPdfToPathAsync(PresentationDeck deck, string target)
+    {
+        var baseName = Path.GetFileNameWithoutExtension(target);
         var (bg, fg, sub, accent) = GetSlideThemeColors(deck.Theme);
         static string Rgb(Color c) => $"{c.R / 255.0:0.00} {c.G / 255.0:0.00} {c.B / 255.0:0.00}";
         var pages = deck.Slides.Select(s =>
@@ -1018,6 +1036,5 @@ public sealed partial class MainWindow
         }).ToArray();
 
         await Task.Run(() => SimplePdfExporter.ExportSlidesPdf(target, baseName, pages));
-        SetStatus($"Exported PDF deck: {Path.GetFileName(target)}");
     }
 }

@@ -1,4 +1,7 @@
 (() => {
+  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (_) {}
+  try { document.execCommand('styleWithCSS', false, false); } catch (_) {}
+
   const post = (obj) => {
     if (window.chrome && window.chrome.webview) {
       window.chrome.webview.postMessage(obj);
@@ -67,11 +70,14 @@
     root.setProperty('--space-after', `${currentLayout.spaceAfterPt ?? 8}pt`);
     root.setProperty('--first-indent', `${currentLayout.firstLineIndentIn || 0}in`);
 
-    document.body.classList.remove('preset-apa', 'preset-mla', 'preset-chicago', 'preset-ieee');
+    document.body.classList.remove('preset-apa', 'preset-mla', 'preset-chicago', 'preset-ieee', 'preset-cover');
     if (currentLayout.preset === 'Apa7th') document.body.classList.add('preset-apa');
     else if (currentLayout.preset === 'Mla9') document.body.classList.add('preset-mla');
     else if (currentLayout.preset === 'Chicago') document.body.classList.add('preset-chicago');
     else if (currentLayout.preset === 'Ieee') document.body.classList.add('preset-ieee');
+    else if (currentLayout.preset === 'UniversityCover') document.body.classList.add('preset-cover');
+
+    document.body.classList.toggle('first-page-unnumbered', !!currentLayout.differentFirstPage);
 
     // Never clobber header/footer text mid-edit (caret loss on host layout apply).
     if (hfEditingEl !== headerEl) headerEl.textContent = currentLayout.headerText || '';
@@ -109,7 +115,8 @@
   }
 
   function formatInlineToHtml(raw) {
-    let s = escapeHtml(raw);
+    let cleanRaw = (raw || '').replace(/<!--\s*(?:no-?indent|align:[^>]*|vspace:[^>]*)-->/gi, '');
+    let s = escapeHtml(cleanRaw);
     s = s.replace(/\$([^$\n]+)\$/g, '<span class="makaw-math-inline" contenteditable="false" data-tex="$1">$1</span>');
     s = s.replace(/\[\^(\d+)\]/g, '<sup class="makaw-fn-ref" data-fn-id="$1" title="Footnote $1">[$1]</sup>');
     s = s.replace(/`([^`]+)`/g, '<code class="makaw-inline-code">$1</code>');
@@ -122,6 +129,22 @@
     s = s.replace(/&lt;span style=&quot;([^&]+)&quot;&gt;([\s\S]*?)&lt;\/span&gt;/gi, '<span style="$1">$2</span>');
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+|mailto:[^)]+)\)/g, '<a href="$2">$1</a>');
     return s;
+  }
+
+  function sanitizeSvg(rawSvg) {
+    let s = (rawSvg || '').replace(/<\?xml[\s\S]*?\?>/gi, '').trim();
+    s = s.replace(/<script[\s\S]*?<\/script>/gi, '');
+    s = s.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '');
+    s = s.replace(/<iframe[\s\S]*?<\/iframe>/gi, '');
+    s = s.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    s = s.replace(/(href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, '');
+    const m = s.match(/<svg[\s\S]*<\/svg>/i);
+    return m ? m[0] : '';
+  }
+
+  function extractSvgTitle(svgHtml) {
+    const m = (svgHtml || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    return m ? m[1].trim() : 'Diagram / Graph';
   }
 
   function hydrateMathAndFootnotes(footnotes) {
@@ -142,13 +165,46 @@
       if (footnotes && footnotes.length > 0) {
         footnotesBand.hidden = false;
         footnotesBand.innerHTML = footnotes
-          .map(fn => `<div class="makaw-fn-item"><strong>[${escapeHtml(fn.id)}]</strong> ${escapeHtml(fn.text)}</div>`)
+          .map(fn => `<div class="makaw-fn-item" data-fn-id="${escapeHtml(fn.id)}"><strong>[${escapeHtml(fn.id)}]</strong> <span class="makaw-fn-text" contenteditable="true">${escapeHtml(fn.text)}</span></div>`)
           .join('');
       } else {
         footnotesBand.hidden = true;
         footnotesBand.innerHTML = '';
       }
     }
+  }
+
+  if (footnotesBand) {
+    footnotesBand.addEventListener('input', () => {
+      if (isApplyingHost || docReadOnly) return;
+      const lines = [];
+      footnotesBand.querySelectorAll('.makaw-fn-item').forEach((item) => {
+        const id = item.getAttribute('data-fn-id') || '';
+        const txt = (item.querySelector('.makaw-fn-text')?.textContent || '').replace(/\s+/g, ' ').trim();
+        if (id && txt) lines.push(`[^${id}]: ${txt}`);
+      });
+      currentFootnoteDefs = lines.join('\n');
+      scheduleEmitChange();
+    });
+  }
+
+  if (pageSheet) {
+    pageSheet.addEventListener('mousedown', (ev) => {
+      if (docReadOnly) return;
+      if (ev.target === pageSheet) {
+        ev.preventDefault();
+        docBody.focus();
+        try {
+          const sel = window.getSelection();
+          const last = [...docBody.childNodes].reverse().find(n => n.nodeType === 1 && n.getAttribute('contenteditable') !== 'false') || docBody;
+          const r = document.createRange();
+          r.selectNodeContents(last);
+          r.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(r);
+        } catch (_) {}
+      }
+    });
   }
 
   function markupToHtml(markup) {
@@ -179,20 +235,32 @@
     const out = [];
     let i = 0;
     let pendingAlign = '';
+    let pendingNoIndent = false;
+    let inRefSection = false;
 
     while (i < lines.length) {
-      const trimmed = lines[i].trim();
+      let trimmed = lines[i].trim();
+      while (trimmed) {
+        const am = trimmed.match(/^<!--\s*align:(left|center|right|justify)\s*-->\s*/i);
+        if (am) { pendingAlign = am[1].toLowerCase(); trimmed = trimmed.slice(am[0].length).trim(); continue; }
+        const nim = trimmed.match(/^<!--\s*no-?indent\s*-->\s*/i);
+        if (nim) { pendingNoIndent = true; trimmed = trimmed.slice(nim[0].length).trim(); continue; }
+        break;
+      }
       if (!trimmed) { i++; continue; }
 
-      const alignMatch = trimmed.match(/^<!--\s*align:(left|center|right|justify)\s*-->$/i);
-      if (alignMatch) {
-        pendingAlign = alignMatch[1].toLowerCase();
+      const vspaceMatch = trimmed.match(/^<!--\s*vspace:(\d+)\s*-->$/i);
+      if (vspaceMatch) {
+        const linesCount = Math.max(1, Math.min(10, parseInt(vspaceMatch[1], 10) || 1));
+        out.push(`<div class="makaw-vspace" contenteditable="false" data-lines="${linesCount}" style="height:${(linesCount * 1.1).toFixed(1)}em"></div>`);
         i++;
         continue;
       }
 
       if (/^<!--\s*pagebreak\s*-->$/i.test(trimmed)) {
         out.push('<div class="makaw-pagebreak" contenteditable="false">— Page Break —</div>');
+        inRefSection = false;
+        pendingNoIndent = false;
         i++;
         continue;
       }
@@ -212,8 +280,36 @@
           i++;
         }
         i++;
-        out.push(`<pre class="makaw-code" data-lang="${escapeHtml(lang)}">${escapeHtml(codeLines.join('\n'))}</pre>`);
+        const rawBlock = codeLines.join('\n');
+        const langLower = lang.toLowerCase();
+        if ((langLower === 'svg' || langLower === 'xml' || langLower === 'html' || langLower === 'code') && /<svg[\s\S]*<\/svg>/i.test(rawBlock)) {
+          const cleanSvg = sanitizeSvg(rawBlock);
+          if (cleanSvg) {
+            const cap = extractSvgTitle(cleanSvg);
+            out.push(`<figure class="makaw-figure makaw-svg-figure" contenteditable="false" data-svg="${escapeHtml(cleanSvg)}"><div class="makaw-svg-host">${cleanSvg}</div><figcaption>${escapeHtml(cap)}</figcaption></figure>`);
+            continue;
+          }
+        }
+        out.push(`<pre class="makaw-code" data-lang="${escapeHtml(lang)}">${escapeHtml(rawBlock)}</pre>`);
         continue;
+      }
+
+      if (/^<svg\b/i.test(trimmed)) {
+        const svgLines = [lines[i]];
+        i++;
+        if (!/<\/svg>/i.test(svgLines[0])) {
+          while (i < lines.length) {
+            svgLines.push(lines[i]);
+            if (/<\/svg>/i.test(lines[i])) { i++; break; }
+            i++;
+          }
+        }
+        const cleanSvg = sanitizeSvg(svgLines.join('\n'));
+        if (cleanSvg) {
+          const cap = extractSvgTitle(cleanSvg);
+          out.push(`<figure class="makaw-figure makaw-svg-figure" contenteditable="false" data-svg="${escapeHtml(cleanSvg)}"><div class="makaw-svg-host">${cleanSvg}</div><figcaption>${escapeHtml(cap)}</figcaption></figure>`);
+          continue;
+        }
       }
 
       if (trimmed.startsWith('$$')) {
@@ -256,7 +352,7 @@
           imgKey = src.slice('makaw-img://'.length);
           dataSrc = imageMap[imgKey] || '';
         }
-        out.push(`<figure class="makaw-figure" contenteditable="false" data-img-key="${escapeHtml(imgKey)}" data-width="${width}" data-align="${align}"><img src="${dataSrc}" style="width:${width}%" alt="${escapeHtml(caption)}" /><figcaption>${escapeHtml(caption)}</figcaption></figure>`);
+        out.push(`<figure class="makaw-figure" contenteditable="false" data-img-key="${escapeHtml(imgKey)}" data-width="${width}" data-align="${align}"><img src="${dataSrc}" style="width:${width}%" alt="${escapeHtml(caption)}" /><figcaption contenteditable="true">${escapeHtml(caption)}</figcaption></figure>`);
         i++;
         continue;
       }
@@ -287,15 +383,27 @@
       }
 
       const alignAttr = pendingAlign ? ` style="text-align:${pendingAlign}" data-align="${pendingAlign}"` : '';
+      const consumedAlign = pendingAlign;
       pendingAlign = '';
 
-      if (trimmed.startsWith('#### ')) { out.push(`<h4${alignAttr}>${formatInlineToHtml(trimmed.slice(5))}</h4>`); i++; continue; }
-      if (trimmed.startsWith('### ')) { out.push(`<h3${alignAttr}>${formatInlineToHtml(trimmed.slice(4))}</h3>`); i++; continue; }
-      if (trimmed.startsWith('## ')) { out.push(`<h2${alignAttr}>${formatInlineToHtml(trimmed.slice(3))}</h2>`); i++; continue; }
-      if (trimmed.startsWith('# ')) { out.push(`<h1${alignAttr}>${formatInlineToHtml(trimmed.slice(2))}</h1>`); i++; continue; }
-      if (trimmed.startsWith('> ')) { out.push(`<blockquote>${formatInlineToHtml(trimmed.slice(2))}</blockquote>`); i++; continue; }
+      if (trimmed.startsWith('#### ')) { inRefSection = false; pendingNoIndent = false; out.push(`<h4${alignAttr}>${formatInlineToHtml(trimmed.slice(5))}</h4>`); i++; continue; }
+      if (trimmed.startsWith('### ')) { inRefSection = false; pendingNoIndent = false; out.push(`<h3${alignAttr}>${formatInlineToHtml(trimmed.slice(4))}</h3>`); i++; continue; }
+      if (trimmed.startsWith('## ')) {
+        pendingNoIndent = false;
+        const h2Title = trimmed.slice(3).trim();
+        const isRefHead = /^(references|works cited|bibliography)$/i.test(h2Title);
+        const isCenterAcademicHead = isRefHead || /^abstract$/i.test(h2Title);
+        inRefSection = isRefHead;
+        const h2Class = isCenterAcademicHead ? ' class="makaw-ref-heading"' : '';
+        out.push(`<h2${h2Class}${alignAttr}>${formatInlineToHtml(h2Title)}</h2>`);
+        i++;
+        continue;
+      }
+      if (trimmed.startsWith('# ')) { inRefSection = false; pendingNoIndent = false; out.push(`<h1${alignAttr}>${formatInlineToHtml(trimmed.slice(2))}</h1>`); i++; continue; }
+      if (trimmed.startsWith('> ')) { pendingNoIndent = false; out.push(`<blockquote>${formatInlineToHtml(trimmed.slice(2))}</blockquote>`); i++; continue; }
 
       if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+        pendingNoIndent = false;
         let ul = '<ul>';
         while (i < lines.length) {
           const l = lines[i].trim();
@@ -326,7 +434,12 @@
         continue;
       }
 
-      out.push(`<p${alignAttr}>${formatInlineToHtml(trimmed)}</p>`);
+      const clsList = [];
+      if (inRefSection && currentLayout.preset !== 'Ieee') clsList.push('makaw-hanging-ref');
+      else if (pendingNoIndent && consumedAlign !== 'center') clsList.push('makaw-no-indent');
+      pendingNoIndent = false;
+      const clsAttr = clsList.length > 0 ? ` class="${clsList.join(' ')}"` : '';
+      out.push(`<p${clsAttr}${alignAttr}>${formatInlineToHtml(trimmed)}</p>`);
       i++;
     }
 
@@ -356,7 +469,21 @@
     if (tag === 'sub') return inner ? `<sub>${inner}</sub>` : '';
     if (tag === 'code') return inner ? `\`${inner}\`` : '';
     if (tag === 'a') return `[${inner}](${el.getAttribute('href') || ''})`;
-    if (tag === 'span' && el.getAttribute('style')) return `<span style="${el.getAttribute('style')}">${inner}</span>`;
+    if (tag === 'span' && el.getAttribute('style')) {
+      const kept = [];
+      if (el.style.color) {
+        const c = el.style.color.replace(/\s+/g, '').toLowerCase();
+        if (c && c !== '#111827' && c !== 'rgb(17,24,39)' && c !== 'rgb(15,23,42)' && c !== 'rgb(30,41,59)' && c !== 'rgb(0,0,0)' && c !== 'inherit') {
+          kept.push(`color:${el.style.color}`);
+        }
+      }
+      if (el.style.backgroundColor && el.style.backgroundColor !== 'transparent' && el.style.backgroundColor !== 'rgba(0, 0, 0, 0)' && el.style.backgroundColor !== 'inherit') {
+        kept.push(`background:${el.style.backgroundColor}`);
+      } else if (el.style.background && el.style.background !== 'transparent') {
+        kept.push(`background:${el.style.background}`);
+      }
+      return kept.length > 0 ? `<span style="${kept.join(';')}">${inner}</span>` : inner;
+    }
     return inner;
   }
 
@@ -373,6 +500,11 @@
       const tag = el.tagName.toLowerCase();
 
       if (el.classList.contains('makaw-pagebreak')) { blocks.push('<!-- pagebreak -->'); continue; }
+      if (el.classList.contains('makaw-vspace')) {
+        const linesCount = Math.max(1, Math.min(10, parseInt(el.getAttribute('data-lines') || '2', 10) || 2));
+        blocks.push(`<!-- vspace:${linesCount} -->`);
+        continue;
+      }
       if (tag === 'hr') { blocks.push('---'); continue; }
       if (el.classList.contains('makaw-math-block')) {
         const tex = (el.getAttribute('data-tex') || el.textContent || '').trim();
@@ -386,6 +518,11 @@
         continue;
       }
       if (tag === 'figure') {
+        if (el.classList.contains('makaw-svg-figure')) {
+          const rawSvg = unescapeAttr(el.getAttribute('data-svg') || el.querySelector('.makaw-svg-host')?.innerHTML || '').trim();
+          if (rawSvg) blocks.push(`\`\`\`svg\n${rawSvg}\n\`\`\``);
+          continue;
+        }
         const key = el.getAttribute('data-img-key') || '';
         const w = el.getAttribute('data-width') || '85';
         const a = el.getAttribute('data-align') || 'center';
@@ -436,13 +573,14 @@
 
       const align = (el.getAttribute('data-align') || el.style?.textAlign || '').toLowerCase();
       const alignLine = (align && align !== 'left' && align !== 'start') ? `<!-- align:${align} -->\n` : '';
+      const noIndentLine = el.classList.contains('makaw-no-indent') && align !== 'center' ? '<!-- no-indent -->\n' : '';
       const txt = inlineDomToMarkup(el).trim();
       if (!txt) continue;
       if (tag === 'h1') blocks.push(`${alignLine}# ${txt}`);
       else if (tag === 'h2') blocks.push(`${alignLine}## ${txt}`);
       else if (tag === 'h3') blocks.push(`${alignLine}### ${txt}`);
       else if (tag === 'h4') blocks.push(`${alignLine}#### ${txt}`);
-      else blocks.push(`${alignLine}${txt}`);
+      else blocks.push(`${noIndentLine}${alignLine}${txt}`);
     }
     let result = blocks.join('\n\n');
     if (currentFootnoteDefs) result = result ? `${result}\n\n${currentFootnoteDefs}` : currentFootnoteDefs;
@@ -462,13 +600,140 @@
     post({ type: 'contentChanged', markup, words, chars: plain.length, pages, mathCount, footnoteCount });
   }
 
+  function normalizeEditedDom() {
+    docBody.querySelectorAll('span, font').forEach((node) => {
+      if (node.closest('.makaw-math-block, .makaw-math-inline, .makaw-code, .makaw-svg-figure, .makaw-pagebreak')) return;
+      if (node.style) {
+        node.style.fontFamily = '';
+        node.style.fontSize = '';
+        node.style.lineHeight = '';
+        node.style.letterSpacing = '';
+        const c = (node.style.color || '').replace(/\s+/g, '').toLowerCase();
+        if (c === '#111827' || c === 'rgb(17,24,39)' || c === 'rgb(15,23,42)' || c === 'rgb(30,41,59)' || c === 'rgb(0,0,0)') {
+          node.style.color = '';
+        }
+        const bg = (node.style.backgroundColor || '').replace(/\s+/g, '').toLowerCase();
+        if (bg === 'transparent' || bg === 'rgba(0,0,0,0)' || bg === 'rgb(255,255,255)') {
+          node.style.backgroundColor = '';
+        }
+        if (!node.getAttribute('style') || !node.getAttribute('style').trim()) node.removeAttribute('style');
+      }
+      if (node.tagName === 'FONT') {
+        node.removeAttribute('face');
+        node.removeAttribute('size');
+        node.removeAttribute('color');
+      }
+    });
+  }
+
   function scheduleEmitChange() {
     if (isApplyingHost) return;
+    normalizeEditedDom();
     clearTimeout(changeTimer);
     changeTimer = setTimeout(emitNow, 120);
   }
 
   docBody.addEventListener('input', scheduleEmitChange);
+
+  let lastSelText = '';
+  let selTimer = null;
+  document.addEventListener('selectionchange', () => {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(() => {
+      const sel = window.getSelection();
+      let txt = '';
+      if (sel && !sel.isCollapsed && sel.rangeCount > 0 && docBody.contains(sel.anchorNode)) {
+        txt = sel.toString().trim();
+      }
+      if (txt !== lastSelText) {
+        lastSelText = txt;
+        post({ type: 'selectionChanged', text: txt });
+      }
+    }, 80);
+  });
+
+  function mergeFootnoteDefs(prevDefs, addedDefs) {
+    const map = new Map();
+    for (const src of [prevDefs || '', addedDefs || '']) {
+      for (const ln of src.split('\n')) {
+        const m = ln.trim().match(/^\[\^(\d+)\]:\s*(.+)$/);
+        if (m) map.set(m[1], m[2].trim());
+      }
+    }
+    const items = [];
+    map.forEach((text, id) => items.push({ id, text }));
+    return {
+      list: items,
+      defsText: items.map(f => `[^${f.id}]: ${f.text}`).join('\n')
+    };
+  }
+
+  function insertMarkupFragment(rawMarkup, replaceSelection) {
+    docBody.focus();
+    const prevFn = currentFootnoteDefs;
+    const prevBib = currentBibComment;
+    const html = markupToHtml(rawMarkup || '');
+    const mergedFn = mergeFootnoteDefs(prevFn, currentFootnoteDefs);
+    currentFootnoteDefs = mergedFn.defsText;
+    currentBibComment = currentBibComment || prevBib;
+
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    const nodes = [...tmp.childNodes].filter(n => !(n.nodeType === 1 && n.tagName === 'P' && !n.textContent.trim() && n.querySelectorAll('br').length === 1 && tmp.childNodes.length > 1));
+    if (nodes.length === 0) return;
+
+    const sel = window.getSelection();
+    let hostBlock = null;
+    let replaceWholeHost = false;
+    if (sel && sel.rangeCount > 0 && docBody.contains(sel.anchorNode)) {
+      let cur = sel.anchorNode;
+      while (cur && cur !== docBody && cur.parentNode !== docBody) cur = cur.parentNode;
+      if (cur && cur.parentNode === docBody) hostBlock = cur;
+      if (replaceSelection && !sel.isCollapsed) {
+        const selectedStr = sel.toString().trim();
+        const hostStr = hostBlock ? (hostBlock.textContent || '').trim() : '';
+        if (hostBlock && selectedStr && selectedStr === hostStr) {
+          replaceWholeHost = true;
+        } else {
+          const rng = sel.getRangeAt(0);
+          rng.deleteContents();
+          if (hostBlock && !(hostBlock.textContent || '').trim()) replaceWholeHost = true;
+        }
+      }
+    }
+
+    let anchorNext = null;
+    if (replaceWholeHost && hostBlock) {
+      anchorNext = hostBlock.nextSibling;
+      hostBlock.remove();
+    } else if (hostBlock) {
+      if (!(hostBlock.textContent || '').trim() && hostBlock.tagName === 'P') {
+        anchorNext = hostBlock.nextSibling;
+        hostBlock.remove();
+      } else {
+        anchorNext = hostBlock.nextSibling;
+      }
+    }
+
+    let lastInserted = null;
+    for (const node of nodes) {
+      if (anchorNext) docBody.insertBefore(node, anchorNext);
+      else docBody.appendChild(node);
+      lastInserted = node;
+    }
+
+    hydrateMathAndFootnotes(mergedFn.list);
+    if (sel && lastInserted) {
+      try {
+        const r = document.createRange();
+        r.selectNodeContents(lastInserted);
+        r.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      } catch (_) {}
+    }
+    emitNow();
+  }
   headerEl.addEventListener('input', () => {
     currentLayout.headerText = headerEl.textContent || '';
     post({ type: 'headerFooterChanged', headerText: currentLayout.headerText, footerText: currentLayout.footerText });
@@ -542,19 +807,25 @@
 
   docBody.addEventListener('paste', (ev) => {
     const items = ev.clipboardData?.items;
-    if (!items) return;
-    for (const it of items) {
-      if (it.type && it.type.startsWith('image/')) {
-        ev.preventDefault();
-        const blob = it.getAsFile();
-        if (!blob) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          post({ type: 'pastedImage', dataUrl: reader.result, mimeType: it.type });
-        };
-        reader.readAsDataURL(blob);
-        return;
+    if (items) {
+      for (const it of items) {
+        if (it.type && it.type.startsWith('image/')) {
+          ev.preventDefault();
+          const blob = it.getAsFile();
+          if (!blob) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            post({ type: 'pastedImage', dataUrl: reader.result, mimeType: it.type });
+          };
+          reader.readAsDataURL(blob);
+          return;
+        }
       }
+    }
+    const plain = ev.clipboardData ? ev.clipboardData.getData('text/plain') : '';
+    if (plain) {
+      ev.preventDefault();
+      document.execCommand('insertText', false, plain);
     }
   });
 
@@ -568,6 +839,7 @@
       else if (k === 'w') { e.preventDefault(); post({ type: 'command', name: 'DocsCloseDocument' }); }
       else if (k === 'f') { e.preventDefault(); post({ type: 'command', name: 'DocsFindOpen' }); }
       else if (k === 'h') { e.preventDefault(); post({ type: 'command', name: 'DocsFindOpen' }); }
+      else if (k === 'j') { e.preventDefault(); post({ type: 'command', name: 'DocAiTransform' }); }
     }
   });
 
@@ -578,6 +850,15 @@
     } else if (cmd === 'align') {
       const map = { left: 'justifyLeft', center: 'justifyCenter', right: 'justifyRight', justify: 'justifyFull' };
       document.execCommand(map[value] || 'justifyLeft', false, null);
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && docBody.contains(sel.anchorNode)) {
+        let cur = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentNode;
+        while (cur && cur !== docBody && cur.parentNode !== docBody) cur = cur.parentNode;
+        if (cur && cur.parentNode === docBody) {
+          if (value && value !== 'left') cur.setAttribute('data-align', value);
+          else cur.removeAttribute('data-align');
+        }
+      }
     } else if (cmd === 'clearFormat') {
       document.execCommand('removeFormat', false, null);
     } else if (cmd === 'insertCode') {
@@ -765,6 +1046,18 @@
         });
       } else if (msg.type === 'applyLayout') {
         applyLayoutToDom(msg.layout);
+      } else if (msg.type === 'streamPreview') {
+        isApplyingHost = true;
+        if (msg.images && typeof msg.images === 'object') imageMap = Object.assign(imageMap, msg.images);
+        if (msg.layout) applyLayoutToDom(msg.layout);
+        docBody.innerHTML = markupToHtml(msg.markup || '');
+        const fnMatches = [...(msg.markup || '').matchAll(/^\s*\[\^(\d+)\]:\s*(.+)$/gm)]
+          .map(m => ({ id: m[1], text: m[2].trim() }));
+        hydrateMathAndFootnotes(fnMatches);
+        docBody.contentEditable = docReadOnly ? 'false' : 'true';
+        isApplyingHost = false;
+        const scroller = document.scrollingElement || document.documentElement;
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
       } else if (msg.type === 'find') {
         try { window.find(msg.query || '', false, !!msg.backward, true, false, false, false); } catch (e) { /* find unsupported */ }
       } else if (msg.type === 'setZoom') {
@@ -774,6 +1067,8 @@
         else document.body.classList.remove('theme-light');
       } else if (msg.type === 'execFormat') {
         execRichCommand(msg.cmd, msg.value);
+      } else if (msg.type === 'insertMarkup') {
+        insertMarkupFragment(msg.markup || '', !!msg.replaceSelection);
       } else if (msg.type === 'focus') {
         docBody.focus();
       }

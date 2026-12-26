@@ -59,8 +59,7 @@ public sealed partial class MainWindow
         if (!_unified) return [];
 
         EchoSubModeBar.Visibility = Visibility.Visible;
-        if (string.IsNullOrWhiteSpace(EchoDlFolderInput.Text))
-            EchoDlFolderInput.Text = EchoPlaylistDownloadManager.DefaultDownloadsRoot;
+        EchoDlFolderInput.Text = EchoPlaylistDownloadManager.LoadDownloadsRoot(_profilePath);
 
         Add("EchoLibraryTab", () => OpenEchoSubMode(EchoSubMode.Library), () => _unified && !_closing && !StudioModalOrWork);
         Add("EchoDiscoverTab", () => OpenEchoSubMode(EchoSubMode.Discover), () => _unified && !_closing && !StudioModalOrWork);
@@ -100,6 +99,12 @@ public sealed partial class MainWindow
             () => _unified && !_closing && EchoDownloadsList.SelectedItem is EchoDownloadJob j5 &&
                   j5.Status is EchoDownloadJobStatus.Completed or EchoDownloadJobStatus.SkippedExisting &&
                   File.Exists(j5.DestinationPath));
+        Add("EchoDlAddToPlaylist", () => _ = AddSelectedDownloadToPlaylistAsync(),
+            () => _unified && !_closing && !_modalDialogOpen && EchoDownloadsList.SelectedItem is EchoDownloadJob j6 &&
+                  !j6.IsVideo &&
+                  j6.Status is EchoDownloadJobStatus.Completed or EchoDownloadJobStatus.SkippedExisting &&
+                  File.Exists(j6.DestinationPath) &&
+                  !VideoItem.IsVideoPath(j6.DestinationPath));
 
         _echoDiscoverGenreButtons =
         [
@@ -142,7 +147,32 @@ public sealed partial class MainWindow
     {
         if (_echoDownloadManager is not null) return _echoDownloadManager;
         var mgr = new EchoPlaylistDownloadManager(_profilePath, maxConcurrency: 2);
-        mgr.JobChanged += _ => ScheduleEchoDlRefresh();
+        mgr.JobChanged += job =>
+        {
+            ScheduleEchoDlRefresh();
+            if (job.Status is EchoDownloadJobStatus.Completed or EchoDownloadJobStatus.SkippedExisting &&
+                !string.IsNullOrWhiteSpace(job.DestinationPath) &&
+                File.Exists(job.DestinationPath))
+            {
+                var path = job.DestinationPath;
+                if (!job.IsVideo)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_closing) return;
+                        _ = SyncDownloadedAudioTracksIntoLibraryAsync([path]);
+                    });
+                }
+                else
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_closing || _videoCollection is null || _videoUserPickedCustomFolder) return;
+                        _ = LoadVideosAsync(_videoCollection.Root, SelectedVideo?.Path ?? path, _lifetime.Token);
+                    });
+                }
+            }
+        };
         mgr.PlaylistCompletedOrUpdated += (title, folder, m3uPath, tracks) =>
             DispatcherQueue.TryEnqueue(() => OnEchoDownloadPlaylistUpdated(title, folder, m3uPath, tracks));
         mgr.ExistingInLibraryResolver = FindInEchoLibrary;
@@ -377,7 +407,15 @@ public sealed partial class MainWindow
         MusicLibraryToolbar.Visibility = mode == EchoSubMode.Library ? Visibility.Visible : Visibility.Collapsed;
         MusicLibraryBody.Visibility = mode == EchoSubMode.Library ? Visibility.Visible : Visibility.Collapsed;
         if (mode == EchoSubMode.Library)
+        {
+            EnsureMediaLibraryPopulated(MediaSection.Music);
+            if (_echoDownloadManager is { } dlMgr)
+            {
+                var readyAudio = dlMgr.CompletedAudioFiles();
+                if (readyAudio.Count > 0) _ = SyncDownloadedAudioTracksIntoLibraryAsync(readyAudio);
+            }
             RebuildMusicMixShelf();
+        }
         else
             MusicMixShelfScroll.Visibility = Visibility.Collapsed;
 
@@ -907,6 +945,9 @@ public sealed partial class MainWindow
             if (!string.IsNullOrWhiteSpace(picked))
             {
                 EchoDlFolderInput.Text = picked;
+                EchoPlaylistDownloadManager.SaveDownloadsRoot(_profilePath, picked);
+                if (!_musicUserPickedCustomFolder && _musicCollection is not null)
+                    _ = LoadMusicAsync(_musicCollection.Root, SelectedTrack?.Path, _lifetime.Token);
                 RefreshCommands();
             }
         }
@@ -1072,12 +1113,28 @@ public sealed partial class MainWindow
         _lastEchoDownloadedFolder = playlistFolder;
         _lastEchoDownloadedFirstTrack = trackPaths.FirstOrDefault();
         RegisterEchoPlaylistEntries(playlistTitle, trackPaths);
+        _ = SyncDownloadedAudioTracksIntoLibraryAsync(trackPaths);
         if (_echoSubMode == EchoSubMode.Downloads) RefreshEchoDownloadsView();
         else RefreshEchoDownloadsBadge();
 
         // Refresh availability badges if Discover is open (signature-guarded
         // so repeated playlist updates don't rebuild the lists each time).
         RefreshEchoDiscoverDownloadedBadges();
+    }
+
+    private async Task AddSelectedDownloadToPlaylistAsync()
+    {
+        if (EchoDownloadsList.SelectedItem is not EchoDownloadJob job ||
+            string.IsNullOrWhiteSpace(job.DestinationPath) ||
+            !File.Exists(job.DestinationPath)) return;
+        var track = await Task.Run(
+            () => MusicLibrary.ReadSingleTrackAsync(job.DestinationPath, job.DestinationFolder, _lifetime.Token),
+            _lifetime.Token);
+        if (track is not null && !_closing)
+        {
+            await SyncDownloadedAudioTracksIntoLibraryAsync([job.DestinationPath]);
+            await PromptAddSelectedToPlaylistAsync([track]);
+        }
     }
 
     private void RegisterEchoPlaylistEntries(string playlistTitle, IReadOnlyList<string> trackPaths)

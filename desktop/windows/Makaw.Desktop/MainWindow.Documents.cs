@@ -430,6 +430,7 @@ public sealed partial class MainWindow
             SheetsRibbonBar.Visibility = SheetsFormulaBar.Visibility = DocsStudioBar.Visibility =
             SlidesStudioBar.Visibility = LatexStudioBar.Visibility = TextDocBar.Visibility =
             DocListenBar.Visibility =
+            DocsAiInlineBar.Visibility = SheetsAiInlineBar.Visibility = SlidesAiInlineBar.Visibility = LatexAiInlineBar.Visibility =
             DocsFindReplaceBar.Visibility = DocsMiniToolbar.Visibility =
             PdfRibbonBar.Visibility = PdfZoomRow.Visibility = PdfJumpPageInput.Visibility =
             PdfContinuousToggleButton.Visibility = PdfThumbsToggleButton.Visibility =
@@ -794,10 +795,13 @@ public sealed partial class MainWindow
             ToolTipService.SetToolTip(DocsLibraryLocation, snapshot.Path);
             RebuildDocsLibraryBreadcrumbs(snapshot.Path, snapshot.Root);
             FilterDocumentsLibrary(selectPath);
-            _showingDocsLibrary = true;
-            if (_panel != ShellPanel.Reader) ShowPanel(ShellPanel.Reader);
-            else UpdateDocumentsViewMode();
-            SetStatus(statusAfter ?? $"{_docsLibraryRows.Length} items in folder");
+            if (_showingDocsLibrary || (_reader.Current is null && _activeExtraDocPath is null))
+            {
+                _showingDocsLibrary = true;
+                if (_panel != ShellPanel.Reader) ShowPanel(ShellPanel.Reader);
+                else UpdateDocumentsViewMode();
+                SetStatus(statusAfter ?? $"{_docsLibraryRows.Length} items in folder");
+            }
         }, onIdle: () =>
         {
             UpdateTitleNavigation();
@@ -2502,25 +2506,37 @@ public sealed partial class MainWindow
             var baseName = string.IsNullOrEmpty(target) ? "Note" : Path.GetFileNameWithoutExtension(target);
             var curExt = string.IsNullOrEmpty(target) ? ".md" : Path.GetExtension(target);
             if (string.IsNullOrEmpty(curExt)) curExt = ".md";
+            var choices = new List<(string Label, string Ext)>
+            {
+                ("Markdown (.md)", ".md"),
+                ("reStructuredText (.rst)", ".rst"),
+                ("AsciiDoc (.adoc)", ".adoc"),
+                ("HTML (.html)", ".html"),
+                ("PDF Document (.pdf)", ".pdf"),
+                ("MHTML Web Archive (.mht)", ".mht"),
+                ("XML (.xml)", ".xml"),
+                ("Plain Text (.txt)", ".txt"),
+            };
+            if (!choices.Any(c => string.Equals(c.Ext, curExt, StringComparison.OrdinalIgnoreCase)))
+                choices.Insert(0, ($"Current Format ({curExt})", curExt));
+
             target = await DocumentPicker.PickSaveFileWithChoicesAsync(
                 AppWindow.Id,
                 baseName,
-                [
-                    ($"Current Format ({curExt})", curExt),
-                    ("Markdown (.md)", ".md"),
-                    ("reStructuredText (.rst)", ".rst"),
-                    ("AsciiDoc (.adoc)", ".adoc"),
-                    ("HTML (.html)", ".html"),
-                    ("MHTML Web Archive (.mht)", ".mht"),
-                    ("XML (.xml)", ".xml"),
-                    ("Plain Text (.txt)", ".txt"),
-                ],
+                choices,
                 _lifetime.Token);
             if (string.IsNullOrEmpty(target)) return;
         }
 
         var content = TextDocEditor.Text ?? "";
         var outExt = Path.GetExtension(target).ToLowerInvariant();
+        if (outExt == ".pdf")
+        {
+            await ExportTextDocPdfToPathAsync(target);
+            ShowMakawToast($"Exported PDF: {Path.GetFileName(target)}");
+            SetStatus($"Exported PDF: {Path.GetFileName(target)}");
+            return;
+        }
         var mhtmlTitle = string.IsNullOrWhiteSpace(_textDocMhtmlTitle) ? Path.GetFileNameWithoutExtension(target) : _textDocMhtmlTitle;
         var mhtmlLocation = _textDocMhtmlLocation;
         var payload = outExt is ".mht" or ".mhtml"
@@ -2663,14 +2679,20 @@ public sealed partial class MainWindow
     {
         if (_activeDocTool != ActiveDocTool.Text) return;
         var baseName = string.IsNullOrEmpty(_textDocPath) ? "Note" : Path.GetFileNameWithoutExtension(_textDocPath);
-        var ext = Path.GetExtension(_textDocPath ?? "").TrimStart('.').ToLowerInvariant();
-        if (string.IsNullOrEmpty(ext)) ext = "md";
         var target = await DocumentPicker.PickSaveFileAsync(AppWindow.Id, baseName, "PDF Document (.pdf)", ".pdf", _lifetime.Token);
         if (string.IsNullOrEmpty(target)) return;
 
+        await ExportTextDocPdfToPathAsync(target);
+        SetStatus($"Exported PDF: {Path.GetFileName(target)}");
+    }
+
+    private async Task ExportTextDocPdfToPathAsync(string target)
+    {
+        var baseName = Path.GetFileNameWithoutExtension(target);
+        var ext = Path.GetExtension(_textDocPath ?? "").TrimStart('.').ToLowerInvariant();
+        if (string.IsNullOrEmpty(ext)) ext = "md";
         var blocks = TechnicalMarkupService.BuildPreviewBlocks(ext, TextDocEditor.Text ?? "");
         await Task.Run(() => SimplePdfExporter.ExportDocumentPdf(target, baseName, blocks));
-        SetStatus($"Exported PDF: {Path.GetFileName(target)}");
     }
 
     // ==================== Upgraded PDF Studio: Continuous Scroll, Thumbs Rail & Notes CRUD ====================

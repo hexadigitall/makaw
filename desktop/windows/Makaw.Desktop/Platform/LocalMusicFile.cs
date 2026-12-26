@@ -8,10 +8,16 @@ internal static class LocalMusicFile
 {
     // Keep one read-only handle through decoding; prevent a rename or a different
     // target from inheriting a selected library row between check and open.
-    internal static FileStream Open(string selectedRoot, string path)
+    internal static FileStream Open(string selectedRoot, string path) =>
+        OpenCore(selectedRoot, path, FileShare.Read);
+
+    internal static FileStream OpenReadShared(string selectedRoot, string path) =>
+        OpenCore(selectedRoot, path, FileShare.ReadWrite);
+
+    private static FileStream OpenCore(string selectedRoot, string path, FileShare share)
     {
         FolderBrowser.CheckFile(selectedRoot, path);
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.Asynchronous);
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, share, 64 * 1024, FileOptions.Asynchronous);
         try
         {
             var final = new StringBuilder(32768);

@@ -11,7 +11,7 @@ internal enum DocPaperSize { Letter, A4, Legal }
 
 internal enum DocOrientation { Portrait, Landscape }
 
-internal enum DocScholarlyPreset { Standard, Apa7th, Mla9, Chicago, Ieee }
+internal enum DocScholarlyPreset { Standard, Apa7th, Mla9, Chicago, Ieee, UniversityCover }
 
 internal sealed record DocPageLayout
 {
@@ -54,10 +54,32 @@ internal sealed record DocPageLayout
             SpaceAfterPt = 0.0,
             FirstLineIndentIn = 0.5,
             DefaultAlignment = "left",
-            HeaderText = "RUNNING HEAD",
+            HeaderText = "",
             FooterText = "",
             ShowPageNumbers = true,
             DifferentFirstPage = false,
+        },
+        DocScholarlyPreset.UniversityCover => new DocPageLayout
+        {
+            Preset = DocScholarlyPreset.UniversityCover,
+            PaperSize = DocPaperSize.Letter,
+            Orientation = DocOrientation.Portrait,
+            MarginTopIn = 1.0,
+            MarginBottomIn = 1.0,
+            MarginLeftIn = 1.0,
+            MarginRightIn = 1.0,
+            Columns = 1,
+            DefaultFontFamily = "Times New Roman",
+            DefaultFontSizePt = 12.0,
+            LineSpacing = 1.5,
+            SpaceBeforePt = 0.0,
+            SpaceAfterPt = 6.0,
+            FirstLineIndentIn = 0.0,
+            DefaultAlignment = "left",
+            HeaderText = "",
+            FooterText = "",
+            ShowPageNumbers = true,
+            DifferentFirstPage = true,
         },
         DocScholarlyPreset.Mla9 => new DocPageLayout
         {

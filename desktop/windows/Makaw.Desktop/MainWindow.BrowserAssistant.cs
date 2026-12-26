@@ -261,11 +261,17 @@ public sealed partial class MainWindow
                 var sb = new StringBuilder();
                 try
                 {
-                    await _aiChatService.StreamAsync(entry, history, chunk =>
-                    {
-                        sb.Append(chunk);
-                        reply.Body = sb.ToString();
-                    }, token);
+                    await _aiChatService.StreamWithAutoFailoverAsync(
+                        EnsureAiConfig(),
+                        entry,
+                        history,
+                        chunk =>
+                        {
+                            sb.Append(chunk);
+                            reply.Body = sb.ToString();
+                        },
+                        (_, _, _) => sb.Clear(),
+                        token);
                     if (sb.Length > 0) return;
                     reply.Body = "Received empty response from endpoint.";
                     return;

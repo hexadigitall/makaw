@@ -5,13 +5,22 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
 
 namespace Makaw.Desktop;
 
 public sealed partial class MainWindow
 {
+    private CancellationTokenSource? _docsAiInlineCts;
+    private bool _docsAiInlineStreaming;
+    private string? _docsAiPreStreamSnapshot;
+    private DocPageLayout? _docsAiPreStreamLayout;
+    private Dictionary<string, byte[]>? _docsAiPreStreamImages;
+    private string _docsAiInlineSelection = "";
+
     private Control[] RegisterParityWave2Commands()
     {
         if (!_unified) return [];
@@ -22,8 +31,21 @@ public sealed partial class MainWindow
             () => _unified && CanWork && !_modalDialogOpen);
         Add("DocsExportApa7th", () => _ = ExportDocsStudioApa7thAsync(),
             () => _unified && _activeDocTool == ActiveDocTool.DocsStudio && !_modalDialogOpen);
-        Add("DocAiTransform", () => _ = ShowDocumentAiTransformDialogAsync(null),
-            () => _unified && (_activeDocTool is ActiveDocTool.DocsStudio or ActiveDocTool.Text) && !_modalDialogOpen);
+        Add("DocAiTransform", () =>
+        {
+            if (_activeDocTool == ActiveDocTool.DocsStudio) OpenDocsAiInlineBar();
+            else _ = ShowDocumentAiTransformDialogAsync(null);
+        }, () => _unified && (_activeDocTool is ActiveDocTool.DocsStudio or ActiveDocTool.Text) && !_modalDialogOpen);
+        Add("DocsAiInlineAttachFile", () => _ = AttachFileToDocsAiInlineAsync(),
+            () => _unified && _activeDocTool == ActiveDocTool.DocsStudio && !_docsAiInlineStreaming && !_modalDialogOpen);
+        Add("DocsAiInlineRun", () => _ = RunDocsAiInlineAsync(),
+            () => _unified && _activeDocTool == ActiveDocTool.DocsStudio && !_docsAiInlineStreaming && !_modalDialogOpen);
+        Add("DocsAiInlineStop", () => _docsAiInlineCts?.Cancel(),
+            () => _unified && _docsAiInlineStreaming);
+        Add("DocsAiInlineUndo", UndoDocsAiInline,
+            () => _unified && _activeDocTool == ActiveDocTool.DocsStudio && !_docsAiInlineStreaming && _docsAiPreStreamSnapshot is not null);
+        Add("DocsAiInlineClose", CloseDocsAiInlineBar,
+            () => _unified && DocsAiInlineBar.Visibility == Visibility.Visible);
         Add("PdfOcrCurrentPage", () => _ = ShowWindowsOcrDialogAsync(allPdfPages: false),
             () => _unified && CanWork && (HasPdf || (_panel == ShellPanel.Gallery && _activePhoto is not null)) && !_modalDialogOpen);
         Add("PdfOcrAllPages", () => _ = ShowWindowsOcrDialogAsync(allPdfPages: true),
@@ -35,12 +57,15 @@ public sealed partial class MainWindow
         [
             DocsTodosButton, DocsNewTodoListButton,
             DocsAiTransformButton, DocsApaTemplateButton, DocsExportApaDocxButton,
+            DocsAiInlineFileBtn, DocsAiInlineGoBtn, DocsAiInlineStopBtn, DocsAiInlineUndoBtn, DocsAiInlineCloseBtn,
             PdfOcrPageButton
         ];
     }
 
     private void DisposeParityWave2Resources()
     {
+        _docsAiInlineCts?.Cancel();
+        _docsAiInlineCts?.Dispose();
         _segmentedDownloads?.Dispose();
     }
 
@@ -433,50 +458,380 @@ public sealed partial class MainWindow
         SetStatus($"Exported APA 7th .docx: {Path.GetFileName(target)}");
     }
 
-    // ==================== 3. DOCUMENT AI TRANSFORMS (WD-PARITY-AITRANSFORM) ====================
+    // ==================== 3. DOCUMENT AI TRANSFORMS & IN-PLACE CANVAS WRITER ====================
+
+    private void OpenDocsAiInlineBar()
+    {
+        if (_activeDocTool != ActiveDocTool.DocsStudio) return;
+        EnsureAiConfig();
+        var fullText = DocsEditorBox.Text ?? "";
+        _docsAiInlineSelection = GetActiveDocsSelection();
+        var hasSel = !string.IsNullOrWhiteSpace(_docsAiInlineSelection);
+        var seed = hasSel
+            ? _docsAiInlineSelection.Trim()
+            : (DocumentAiTransformService.LooksLikeWritePrompt(fullText) ? fullText.Trim() : "");
+
+        var defaultAction = string.IsNullOrWhiteSpace(fullText) || DocumentAiTransformService.LooksLikeWritePrompt(hasSel ? _docsAiInlineSelection : fullText)
+            ? DocumentAiAction.WriteFullDocument
+            : (!fullText.Contains("\n## ", StringComparison.Ordinal)
+                ? DocumentAiAction.FormatAsFullDocument
+                : DocumentAiAction.ContinueWriting);
+        DocsAiInlineActionCombo.SelectedIndex = Math.Clamp((int)defaultAction, 0, 6);
+        DocsAiInlineStyleCombo.SelectedIndex = _docsPageLayout.Preset switch
+        {
+            DocScholarlyPreset.Apa7th => 1,
+            DocScholarlyPreset.Mla9 => 2,
+            DocScholarlyPreset.Chicago => 3,
+            DocScholarlyPreset.Ieee => 4,
+            DocScholarlyPreset.UniversityCover => 5,
+            _ => 0,
+        };
+        if (seed.Length > 0) DocsAiInlinePromptBox.Text = seed;
+        else if (string.IsNullOrWhiteSpace(DocsAiInlinePromptBox.Text)) DocsAiInlinePromptBox.Text = "";
+
+        var activeProv = ActiveAiProvider();
+        DocsAiInlineStatusText.Text = activeProv is not null
+            ? $"Ready ({activeProv.Name} · {activeProv.Model}) — generates headings, tables, quotes, headers & footnotes live onto this page."
+            : "Ready — configure a provider in Makaw AI (Ctrl+Alt+A) → Providers… if needed.";
+
+        DocsAiInlineBar.Visibility = Visibility.Visible;
+        DocsAiInlinePromptBox.SelectAll();
+        DocsAiInlinePromptBox.Focus(FocusState.Programmatic);
+        RefreshCommands();
+    }
+
+    private void CloseDocsAiInlineBar()
+    {
+        if (_docsAiInlineStreaming) _docsAiInlineCts?.Cancel();
+        DocsAiInlineBar.Visibility = Visibility.Collapsed;
+        RefreshCommands();
+    }
+
+    private void OnDocsAiInlinePromptKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == VirtualKey.Enter &&
+            !Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        {
+            args.Handled = true;
+            _ = RunDocsAiInlineAsync();
+        }
+        else if (args.Key == VirtualKey.Escape)
+        {
+            args.Handled = true;
+            CloseDocsAiInlineBar();
+        }
+    }
+
+    private async Task AttachFileToDocsAiInlineAsync()
+    {
+        if (_activeDocTool != ActiveDocTool.DocsStudio || _docsAiInlineStreaming || _modalDialogOpen) return;
+        try
+        {
+            var picked = await DocumentPicker.PickFileByExtensionsAsync(
+                AppWindow.Id,
+                Microsoft.Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+                [".docx", ".docm", ".dotx", ".pdf", ".odt", ".fodt", ".rtf", ".doc", ".txt", ".md", ".html", ".png", ".jpg", ".jpeg"],
+                _lifetime.Token);
+            if (string.IsNullOrWhiteSpace(picked)) return;
+
+            var quoted = $"\"{picked}\"";
+            var existing = (DocsAiInlinePromptBox.Text ?? "").Trim();
+            DocsAiInlinePromptBox.Text = string.IsNullOrEmpty(existing)
+                ? $"Complete and format in full detail: {quoted}"
+                : (existing.Contains(picked, StringComparison.OrdinalIgnoreCase) ? existing : $"{existing} {quoted}");
+            DocsAiInlineStatusText.Text = $"Attached {Path.GetFileName(picked)} — click Write on Page to generate onto this canvas.";
+            DocsAiInlinePromptBox.Focus(FocusState.Programmatic);
+        }
+        catch (Exception ex) when (ex is COMException or OperationCanceledException or UnauthorizedAccessException) { }
+    }
+
+    private void UndoDocsAiInline()
+    {
+        if (_docsAiPreStreamSnapshot is not { } snap) return;
+        if (_docsAiPreStreamImages is { } prevImgs)
+        {
+            _docsEmbeddedImages.Clear();
+            foreach (var kv in prevImgs) _docsEmbeddedImages[kv.Key] = kv.Value;
+        }
+        if (_docsAiPreStreamLayout is { } prevLayout && prevLayout != _docsPageLayout)
+            ApplyDocsPageLayout(prevLayout);
+        _docsStudioAssigning = true;
+        DocsEditorBox.Text = snap;
+        _docsStudioAssigning = false;
+        _docsUndoSnapshot = snap;
+        RenderDocsStudioPreview();
+        if (DocsProWebActive) SyncDocToDocsProWebView(force: true);
+        UpdateDocsStudioStats();
+        UpdateDocsProHelpText();
+        DocsAiInlineUndoBtn.Visibility = Visibility.Collapsed;
+        DocsAiInlineStatusText.Text = "Reverted last AI canvas write.";
+        _docsAiPreStreamSnapshot = null;
+        _docsAiPreStreamLayout = null;
+        _docsAiPreStreamImages = null;
+        RefreshCommands();
+    }
+
+    private async Task RunDocsAiInlineAsync()
+    {
+        if (_docsAiInlineStreaming || _activeDocTool != ActiveDocTool.DocsStudio) return;
+        var action = (DocumentAiAction)Math.Clamp(DocsAiInlineActionCombo.SelectedIndex, 0, 6);
+        var styleLabel = (DocsAiInlineStyleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Standard Essay";
+        DocScholarlyPreset? chosenPreset = DocsAiInlineStyleCombo.SelectedIndex switch
+        {
+            1 => DocScholarlyPreset.Apa7th,
+            2 => DocScholarlyPreset.Mla9,
+            3 => DocScholarlyPreset.Chicago,
+            4 => DocScholarlyPreset.Ieee,
+            5 => DocScholarlyPreset.UniversityCover,
+            _ => null,
+        };
+
+        var curDoc = DocsEditorBox.Text ?? "";
+        var promptText = (DocsAiInlinePromptBox.Text ?? "").Trim();
+        var hasSel = !string.IsNullOrWhiteSpace(_docsAiInlineSelection);
+        chosenPreset ??= DocumentAiTransformService.DetectPresetFromText(promptText.Length > 0 ? promptText : curDoc)
+                         ?? (DocsAiInlineStyleCombo.SelectedIndex is 0 or 6 ? DocScholarlyPreset.Standard : null);
+
+        _docsAiPreStreamSnapshot = curDoc;
+        _docsAiPreStreamLayout = _docsPageLayout;
+        _docsAiPreStreamImages = new Dictionary<string, byte[]>(_docsEmbeddedImages, StringComparer.OrdinalIgnoreCase);
+        _docsAiInlineCts?.Dispose();
+        _docsAiInlineCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var token = _docsAiInlineCts.Token;
+
+        _docsAiInlineStreaming = true;
+        DocsAiInlineGoBtn.IsEnabled = false;
+        DocsAiInlineStopBtn.Visibility = Visibility.Visible;
+        DocsAiInlineUndoBtn.Visibility = Visibility.Collapsed;
+        RefreshCommands();
+
+        var effectivePromptText = promptText;
+        var loadedFileNotice = "";
+        if (DocumentAiSourceLoader.ContainsCandidateFilePath(promptText))
+        {
+            DocsAiInlineStatusText.Text = "Reading attached file(s) read-only…";
+            var attachedImages = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            ResolvedAiSource resolved;
+            try
+            {
+                resolved = await DocumentAiSourceLoader.ResolvePromptWithFilesAsync(promptText, attachedImages, token);
+            }
+            catch (OperationCanceledException)
+            {
+                _docsAiInlineStreaming = false;
+                DocsAiInlineGoBtn.IsEnabled = true;
+                DocsAiInlineStopBtn.Visibility = Visibility.Collapsed;
+                DocsAiInlineStatusText.Text = "Cancelled.";
+                RefreshCommands();
+                return;
+            }
+            if (resolved.LoadedFileNames.Count == 0 && !string.IsNullOrWhiteSpace(resolved.ErrorMessage))
+            {
+                _docsAiInlineStreaming = false;
+                DocsAiInlineGoBtn.IsEnabled = true;
+                DocsAiInlineStopBtn.Visibility = Visibility.Collapsed;
+                DocsAiInlineStatusText.Text = resolved.ErrorMessage;
+                RefreshCommands();
+                return;
+            }
+            if (resolved.LoadedFileNames.Count > 0)
+            {
+                foreach (var kv in attachedImages) _docsEmbeddedImages[kv.Key] = kv.Value;
+                UpdateDocsProHelpText();
+                effectivePromptText = resolved.EnrichedPrompt;
+                loadedFileNotice = resolved.ImportedImageCount > 0
+                    ? $"Loaded {string.Join(", ", resolved.LoadedFileNames)} ({resolved.ImportedImageCount} figure(s))"
+                    : $"Loaded {string.Join(", ", resolved.LoadedFileNames)}";
+            }
+        }
+
+        var inputForModel = action switch
+        {
+            DocumentAiAction.WriteFullDocument => effectivePromptText.Length > 0 ? effectivePromptText : (hasSel ? _docsAiInlineSelection : curDoc),
+            DocumentAiAction.ContinueWriting => effectivePromptText.Length > 0 ? $"{curDoc}\n\n[Continue focusing on: {effectivePromptText}]" : curDoc,
+            DocumentAiAction.FormatAsFullDocument => curDoc.Length > 0 && !DocumentAiTransformService.LooksLikeWritePrompt(curDoc)
+                ? (effectivePromptText.Length > 0 ? $"{effectivePromptText}\n\n---\n{curDoc}" : curDoc)
+                : (effectivePromptText.Length > 0 ? effectivePromptText : curDoc),
+            _ => hasSel ? _docsAiInlineSelection : (curDoc.Length > 0 ? curDoc : effectivePromptText),
+        };
+
+        var replaceWholeDoc = action is DocumentAiAction.WriteFullDocument or DocumentAiAction.FormatAsFullDocument
+                              || string.IsNullOrWhiteSpace(curDoc)
+                              || (action != DocumentAiAction.ContinueWriting && DocumentAiTransformService.LooksLikeWritePrompt(curDoc));
+        var replaceSelection = !replaceWholeDoc && hasSel &&
+                               action is DocumentAiAction.Summarize or DocumentAiAction.Shorten or DocumentAiAction.Humanize or DocumentAiAction.Proofread;
+
+        DocsAiInlineStatusText.Text = string.IsNullOrEmpty(loadedFileNotice)
+            ? "Writing directly onto the Docs Pro page canvas…"
+            : $"{loadedFileNotice} — writing directly onto the Docs Pro page canvas…";
+
+        var sb = new System.Text.StringBuilder();
+        var lastRenderTick = 0L;
+        string? streamPrefix = replaceWholeDoc || replaceSelection || string.IsNullOrWhiteSpace(curDoc)
+            ? null
+            : curDoc.TrimEnd();
+
+        try
+        {
+            var res = await DocumentAiTransformService.TransformWithProvidersAsync(
+                _aiChatService,
+                EnsureAiConfig(),
+                action,
+                inputForModel,
+                styleLabel,
+                chunk =>
+                {
+                    sb.Append(chunk);
+                    var now = Environment.TickCount64;
+                    if (now - lastRenderTick < 110) return;
+                    lastRenderTick = now;
+                    var partial = sb.ToString();
+                    var combined = streamPrefix is not null ? $"{streamPrefix}\n\n{partial}" : partial;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!_closing && _docsAiInlineStreaming)
+                            StreamPreviewToDocsProCanvas(combined, chosenPreset);
+                    });
+                },
+                (nextProv, nextModel, _) =>
+                {
+                    sb.Clear();
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!_closing)
+                            DocsAiInlineStatusText.Text = $"Auto-switching → {nextProv.Name} · {nextModel}…";
+                    });
+                },
+                token);
+
+            var finalOut = res.OutputText;
+            if (!string.IsNullOrWhiteSpace(finalOut))
+            {
+                if (streamPrefix is not null && !replaceWholeDoc && !replaceSelection)
+                    ApplyAiGeneratedDocumentToDocsPro($"{streamPrefix}\n\n{finalOut}", chosenPreset, replaceDocument: true, replaceSelection: false);
+                else
+                    ApplyAiGeneratedDocumentToDocsPro(finalOut, chosenPreset, replaceDocument: replaceWholeDoc, replaceSelection: replaceSelection);
+
+                DocsAiInlineUndoBtn.Visibility = Visibility.Visible;
+                var prefix = string.IsNullOrEmpty(loadedFileNotice) ? "" : $"{loadedFileNotice} · ";
+                DocsAiInlineStatusText.Text = $"Done ({res.ModeBadge}) · {prefix}Rendered natively onto Docs Pro page.";
+                ShowMakawToast("Document written directly onto Docs Pro page");
+            }
+            else
+            {
+                StreamPreviewToDocsProCanvas(curDoc, null);
+                DocsAiInlineStatusText.Text = string.IsNullOrWhiteSpace(res.Notes) ? "No text was generated." : res.Notes;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (sb.Length > 0)
+            {
+                var partial = sb.ToString();
+                if (streamPrefix is not null && !replaceWholeDoc && !replaceSelection)
+                    ApplyAiGeneratedDocumentToDocsPro($"{streamPrefix}\n\n{partial}", chosenPreset, replaceDocument: true, replaceSelection: false);
+                else
+                    ApplyAiGeneratedDocumentToDocsPro(partial, chosenPreset, replaceDocument: replaceWholeDoc, replaceSelection: replaceSelection);
+                DocsAiInlineUndoBtn.Visibility = Visibility.Visible;
+                DocsAiInlineStatusText.Text = "Stopped — partial draft kept on page (Undo AI available).";
+            }
+            else
+            {
+                if (_docsAiPreStreamSnapshot is not null)
+                    StreamPreviewToDocsProCanvas(_docsAiPreStreamSnapshot, null);
+                DocsAiInlineStatusText.Text = "Cancelled.";
+            }
+        }
+        finally
+        {
+            _docsAiInlineStreaming = false;
+            DocsAiInlineGoBtn.IsEnabled = true;
+            DocsAiInlineStopBtn.Visibility = Visibility.Collapsed;
+            RefreshCommands();
+        }
+    }
 
     private async Task ShowDocumentAiTransformDialogAsync(DocumentAiAction? initialAction)
     {
         if (_modalDialogOpen || _closing || Root.XamlRoot is not { } root) return;
-        var editor = _activeDocTool switch
-        {
-            ActiveDocTool.DocsStudio => DocsEditorBox,
-            ActiveDocTool.Text => TextDocEditor,
-            _ => null,
-        };
-        if (editor is null) return;
+        if (_activeDocTool is not (ActiveDocTool.DocsStudio or ActiveDocTool.Text)) return;
 
         _modalDialogOpen = true;
         try
         {
             EnsureAppSettingsLoaded();
-            var hasSelection = editor.SelectionLength > 0;
-            var selStart = editor.SelectionStart;
-            var selLen = editor.SelectionLength;
-            var sourceText = hasSelection ? editor.SelectedText : (editor.Text ?? "");
+            var inDocsStudio = _activeDocTool == ActiveDocTool.DocsStudio;
+            var fullDocText = inDocsStudio ? (DocsEditorBox.Text ?? "") : (TextDocEditor.Text ?? "");
+            var activeSel = inDocsStudio ? GetActiveDocsSelection() : (TextDocEditor.SelectedText ?? "");
+            var hasSelection = !string.IsNullOrWhiteSpace(activeSel);
+            var rawSelStart = inDocsStudio ? DocsEditorBox.SelectionStart : TextDocEditor.SelectionStart;
+            var rawSelLen = inDocsStudio ? DocsEditorBox.SelectionLength : TextDocEditor.SelectionLength;
+
+            var initialPromptOrSource = hasSelection
+                ? activeSel.Trim()
+                : (DocumentAiTransformService.LooksLikeWritePrompt(fullDocText) ? fullDocText.Trim() : fullDocText);
+            var autoDefaultAction = initialAction ?? (
+                string.IsNullOrWhiteSpace(fullDocText) || DocumentAiTransformService.LooksLikeWritePrompt(initialPromptOrSource)
+                    ? DocumentAiAction.WriteFullDocument
+                    : DocumentAiAction.FormatAsFullDocument);
 
             var scopeLabel = new TextBlock
             {
                 FontSize = 12,
                 Text = hasSelection
-                    ? $"Scope: Selected text ({selLen} chars)"
-                    : $"Scope: Full document ({sourceText.Length} chars)",
+                    ? $"Selected text ({activeSel.Length} chars) · Uses Docs Pro headers, headings, tables, quotes & footnotes"
+                    : $"Document ({fullDocText.Length} chars) · Outputs native Docs Pro formatted structure",
                 Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["TextFillColorSecondaryBrush"],
             };
             AutomationProperties.SetAutomationId(scopeLabel, "DocAiScopeLabel");
 
-            var actions = new[] { "Summarize", "Shorten", "Humanize", "Proofread" };
+            var actions = new[]
+            {
+                "Write Full Document",
+                "Continue / Expand",
+                "Rewrite & Format Full Doc",
+                "Summarize",
+                "Shorten",
+                "Humanize",
+                "Proofread",
+            };
             var actionCombo = new ComboBox
             {
                 ItemsSource = actions,
-                SelectedIndex = initialAction is { } ia ? (int)ia : 0,
-                MinWidth = 150,
+                SelectedIndex = Math.Clamp((int)autoDefaultAction, 0, actions.Length - 1),
+                MinWidth = 210,
             };
             AutomationProperties.SetAutomationId(actionCombo, "DocAiActionCombo");
 
+            var styles = new[]
+            {
+                "Standard Essay / Report",
+                "APA 7th (Academic)",
+                "MLA 9th",
+                "Chicago",
+                "IEEE (2-Column)",
+                "University Cover Sheet",
+                "Executive Brief",
+            };
+            var styleCombo = new ComboBox
+            {
+                ItemsSource = styles,
+                SelectedIndex = _docsPageLayout.Preset switch
+                {
+                    DocScholarlyPreset.Apa7th => 1,
+                    DocScholarlyPreset.Mla9 => 2,
+                    DocScholarlyPreset.Chicago => 3,
+                    DocScholarlyPreset.Ieee => 4,
+                    DocScholarlyPreset.UniversityCover => 5,
+                    _ => 0,
+                },
+                MinWidth = 175,
+            };
+            AutomationProperties.SetAutomationId(styleCombo, "DocAiStyleCombo");
+
             var runBtn = new Button
             {
-                Content = "Run Transform",
+                Content = "Generate",
                 Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["MakawPrimaryButtonStyle"],
             };
             AutomationProperties.SetAutomationId(runBtn, "DocAiRunBtn");
@@ -489,12 +844,24 @@ public sealed partial class MainWindow
             };
             AutomationProperties.SetAutomationId(modeBadge, "DocAiModeBadge");
 
+            var promptBox = new TextBox
+            {
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                Height = 68,
+                Text = initialPromptOrSource,
+                Header = "Topic prompt or source text",
+                PlaceholderText = "e.g., Write a full essay on issues with being independent",
+            };
+            AutomationProperties.SetAutomationId(promptBox, "DocAiPromptBox");
+
             var outputBox = new TextBox
             {
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
-                Height = 220,
-                PlaceholderText = "Click Run Transform to generate or refine text…",
+                Height = 230,
+                Header = "Generated Docs Pro document (editable before applying)",
+                PlaceholderText = "Click Generate — Makaw AI will draft the full formatted document using headings, quotes, tables & footnotes…",
             };
             AutomationProperties.SetAutomationId(outputBox, "DocAiOutputBox");
 
@@ -506,31 +873,75 @@ public sealed partial class MainWindow
             };
             AutomationProperties.SetAutomationId(notesLabel, "DocAiNotesLabel");
 
-            var replaceBtn = new Button { Content = hasSelection ? "Replace Selection" : "Replace Document", IsEnabled = false };
+            var applyFullBtn = new Button
+            {
+                Content = "Apply to Document (Full Format)",
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["MakawPrimaryButtonStyle"],
+                IsEnabled = false,
+            };
+            var replaceBtn = new Button { Content = hasSelection ? "Replace Selection" : "Replace All", IsEnabled = false };
             var insertBtn = new Button { Content = "Insert Below", IsEnabled = false };
-            var copyBtn = new Button { Content = "Copy Result", IsEnabled = false };
+            var copyBtn = new Button { Content = "Copy", IsEnabled = false };
+            AutomationProperties.SetAutomationId(applyFullBtn, "DocAiApplyFullBtn");
             AutomationProperties.SetAutomationId(replaceBtn, "DocAiReplaceBtn");
             AutomationProperties.SetAutomationId(insertBtn, "DocAiInsertBtn");
             AutomationProperties.SetAutomationId(copyBtn, "DocAiCopyBtn");
 
+            DocScholarlyPreset? ChosenPreset() => styleCombo.SelectedIndex switch
+            {
+                1 => DocScholarlyPreset.Apa7th,
+                2 => DocScholarlyPreset.Mla9,
+                3 => DocScholarlyPreset.Chicago,
+                4 => DocScholarlyPreset.Ieee,
+                5 => DocScholarlyPreset.UniversityCover,
+                _ => null,
+            };
+
             async Task ExecuteTransformAsync()
             {
-                var action = (DocumentAiAction)Math.Clamp(actionCombo.SelectedIndex, 0, 3);
+                var action = (DocumentAiAction)Math.Clamp(actionCombo.SelectedIndex, 0, actions.Length - 1);
+                var styleLabel = styles[Math.Clamp(styleCombo.SelectedIndex, 0, styles.Length - 1)];
+                var inputText = promptBox.Text ?? "";
                 runBtn.IsEnabled = false;
-                modeBadge.Text = "Running…";
+                modeBadge.Text = "Writing…";
+                outputBox.Text = "";
+                var sb = new System.Text.StringBuilder();
                 try
                 {
-                    var res = await DocumentAiTransformService.TransformAsync(
+                    var res = await DocumentAiTransformService.TransformWithProvidersAsync(
+                        _aiChatService,
+                        EnsureAiConfig(),
                         action,
-                        sourceText,
-                        _assistantSettings.EndpointUrl,
-                        _assistantSettings.Model,
-                        _assistantSettings.ApiKey,
+                        inputText,
+                        styleLabel,
+                        chunk =>
+                        {
+                            sb.Append(chunk);
+                            var snapshot = sb.ToString();
+                            DispatcherQueue.TryEnqueue(() =>
+                            {
+                                if (!_closing) outputBox.Text = snapshot;
+                            });
+                        },
+                        (nextProv, nextModel, _) =>
+                        {
+                            sb.Clear();
+                            DispatcherQueue.TryEnqueue(() =>
+                            {
+                                if (!_closing)
+                                {
+                                    outputBox.Text = "";
+                                    modeBadge.Text = $"Switching → {nextProv.Name} · {nextModel}…";
+                                }
+                            });
+                        },
                         _lifetime.Token);
-                    outputBox.Text = res.OutputText;
+
+                    if (!string.IsNullOrEmpty(res.OutputText)) outputBox.Text = res.OutputText;
                     modeBadge.Text = res.ModeBadge;
                     notesLabel.Text = res.Notes;
-                    var hasOut = !string.IsNullOrWhiteSpace(res.OutputText);
+                    var hasOut = !string.IsNullOrWhiteSpace(outputBox.Text);
+                    applyFullBtn.IsEnabled = hasOut;
                     replaceBtn.IsEnabled = hasOut;
                     insertBtn.IsEnabled = hasOut;
                     copyBtn.IsEnabled = hasOut;
@@ -549,65 +960,70 @@ public sealed partial class MainWindow
 
             runBtn.Click += async (_, _) => await ExecuteTransformAsync();
 
-            replaceBtn.Click += (_, _) =>
+            void ApplyOutput(bool replaceDoc, bool replaceSel)
             {
-                var replacement = outputBox.Text ?? "";
-                if (string.IsNullOrWhiteSpace(replacement)) return;
-                if (hasSelection && selStart + selLen <= (editor.Text ?? "").Length)
+                var text = outputBox.Text ?? "";
+                if (string.IsNullOrWhiteSpace(text)) return;
+                if (inDocsStudio)
                 {
-                    var cur = editor.Text ?? "";
-                    editor.Text = string.Concat(cur.AsSpan(0, selStart), replacement, cur.AsSpan(selStart + selLen));
+                    ApplyAiGeneratedDocumentToDocsPro(text, ChosenPreset(), replaceDoc, replaceSel);
                 }
                 else
                 {
-                    editor.Text = replacement;
+                    if (!replaceDoc && replaceSel && rawSelLen > 0 && rawSelStart + rawSelLen <= (TextDocEditor.Text ?? "").Length)
+                    {
+                        var cur = TextDocEditor.Text ?? "";
+                        TextDocEditor.Text = string.Concat(cur.AsSpan(0, rawSelStart), text, cur.AsSpan(rawSelStart + rawSelLen));
+                    }
+                    else if (!replaceDoc && !replaceSel && !string.IsNullOrWhiteSpace(TextDocEditor.Text))
+                    {
+                        TextDocEditor.Text = $"{TextDocEditor.Text.TrimEnd()}\n\n{text}";
+                    }
+                    else
+                    {
+                        TextDocEditor.Text = text;
+                    }
                 }
-                ShowMakawToast("Applied AI transform to document");
+                ShowMakawToast(replaceDoc ? "Applied full formatted document to Docs Pro" : "Inserted formatted AI content");
                 dialog?.Hide();
-            };
+            }
 
-            insertBtn.Click += (_, _) =>
-            {
-                var addition = outputBox.Text ?? "";
-                if (string.IsNullOrWhiteSpace(addition)) return;
-                var cur = editor.Text ?? "";
-                editor.Text = string.IsNullOrEmpty(cur) ? addition : $"{cur.TrimEnd()}\n\n{addition}";
-                ShowMakawToast("Inserted AI output below document");
-                dialog?.Hide();
-            };
+            applyFullBtn.Click += (_, _) => ApplyOutput(replaceDoc: true, replaceSel: false);
+            replaceBtn.Click += (_, _) => ApplyOutput(replaceDoc: !hasSelection, replaceSel: hasSelection);
+            insertBtn.Click += (_, _) => ApplyOutput(replaceDoc: false, replaceSel: false);
 
             copyBtn.Click += (_, _) =>
             {
                 var pkg = new DataPackage();
                 pkg.SetText(outputBox.Text ?? "");
                 Clipboard.SetContent(pkg);
-                ShowMakawToast("Copied AI transform result");
+                ShowMakawToast("Copied AI result");
             };
 
             var topBar = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 8,
-                Children = { actionCombo, runBtn, modeBadge },
+                Children = { actionCombo, styleCombo, runBtn },
             };
             var actionBar = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 8,
-                Children = { replaceBtn, insertBtn, copyBtn },
+                Children = { applyFullBtn, replaceBtn, insertBtn, copyBtn },
             };
             var content = new StackPanel
             {
                 Spacing = 10,
-                MinWidth = 560,
-                Children = { scopeLabel, topBar, outputBox, notesLabel, actionBar },
+                MinWidth = 640,
+                Children = { scopeLabel, topBar, modeBadge, promptBox, outputBox, notesLabel, actionBar },
             };
 
             dialog = new ContentDialog
             {
                 XamlRoot = root,
                 RequestedTheme = Root.ActualTheme,
-                Title = "Document AI Assistant (Summarize · Shorten · Humanize · Proofread)",
+                Title = "Docs Pro AI Studio — Write · Format · Refine",
                 Content = content,
                 CloseButtonText = "Close",
             };

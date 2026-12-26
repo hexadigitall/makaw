@@ -298,8 +298,8 @@ public sealed partial class MainWindow : Window
             ReaderFullScreenButton,
             .. (_unified ? new Control[] { HomeQuickBrowser, HomeQuickMedia, HomeQuickFiles, HomeQuickStudio } : []),
             .. RegisterShellCommands(), .. RegisterHelpAndThemeCommands(), .. RegisterHomeCommands(), .. RegisterPrivacyAndSettingsCommands(), .. RegisterDocumentsLibraryCommands(), .. RegisterFolioCraftCommands(),
-            .. RegisterDocsStudioCommands(), .. RegisterDocsProCommands(), .. RegisterDocsCitationsCommands(), .. RegisterSheetsStudioCommands(), .. RegisterSlidesStudioCommands(), .. RegisterLatexStudioCommands(), .. RegisterParityWave2Commands(),
-            .. RegisterFilesCommands(), .. RegisterBrowserCommands(), .. RegisterBrowserLibraryCommands(), .. RegisterNewsDiscoverCommands(), .. RegisterBrowserAssistantCommands(), .. RegisterMusicCommands(), .. RegisterMediaCommands(), .. RegisterMediaCraftCommands(), .. RegisterContinuityAndMediaProCommands(), .. RegisterIrisAndEqCommands(), .. RegisterMediaUxProCommands(), .. RegisterEchoDiscoverCommands(), .. RegisterAnvilIdeCommands(), .. RegisterFileSelectionCommands(), .. RegisterStudioCommands(), .. RegisterStudioMonacoCommands(), .. RegisterStudioSftpCommands(), .. RegisterStudioGitCommands(), .. RegisterStudioGitHubCommands(), .. RegisterStudioPreviewCommands(), .. RegisterTerminalCommands(), .. RegisterTerminalEcosystemCommands(), .. RegisterAiToolCommands()];
+            .. RegisterDocsStudioCommands(), .. RegisterDocsProCommands(), .. RegisterDocsCitationsCommands(), .. RegisterSheetsStudioCommands(), .. RegisterSlidesStudioCommands(), .. RegisterLatexStudioCommands(), .. RegisterFolioAiToolsCommands(), .. RegisterFolioInsertGalleryCommands(), .. RegisterParityWave2Commands(),
+            .. RegisterFilesCommands(), .. RegisterBrowserCommands(), .. RegisterBrowserLibraryCommands(), .. RegisterNewsDiscoverCommands(), .. RegisterBrowserAssistantCommands(), .. RegisterMusicCommands(), .. RegisterMediaCommands(), .. RegisterMediaCraftCommands(), .. RegisterContinuityAndMediaProCommands(), .. RegisterIrisAndEqCommands(), .. RegisterIrisStudioProCommands(), .. RegisterMediaUxProCommands(), .. RegisterEchoDiscoverCommands(), .. RegisterAnvilIdeCommands(), .. RegisterFileSelectionCommands(), .. RegisterStudioCommands(), .. RegisterStudioMonacoCommands(), .. RegisterStudioSftpCommands(), .. RegisterStudioGitCommands(), .. RegisterStudioGitHubCommands(), .. RegisterStudioPreviewCommands(), .. RegisterTerminalCommands(), .. RegisterTerminalEcosystemCommands(), .. RegisterAiToolCommands()];
         Makaw.Desktop.Platform.StartupTrace.Mark("window.commands.afterArrays");
         var closeAccelerator = new KeyboardAccelerator { Key = VirtualKey.W, Modifiers = VirtualKeyModifiers.Control };
         closeAccelerator.Invoked += (_, args) =>
@@ -594,7 +594,7 @@ public sealed partial class MainWindow : Window
             var root = selectedRoot ?? Path.GetDirectoryName(path) ?? throw new NotSupportedException();
             var doc = await Task.Run(() =>
             {
-                using var stream = LocalMusicFile.Open(root, path);
+                using var stream = LocalMusicFile.OpenReadShared(root, path);
                 return DocxBodyReader.Read(Path.GetFileName(path), stream, cancellationToken);
             }, cancellationToken);
             var imageStore = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);

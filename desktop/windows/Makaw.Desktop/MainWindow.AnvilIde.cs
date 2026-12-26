@@ -169,6 +169,9 @@ public sealed partial class MainWindow
         if (StudioDiffBanner is not null) StudioDiffBanner.Visibility = Visibility.Collapsed;
         _studioLspDiagnostics = [];
         _lspManager?.StopAll();
+        _studioAiPreSnapshot = null;
+        _studioAiPrePath = null;
+        if (StudioAiUndoBtn is not null) StudioAiUndoBtn.Visibility = Visibility.Collapsed;
         RefreshStudioOutline();
         RefreshStudioProblemsPanel();
     }
@@ -592,10 +595,17 @@ public sealed partial class MainWindow
         if (!_unified || !CanUseStudio || _studio.Project is not { } proj) return;
         var root = proj.Root;
         string? cmd = null;
+        Func<TerminalShellKind, string>? cmdFactory = null;
         string? label = null;
         try
         {
-            if (Directory.EnumerateFiles(root, "*.sln").Any() || Directory.EnumerateFiles(root, "*.csproj").Any())
+            if (isTest && File.Exists(Path.Combine(root, "run_tests.sh")))
+            {
+                var runner = Path.Combine(root, "run_tests.sh");
+                cmdFactory = shell => BuildRunScriptCommand(runner, shell);
+                label = "Bash test runner (run_tests.sh)";
+            }
+            else if (Directory.EnumerateFiles(root, "*.sln").Any() || Directory.EnumerateFiles(root, "*.csproj").Any())
             {
                 cmd = isTest ? "dotnet test" : "dotnet build";
                 label = isTest ? ".NET tests" : ".NET build";
@@ -615,10 +625,22 @@ public sealed partial class MainWindow
                 cmd = isTest ? "go test ./..." : "go build ./...";
                 label = isTest ? "Go tests" : "Go build";
             }
-            else if (File.Exists(Path.Combine(root, "pyproject.toml")) || File.Exists(Path.Combine(root, "pytest.ini")))
+            else if (File.Exists(Path.Combine(root, "pyproject.toml")) ||
+                     File.Exists(Path.Combine(root, "pytest.ini")) ||
+                     Directory.EnumerateFiles(root, "test_*.py").Any() ||
+                     Directory.EnumerateFiles(root, "*_test.py").Any())
             {
-                cmd = isTest ? "pytest" : "python -m compileall .";
-                label = isTest ? "pytest" : "Python compile check";
+                if (isTest)
+                {
+                    var hasPytest = HasCommandOnPath("pytest.exe") || HasCommandOnPath("pytest.cmd");
+                    cmd = hasPytest ? "pytest -v --tb=short" : "python -m unittest discover -v";
+                    label = hasPytest ? "pytest" : "Python unittest";
+                }
+                else
+                {
+                    cmd = "python -m compileall .";
+                    label = "Python compile check";
+                }
             }
             else if (File.Exists(Path.Combine(root, "Makefile")))
             {
@@ -628,14 +650,29 @@ public sealed partial class MainWindow
         }
         catch { }
 
-        if (cmd is null)
+        if (cmd is null && cmdFactory is null)
         {
-            StudioMessageText("No .csproj, package.json, Cargo.toml, go.mod, pyproject.toml, or Makefile detected at project root.");
+            StudioMessageText("No .csproj, package.json, Cargo.toml, go.mod, pyproject.toml, Python tests, run_tests.sh, or Makefile detected at project root.");
             return;
         }
-        var chosen = cmd;
-        ShowMakawToast($"Running {label} ({chosen})");
-        RunCommandInStudioTerminal(_ => chosen, $"Running {chosen} in Anvil Shell…");
+        var chosenFactory = cmdFactory ?? (_ => cmd!);
+        var chosenDisplay = cmd ?? "run_tests.sh";
+        ShowMakawToast($"Running {label} ({chosenDisplay})");
+        RunCommandInStudioTerminal(chosenFactory, $"Running {chosenDisplay} in Anvil Shell…");
+    }
+
+    private static bool HasCommandOnPath(string exeName)
+    {
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            try
+            {
+                if (File.Exists(Path.Combine(dir, exeName))) return true;
+            }
+            catch { }
+        }
+        return false;
     }
 
     private async Task GotoStudioDefinitionAsync()

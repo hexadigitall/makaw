@@ -215,6 +215,8 @@ public sealed partial class MainWindow
         MusicSelectModeButton.IsChecked = _musicSelectMode;
         MusicSelectionBar.Visibility = _musicSelectMode || count > 1 ? Visibility.Visible : Visibility.Collapsed;
         MusicSelectionCountText.Text = count == 1 ? "1 track selected" : $"{count} tracks selected";
+        if (MusicSelRemovePlaylistBtn is not null)
+            MusicSelRemovePlaylistBtn.Visibility = IsCustomPlaylistSelected ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateVideoSelectionBar()
@@ -381,6 +383,18 @@ public sealed partial class MainWindow
             {
                 foreach (var t in items) FileOperations.MoveToRecycleBin(t.Path);
             });
+            var deletedSet = new HashSet<string>(items.Select(t => t.Path), StringComparer.OrdinalIgnoreCase);
+            EnsurePlaylistsLoaded();
+            var changedPl = false;
+            foreach (var list in _musicPlaylists.Values)
+            {
+                if (list.RemoveAll(p => deletedSet.Contains(p)) > 0) changedPl = true;
+            }
+            if (changedPl) SavePlaylists();
+            _echoDownloadManager?.SyncDeletedPaths(deletedSet);
+            _echoDiscoverBadgeSignature = null;
+            RefreshEchoDiscoverDownloadedBadges();
+            if (_echoSubMode == EchoSubMode.Downloads) RefreshEchoDownloadsView();
             _musicSelectMode = false;
             MusicList.SelectionMode = ListViewSelectionMode.Extended;
             ReadMusic(col.Root, null);
@@ -404,6 +418,20 @@ public sealed partial class MainWindow
         var renamed = await PromptRenameLocalFileAsync(track.Path, "MusicRenameDialog");
         if (!string.IsNullOrEmpty(renamed))
         {
+            EnsurePlaylistsLoaded();
+            var updatedPl = false;
+            foreach (var list in _musicPlaylists.Values)
+            {
+                for (var i = 0; i < list.Count; i++)
+                {
+                    if (string.Equals(list[i], track.Path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        list[i] = renamed;
+                        updatedPl = true;
+                    }
+                }
+            }
+            if (updatedPl) SavePlaylists();
             ReadMusic(col.Root, renamed);
             ShowMakawToast($"Renamed to {Path.GetFileName(renamed)}");
         }

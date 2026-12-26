@@ -30,6 +30,7 @@ internal sealed class AiProviderConfig
 {
     public List<AiProviderEntry> Providers { get; set; } = [];
     public string ActiveId { get; set; } = "";
+    public bool AutoSwitch { get; set; } = true;
 
     internal AiProviderEntry? Active => Providers.FirstOrDefault(p => string.Equals(p.Id, ActiveId, StringComparison.Ordinal)) ?? Providers.FirstOrDefault(p => p.Enabled);
 }
@@ -52,12 +53,14 @@ internal static class AiProviderConfigStore
     internal static AiProviderConfig Defaults() => new()
     {
         ActiveId = "ollama-local",
+        AutoSwitch = true,
         Providers =
         [
             new AiProviderEntry { Id = "ollama-local", Name = "Ollama (local, free)", Kind = AiProviderKinds.Ollama, BaseUrl = "http://localhost:11434", Model = "llama3.2", Enabled = true },
             new AiProviderEntry { Id = "lmstudio-local", Name = "LM Studio (local, free)", Kind = AiProviderKinds.OpenAiCompatible, BaseUrl = "http://localhost:1234/v1", Model = "", Enabled = true },
-            new AiProviderEntry { Id = "gemini", Name = "Google Gemini (free tier key)", Kind = AiProviderKinds.Gemini, BaseUrl = "https://generativelanguage.googleapis.com/v1beta", Model = "gemini-2.5-flash", Enabled = true },
-            new AiProviderEntry { Id = "groq", Name = "Groq (free tier key)", Kind = AiProviderKinds.OpenAiCompatible, BaseUrl = "https://api.groq.com/openai/v1", Model = "llama-3.3-70b-versatile", Enabled = true },
+            new AiProviderEntry { Id = "gemini", Name = "Google Gemini (free tier key)", Kind = AiProviderKinds.Gemini, BaseUrl = "https://generativelanguage.googleapis.com/v1beta", Model = "gemini-3.5-flash-lite", Enabled = true },
+            new AiProviderEntry { Id = "groq", Name = "Groq (free tier key)", Kind = AiProviderKinds.OpenAiCompatible, BaseUrl = "https://api.groq.com/openai/v1", Model = "qwen/qwen3.8-27b", Enabled = true },
+            new AiProviderEntry { Id = "ollama-cloud", Name = "Ollama Cloud (API key)", Kind = AiProviderKinds.Ollama, BaseUrl = "https://ollama.com", Model = "deepseek-v4.1-flash", Enabled = true },
             new AiProviderEntry { Id = "openrouter", Name = "OpenRouter (free models key)", Kind = AiProviderKinds.OpenAiCompatible, BaseUrl = "https://openrouter.ai/api/v1", Model = "openrouter/free", Enabled = true },
         ],
     };

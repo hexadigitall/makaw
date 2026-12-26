@@ -315,14 +315,15 @@ public sealed partial class MainWindow
     {
         try
         {
-            var entry = EnsureAiConfig().Active;
+            var cfg = EnsureAiConfig();
+            var entry = cfg.Active;
             if (entry is null) return null;
-            var output = await _aiChatService.CompleteAsync(entry,
+            var res = await _aiChatService.CompleteWithAutoFailoverAsync(cfg, entry,
             [
                 new AiChatMessage("system", "Clean and line-split song lyrics concisely. Preserve any existing [mm:ss.ff] timestamps. Output plain lines only."),
                 new AiChatMessage("user", $"Title: {title ?? "Unknown"}\n\n{rawLyrics}"),
             ], _lifetime.Token, TimeSpan.FromSeconds(20));
-            return output.Length > 0 ? output : null;
+            return res.Text.Length > 0 ? res.Text : null;
         }
         catch { }
         return null;

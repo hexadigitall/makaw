@@ -103,6 +103,7 @@ public sealed partial class MainWindow
             _terminalTabs.Count < TerminalTabLimit && !_terminalEnding && !_terminalStarting && !_terminalCleanupFailed);
         Add("TerminalRunFile", RunActiveStudioScript, () => _unified && _terminalPreview && CanUseStudio &&
             _studio.Document is { } doc && IsRunnableScript(doc.Path) && !_terminalStarting && !_terminalEnding);
+        Add("TerminalAskAi", AskAiAboutTerminalOutput, () => _unified && _terminalPreview && InTerminal);
         Add("TerminalRun", () => SendTerminalInput(interrupt: false), () => CanSendTerminal && TerminalTranscript.IsCommand(TerminalCommand.Text));
         Add("TerminalInterrupt", () => SendTerminalInput(interrupt: true), () => CanSendTerminal);
         Add("TerminalClose", CloseStudioTerminal, () => _terminalPreview && CanUseStudio && _activeTerminalTab is not null);
@@ -111,7 +112,7 @@ public sealed partial class MainWindow
         if (_terminalPreview) Root.PreviewKeyDown += OnTerminalShortcut;
         return [ToolSwitchShell, ShellNavigation, HomeOpenShell, ShellOpenCodeStudioButton,
             StudioTerminalToggle, StudioTerminalStatusButton, StudioTerminalMenu, StudioTerminalNewMenu, StudioTerminalCloseMenu,
-            TerminalMaximizeButton, TerminalDockPositionButton, TerminalHideButton, TerminalClearButton, TerminalTextModeButton, TerminalNew, TerminalRunFileButton, TerminalRun, TerminalInterrupt, TerminalClose];
+            TerminalMaximizeButton, TerminalDockPositionButton, TerminalHideButton, TerminalClearButton, TerminalTextModeButton, TerminalNew, TerminalRunFileButton, TerminalAskAiButton, TerminalRun, TerminalInterrupt, TerminalClose];
     }
 
     private void CycleTerminalDockPosition()
@@ -603,8 +604,49 @@ public sealed partial class MainWindow
             (".py", _) => $"python \"{filePath}\"",
             (".js", _) => $"node \"{filePath}\"",
             (".sh", TerminalShellKind.GitBash) => $"bash \"{filePath.Replace('\\', '/')}\"",
+            (".sh", _) => BuildBashInvocationForShell(filePath, shell),
             _ => $"\"{filePath}\"",
         };
+    }
+
+    private static string BuildBashInvocationForShell(string filePath, TerminalShellKind shell)
+    {
+        var unixPath = filePath.Replace('\\', '/');
+        var gitBash = PowerShellTerminal.ResolveShell(TerminalShellKind.GitBash);
+        if (gitBash is { ExePath: var bashExe })
+        {
+            return shell == TerminalShellKind.PowerShell
+                ? $"& \"{bashExe}\" \"{unixPath}\""
+                : $"\"{bashExe}\" \"{unixPath}\"";
+        }
+        return $"bash \"{unixPath}\"";
+    }
+
+    private void AskAiAboutTerminalOutput()
+    {
+        if (!_unified || !_terminalPreview) return;
+        var shellName = _studioTerminal?.ShellDisplayName ?? SelectedTerminalShell().ToString();
+        var rawOut = (_latestTerminalOutput ?? "").Trim();
+        var snippet = rawOut.Length > 3500 ? rawOut[^3500..] : rawOut;
+        if (string.IsNullOrWhiteSpace(snippet)) snippet = "No terminal output yet.";
+        var contextHeader = new StringBuilder();
+        if (_studio.Project is { } proj) contextHeader.AppendLine($"Project: {proj.Root}");
+        if (_studio.Document is { } doc) contextHeader.AppendLine($"Active File: {doc.Path}");
+        contextHeader.AppendLine($"Shell: {shellName}");
+        contextHeader.AppendLine("--- Terminal Output ---");
+        contextHeader.Append(snippet);
+
+        if (AiToolPanel.Visibility != Visibility.Visible) ToggleAiToolPanel();
+        AddPendingAttachment(new AiAttachmentRecord(
+            Guid.NewGuid().ToString("N")[..8],
+            "file",
+            $"Terminal ({shellName})",
+            $"terminal://{shellName}",
+            contextHeader.ToString()));
+        AiToolInput.Text = "Analyze this terminal output and give the exact fix or next command:";
+        AiToolInput.Select(AiToolInput.Text.Length, 0);
+        AiToolContextLabel.Text = $"Attached Terminal ({shellName}) transcript — press Send.";
+        AiToolInput.Focus(FocusState.Programmatic);
     }
 
     private void RunActiveStudioScript()

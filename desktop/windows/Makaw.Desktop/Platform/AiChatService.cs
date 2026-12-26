@@ -5,7 +5,14 @@ using System.Text.Json;
 namespace Makaw.Desktop.Platform;
 
 /// <summary>One chat turn for <see cref="AiChatService"/>.</summary>
-internal sealed record AiChatMessage(string Role, string Content);
+internal sealed record AiChatMessage(string Role, string Content, IReadOnlyList<string>? ImageDataUris = null);
+
+internal sealed record AiAutoSwitchResult(
+    string Text,
+    AiProviderEntry UsedProvider,
+    string UsedModel,
+    bool Switched,
+    IReadOnlyList<string> FailoverNotes);
 
 /// <summary>
 /// Unified AI chat over every configured provider kind:
@@ -79,6 +86,249 @@ internal sealed class AiChatService
         return new Uri(baseUrl + "/models");
     }
 
+    internal static bool IsLocalEndpoint(string? baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl) || !Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var uri))
+            return false;
+        return uri.IsLoopback ||
+               string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(uri.Host, "::1", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static IReadOnlyList<string> FallbackModelsFor(AiProviderEntry entry)
+    {
+        var url = entry.BaseUrl ?? "";
+        if (string.Equals(entry.Kind, AiProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
+            return ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.6-flash", "gemini-3.7-flash"];
+        if (url.Contains("api.groq.com", StringComparison.OrdinalIgnoreCase))
+            return ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"];
+        if (url.Contains("ollama.com", StringComparison.OrdinalIgnoreCase))
+            return ["deepseek-v4.1-flash", "gpt-oss:20b", "gemma4:31b", "glm-5.3-flash"];
+        if (url.Contains("openrouter.ai", StringComparison.OrdinalIgnoreCase))
+            return ["openrouter/free"];
+        return [];
+    }
+
+    internal static IReadOnlyList<(AiProviderEntry Provider, string Model)> BuildFailoverCandidates(
+        AiProviderConfig config,
+        AiProviderEntry primary)
+    {
+        var result = new List<(AiProviderEntry Provider, string Model)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAdd(AiProviderEntry p, string? model)
+        {
+            var m = string.IsNullOrWhiteSpace(model) ? "llama3.2" : model.Trim();
+            if (seen.Add($"{p.Id}::{m}")) result.Add((p, m));
+        }
+
+        // Round 1: active selected provider + model.
+        TryAdd(primary, primary.Model);
+        if (!config.AutoSwitch) return result;
+
+        // Round 2: primary models of fast well-known cloud providers (Groq, Gemini,
+        // Ollama Cloud, OpenRouter) BEFORE trying fallback models or custom proxies.
+        var remoteOthers = config.Providers
+            .Where(p => p.Enabled && !string.Equals(p.Id, primary.Id, StringComparison.OrdinalIgnoreCase))
+            .Where(p => !IsLocalEndpoint(p.BaseUrl) && !string.IsNullOrWhiteSpace(p.ApiKey))
+            .ToArray();
+        var knownFastOthers = remoteOthers.Where(p => FallbackModelsFor(p).Count > 0).ToArray();
+        var customOthers = remoteOthers.Where(p => FallbackModelsFor(p).Count == 0).ToArray();
+
+        static string ResolveCandidateModel(AiProviderEntry p) =>
+            !string.IsNullOrWhiteSpace(p.Model)
+                ? p.Model
+                : FallbackModelsFor(p).FirstOrDefault() ?? "llama3.2";
+
+        foreach (var other in knownFastOthers)
+        {
+            TryAdd(other, ResolveCandidateModel(other));
+        }
+
+        // Round 3: fallback models on primary, then other fast cloud providers.
+        foreach (var fb in FallbackModelsFor(primary)) TryAdd(primary, fb);
+        foreach (var other in knownFastOthers)
+        {
+            foreach (var fb in FallbackModelsFor(other)) TryAdd(other, fb);
+        }
+
+        // Round 4: custom remote proxies (e.g. AgentRouter).
+        foreach (var other in customOthers)
+        {
+            TryAdd(other, ResolveCandidateModel(other));
+        }
+
+        // Round 5: local offline providers (Ollama / LM Studio).
+        if (!IsLocalEndpoint(primary.BaseUrl))
+        {
+            foreach (var local in config.Providers.Where(p => p.Enabled && !string.Equals(p.Id, primary.Id, StringComparison.OrdinalIgnoreCase) && IsLocalEndpoint(p.BaseUrl)))
+            {
+                TryAdd(local, local.Model);
+            }
+        }
+
+        return result;
+    }
+
+    internal async Task<AiAutoSwitchResult> CompleteWithAutoFailoverAsync(
+        AiProviderConfig config,
+        AiProviderEntry primary,
+        IReadOnlyList<AiChatMessage> messages,
+        CancellationToken ct,
+        TimeSpan? timeout = null)
+    {
+        var sb = new StringBuilder();
+        return await StreamWithAutoFailoverAsync(
+            config,
+            primary,
+            messages,
+            chunk => sb.Append(chunk),
+            onSwitching: (_, _, _) => sb.Clear(),
+            ct,
+            timeout,
+            streaming: false);
+    }
+
+    internal async Task<AiAutoSwitchResult> StreamWithAutoFailoverAsync(
+        AiProviderConfig config,
+        AiProviderEntry primary,
+        IReadOnlyList<AiChatMessage> messages,
+        Action<string> onDelta,
+        Action<AiProviderEntry, string, string>? onSwitching,
+        CancellationToken ct,
+        TimeSpan? timeout = null,
+        bool streaming = true,
+        int minResponseChars = 0,
+        bool autoContinueOnLength = false)
+    {
+        var candidates = BuildFailoverCandidates(config, primary);
+        var notes = new List<string>();
+        var primaryModel = string.IsNullOrWhiteSpace(primary.Model) ? "llama3.2" : primary.Model.Trim();
+        AiAutoSwitchResult? bestShortResult = null;
+
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (candProvider, candModel) = candidates[i];
+            var clone = new AiProviderEntry
+            {
+                Id = candProvider.Id,
+                Name = candProvider.Name,
+                Kind = candProvider.Kind,
+                BaseUrl = candProvider.BaseUrl,
+                ApiKey = candProvider.ApiKey,
+                Model = candModel,
+                Enabled = candProvider.Enabled,
+            };
+
+            if (i > 0)
+            {
+                var lastNote = notes.Count > 0 ? notes[^1] : "";
+                onSwitching?.Invoke(candProvider, candModel, lastNote);
+            }
+
+            var attemptTimeout = timeout ?? (i > 0 && IsLocalEndpoint(candProvider.BaseUrl)
+                ? TimeSpan.FromSeconds(4)
+                : TimeSpan.FromSeconds(45));
+            TimeSpan? firstByteTimeout = streaming && !IsLocalEndpoint(candProvider.BaseUrl)
+                ? TimeSpan.FromSeconds(Math.Min(attemptTimeout.TotalSeconds, i == 0 ? 25 : 15))
+                : null;
+
+            var emitted = false;
+            try
+            {
+                var (text, finishReason) = await StreamWithImageFallbackAsync(clone, messages, chunk =>
+                {
+                    emitted = true;
+                    onDelta(chunk);
+                }, ct, attemptTimeout, streaming, firstByteTimeout);
+
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    var trimmed = text.Trim();
+                    if (autoContinueOnLength &&
+                        (string.Equals(finishReason, "length", StringComparison.OrdinalIgnoreCase) ||
+                         LooksCutOffMidSentence(trimmed)))
+                    {
+                        var contMessages = new List<AiChatMessage>(messages)
+                        {
+                            new("assistant", trimmed),
+                            new("user", "Continue directly from the exact last word where your previous output stopped. Complete the unfinished sentence, any remaining sections, and the complete References / Works Cited / Bibliography section. Do NOT repeat earlier text and do NOT add preamble.")
+                        };
+                        try
+                        {
+                            var firstContChunk = true;
+                            var (cont, _) = await StreamDetailedAsync(clone, contMessages, chunk =>
+                            {
+                                if (firstContChunk && !string.IsNullOrEmpty(chunk))
+                                {
+                                    firstContChunk = false;
+                                    if (!char.IsWhiteSpace(trimmed[^1]) &&
+                                        !char.IsWhiteSpace(chunk[0]) &&
+                                        !".,;:!?)]}\"'”’".Contains(chunk[0]))
+                                    {
+                                        onDelta(" ");
+                                    }
+                                }
+                                emitted = true;
+                                onDelta(chunk);
+                            }, ct, attemptTimeout, streaming);
+                            var contTrimmed = (cont ?? "").TrimEnd();
+                            if (!string.IsNullOrWhiteSpace(contTrimmed))
+                            {
+                                var contBody = contTrimmed.TrimStart('\r', '\n');
+                                var needsSpace = contTrimmed == contBody &&
+                                                 !char.IsWhiteSpace(trimmed[^1]) &&
+                                                 contBody.Length > 0 &&
+                                                 !char.IsWhiteSpace(contBody[0]) &&
+                                                 !".,;:!?)]}\"'”’".Contains(contBody[0]);
+                                trimmed = needsSpace
+                                    ? $"{trimmed} {contBody}"
+                                    : (contTrimmed.Length > contBody.Length ? $"{trimmed}{contTrimmed}" : $"{trimmed}{contBody}");
+                            }
+                        }
+                        catch (Exception) when (!ct.IsCancellationRequested)
+                        {
+                        }
+                    }
+
+                    var visibleLength = System.Text.RegularExpressions.Regex.Replace(trimmed, @"<!--[\s\S]*?-->", "").Trim().Length;
+                    var switched = !string.Equals(candProvider.Id, primary.Id, StringComparison.OrdinalIgnoreCase) ||
+                                   !string.Equals(candModel, primaryModel, StringComparison.OrdinalIgnoreCase);
+                    var candResult = new AiAutoSwitchResult(trimmed, candProvider, candModel, switched, notes);
+                    if (minResponseChars <= 0 || visibleLength >= minResponseChars)
+                        return candResult;
+
+                    var bestVisible = bestShortResult is null
+                        ? -1
+                        : System.Text.RegularExpressions.Regex.Replace(bestShortResult.Text, @"<!--[\s\S]*?-->", "").Trim().Length;
+                    if (bestShortResult is null || visibleLength > bestVisible || (visibleLength == bestVisible && trimmed.Length > bestShortResult.Text.Length))
+                        bestShortResult = candResult;
+                    notes.Add($"{candProvider.Name} ({candModel}): truncated ({visibleLength} visible / {trimmed.Length} raw chars)");
+                    continue;
+                }
+                notes.Add($"{candProvider.Name} ({candModel}): empty reply");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (!emitted && (ex is HttpRequestException or InvalidOperationException or OperationCanceledException))
+            {
+                notes.Add($"{candProvider.Name} ({candModel}): {Clip(ex.Message)}");
+            }
+        }
+
+        if (bestShortResult is not null)
+            return bestShortResult;
+
+        throw new InvalidOperationException(notes.Count > 0
+            ? string.Join(" -> ", notes.Take(4))
+            : "No configured AI model responded.");
+    }
+
     /// <summary>Non-streaming completion. Returns trimmed response text.</summary>
     internal async Task<string> CompleteAsync(
         AiProviderEntry entry,
@@ -91,6 +341,32 @@ internal sealed class AiChatService
         return sb.ToString().Trim();
     }
 
+    private static bool LooksCutOffMidSentence(string text)
+    {
+        var visible = System.Text.RegularExpressions.Regex.Replace(text ?? "", @"<!--[\s\S]*?-->", "").TrimEnd();
+        if (visible.Length == 0) return false;
+        var lines = visible.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0) return false;
+        var lastLine = lines[^1].TrimEnd();
+        if (lastLine.Length == 0) return false;
+        if (lastLine.Contains("http://", StringComparison.OrdinalIgnoreCase) ||
+            lastLine.Contains("https://", StringComparison.OrdinalIgnoreCase) ||
+            lastLine.Contains("doi.org", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var lastChar = lastLine[^1];
+        if (!char.IsLetter(lastChar)) return false;
+
+        var words = lastLine.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length >= 8 && !".!?:;)]\"”".Contains(lastChar))
+            return true;
+
+        return words.Length > 0 && System.Text.RegularExpressions.Regex.IsMatch(
+            words[^1],
+            "^(and|or|but|the|a|an|of|to|in|for|with|that|which|as|by|from|is|are|was|were|be|has|have|can|will|would|should|their|its|this|these|those|such|into|through|between|about|while|where|when)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
     /// <summary>Streaming completion; <paramref name="onDelta"/> receives each chunk.</summary>
     internal async Task<string> StreamAsync(
         AiProviderEntry entry,
@@ -100,19 +376,61 @@ internal sealed class AiChatService
         TimeSpan? timeout = null,
         bool streaming = true)
     {
+        var (text, _) = await StreamDetailedAsync(entry, messages, onDelta, ct, timeout, streaming);
+        return text;
+    }
+
+    private async Task<(string Text, string? FinishReason)> StreamWithImageFallbackAsync(
+        AiProviderEntry entry,
+        IReadOnlyList<AiChatMessage> messages,
+        Action<string> onDelta,
+        CancellationToken ct,
+        TimeSpan attemptTimeout,
+        bool streaming,
+        TimeSpan? firstByteTimeout = null)
+    {
+        var hasImages = messages.Any(m => m.ImageDataUris is { Count: > 0 });
+        try
+        {
+            return await StreamDetailedAsync(entry, messages, onDelta, ct, attemptTimeout, streaming, firstByteTimeout);
+        }
+        catch (InvalidOperationException ex) when (hasImages &&
+            (ex.Message.Contains("HTTP 400", StringComparison.Ordinal) ||
+             ex.Message.Contains("HTTP 422", StringComparison.Ordinal)))
+        {
+            var textOnly = messages.Select(m => m with { ImageDataUris = null }).ToArray();
+            return await StreamDetailedAsync(entry, textOnly, onDelta, ct, attemptTimeout, streaming, firstByteTimeout);
+        }
+    }
+
+    internal async Task<(string Text, string? FinishReason)> StreamDetailedAsync(
+        AiProviderEntry entry,
+        IReadOnlyList<AiChatMessage> messages,
+        Action<string> onDelta,
+        CancellationToken ct,
+        TimeSpan? timeout = null,
+        bool streaming = true,
+        TimeSpan? firstByteTimeout = null)
+    {
         var uri = ResolveChatUri(entry);
         var isOllamaNative = string.Equals(entry.Kind, AiProviderKinds.Ollama, StringComparison.OrdinalIgnoreCase) &&
                              !uri.AbsolutePath.Contains("/chat/completions", StringComparison.OrdinalIgnoreCase);
         var model = string.IsNullOrWhiteSpace(entry.Model) ? "llama3.2" : entry.Model.Trim();
+        var serializedMessages = messages.Select(m => SerializeMessage(m, isOllamaNative)).ToArray();
         var payload = JsonSerializer.Serialize(new
         {
             model,
             stream = streaming,
-            messages = messages.Select(m => new { role = m.Role, content = m.Content }).ToArray(),
+            messages = serializedMessages,
         });
 
         using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (timeout is { } t) reqCts.CancelAfter(t);
+        var useFirstByteTimeout = streaming && firstByteTimeout is { } fbt && fbt < (timeout ?? TimeSpan.MaxValue);
+        using var firstByteCts = useFirstByteTimeout ? CancellationTokenSource.CreateLinkedTokenSource(reqCts.Token) : null;
+        if (firstByteCts is not null) firstByteCts.CancelAfter(firstByteTimeout!.Value);
+        var initialToken = firstByteCts?.Token ?? reqCts.Token;
+
         using var req = new HttpRequestMessage(HttpMethod.Post, uri)
         {
             Content = new StringContent(payload, Encoding.UTF8, "application/json"),
@@ -126,7 +444,7 @@ internal sealed class AiChatService
             req.Headers.TryAddWithoutValidation("X-Title", "Makaw");
         }
 
-        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, reqCts.Token);
+        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, initialToken);
         if (!resp.IsSuccessStatusCode)
         {
             var errBody = await SafeReadAsync(resp, ct);
@@ -134,61 +452,117 @@ internal sealed class AiChatService
         }
 
         var sb = new StringBuilder();
-        await using var stream = await resp.Content.ReadAsStreamAsync(reqCts.Token);
+        string? finishReason = null;
+        await using var stream = await resp.Content.ReadAsStreamAsync(initialToken);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         string? line;
-        while (!reqCts.IsCancellationRequested && (line = await reader.ReadLineAsync(reqCts.Token)) is not null)
+        var receivedFirstText = false;
+        while (!(receivedFirstText ? reqCts.IsCancellationRequested : initialToken.IsCancellationRequested) &&
+               (line = await reader.ReadLineAsync(receivedFirstText ? reqCts.Token : initialToken)) is not null)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
-            var text = ParseLineText(line, isOllamaNative);
+            var (text, lineReason) = ParseLine(line, isOllamaNative);
+            if (!string.IsNullOrWhiteSpace(lineReason))
+                finishReason = lineReason;
             if (string.IsNullOrEmpty(text)) continue;
+            receivedFirstText = true;
             sb.Append(text);
             onDelta(text);
         }
-        return sb.ToString();
+        return (sb.ToString(), finishReason);
     }
 
-    private static string ParseLineText(string line, bool isOllamaNative)
+    private static Dictionary<string, object?> SerializeMessage(AiChatMessage message, bool isOllamaNative)
+    {
+        if (message.ImageDataUris is not { Count: > 0 } uris)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["role"] = message.Role,
+                ["content"] = message.Content,
+            };
+        }
+
+        if (isOllamaNative)
+        {
+            var rawBase64 = uris
+                .Select(u =>
+                {
+                    var idx = u.IndexOf("base64,", StringComparison.OrdinalIgnoreCase);
+                    return idx >= 0 ? u[(idx + 7)..] : u;
+                })
+                .ToArray();
+            return new Dictionary<string, object?>
+            {
+                ["role"] = message.Role,
+                ["content"] = message.Content,
+                ["images"] = rawBase64,
+            };
+        }
+
+        var parts = new List<object>(1 + uris.Count)
+        {
+            new { type = "text", text = message.Content },
+        };
+        foreach (var uri in uris)
+        {
+            parts.Add(new { type = "image_url", image_url = new { url = uri } });
+        }
+        return new Dictionary<string, object?>
+        {
+            ["role"] = message.Role,
+            ["content"] = parts.ToArray(),
+        };
+    }
+
+    private static (string Text, string? FinishReason) ParseLine(string line, bool isOllamaNative)
     {
         var data = line.Trim();
         if (data.StartsWith("data:", StringComparison.Ordinal))
         {
             data = data[5..].Trim();
-            if (data.Length == 0 || data == "[DONE]") return "";
+            if (data.Length == 0 || data == "[DONE]") return ("", null);
         }
-        if (data.Length == 0 || data[0] != '{') return "";
+        if (data.Length == 0 || data[0] != '{') return ("", null);
         try
         {
             using var doc = JsonDocument.Parse(data);
             var root = doc.RootElement;
             if (isOllamaNative)
             {
+                string? doneReason = null;
+                if (root.TryGetProperty("done_reason", out var dr) && dr.ValueKind == JsonValueKind.String)
+                    doneReason = dr.GetString();
                 if (root.TryGetProperty("message", out var msg) &&
                     msg.TryGetProperty("content", out var content) &&
                     content.ValueKind == JsonValueKind.String)
-                    return content.GetString() ?? "";
+                    return (content.GetString() ?? "", doneReason);
                 if (root.TryGetProperty("response", out var resp) && resp.ValueKind == JsonValueKind.String)
-                    return resp.GetString() ?? "";
-                return "";
+                    return (resp.GetString() ?? "", doneReason);
+                return ("", doneReason);
             }
             if (root.TryGetProperty("choices", out var choices) && choices.GetArrayLength() > 0)
             {
                 var choice = choices[0];
+                string? finishReason = null;
+                if (choice.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String)
+                    finishReason = fr.GetString();
                 if (choice.TryGetProperty("delta", out var delta))
                 {
                     var fromDelta = ExtractContentValue(delta);
-                    if (fromDelta.Length > 0) return fromDelta;
+                    if (fromDelta.Length > 0) return (fromDelta, finishReason);
                 }
                 if (choice.TryGetProperty("message", out var message))
                 {
-                    return ExtractContentValue(message);
+                    return (ExtractContentValue(message), finishReason);
                 }
                 if (choice.TryGetProperty("text", out var textEl) && textEl.ValueKind == JsonValueKind.String)
-                    return textEl.GetString() ?? "";
+                    return (textEl.GetString() ?? "", finishReason);
+                return ("", finishReason);
             }
         }
         catch (JsonException) { }
-        return "";
+        return ("", null);
     }
 
     private static string ExtractContentValue(JsonElement holder)

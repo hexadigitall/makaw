@@ -3104,15 +3104,98 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
         lock (_gate) return _jobs.ToArray();
     }
 
+    internal static string LoadDownloadsRoot(string profilePath)
+    {
+        if (!string.IsNullOrWhiteSpace(profilePath))
+        {
+            try
+            {
+                var path = Path.Combine(profilePath, "echo-downloads-folder.txt");
+                if (File.Exists(path))
+                {
+                    var saved = File.ReadAllText(path).Trim();
+                    if (!string.IsNullOrWhiteSpace(saved) && Directory.Exists(saved)) return saved;
+                }
+            }
+            catch { }
+        }
+        return DefaultDownloadsRoot;
+    }
+
+    internal static void SaveDownloadsRoot(string profilePath, string folder)
+    {
+        if (string.IsNullOrWhiteSpace(profilePath) || string.IsNullOrWhiteSpace(folder)) return;
+        try
+        {
+            Directory.CreateDirectory(profilePath);
+            File.WriteAllText(Path.Combine(profilePath, "echo-downloads-folder.txt"), folder.Trim());
+        }
+        catch { }
+    }
+
     internal IReadOnlySet<string> CompletedTrackIds()
     {
         lock (_gate)
         {
             return _jobs
-                .Where(j => j.Status is EchoDownloadJobStatus.Completed or EchoDownloadJobStatus.SkippedExisting)
+                .Where(j => j.Status is EchoDownloadJobStatus.Completed or EchoDownloadJobStatus.SkippedExisting &&
+                            !string.IsNullOrWhiteSpace(j.DestinationPath) &&
+                            File.Exists(j.DestinationPath))
                 .Select(j => j.Track.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
+    }
+
+    internal IReadOnlyList<string> CompletedAudioFiles()
+    {
+        lock (_gate)
+        {
+            return _jobs
+                .Where(j => !j.IsVideo &&
+                            j.Status is EchoDownloadJobStatus.Completed or EchoDownloadJobStatus.SkippedExisting &&
+                            !string.IsNullOrWhiteSpace(j.DestinationPath) &&
+                            File.Exists(j.DestinationPath))
+                .Select(j => j.DestinationPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+    }
+
+    internal IReadOnlyList<string> CompletedVideoFiles()
+    {
+        lock (_gate)
+        {
+            return _jobs
+                .Where(j => j.IsVideo &&
+                            j.Status is EchoDownloadJobStatus.Completed or EchoDownloadJobStatus.SkippedExisting &&
+                            !string.IsNullOrWhiteSpace(j.DestinationPath) &&
+                            File.Exists(j.DestinationPath))
+                .Select(j => j.DestinationPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+    }
+
+    internal int SyncDeletedPaths(IEnumerable<string> deletedPaths)
+    {
+        var set = new HashSet<string>(deletedPaths.Where(p => !string.IsNullOrWhiteSpace(p)), StringComparer.OrdinalIgnoreCase);
+        if (set.Count == 0) return 0;
+        List<EchoDownloadJob> removed = [];
+        lock (_gate)
+        {
+            for (var i = _jobs.Count - 1; i >= 0; i--)
+            {
+                var job = _jobs[i];
+                if (!string.IsNullOrWhiteSpace(job.DestinationPath) && set.Contains(job.DestinationPath))
+                {
+                    removed.Add(job);
+                    _jobs.RemoveAt(i);
+                }
+            }
+            if (removed.Count > 0) SaveQueueJournalLocked();
+        }
+        foreach (var job in removed) JobChanged?.Invoke(job);
+        return removed.Count;
     }
 
     /// <summary>Normalized artist|title → saved file path for completed or
@@ -3444,6 +3527,7 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
                 File.Delete(target.DestinationPath + ".part");
             if (!string.IsNullOrWhiteSpace(target.DestinationFolder))
                 CleanupTempFiles(target.DestinationFolder, $".{target.JobId}.tmp.*");
+            CleanupDirectoryQuietly(CreateJobStagingDir(target.JobId, create: false));
         }
         catch { }
         JobChanged?.Invoke(target);
@@ -3482,6 +3566,7 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
         }
 
         var slotTaken = false;
+        string? stagingDir = null;
         try
         {
             await _workerSlots.WaitAsync(cts.Token);
@@ -3493,24 +3578,30 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
             if (FileExclusionFilter.ShouldExclude(job.DestinationPath))
                 throw new InvalidOperationException("Destination excluded by FileExclusionFilter.");
 
+            stagingDir = CreateJobStagingDir(job.JobId, create: true);
+
             job.Status = EchoDownloadJobStatus.Downloading;
             job.ErrorMessage = null;
             job.Notice = null;
             SaveJobUpdate(job);
 
             var finalPath = job.DestinationPath;
+            string stagedFinal;
             var useYtDlp = job.IsVideo ||
                            job.Track.Availability == EchoTrackAvailability.YouTubeExtractable ||
                            string.IsNullOrWhiteSpace(job.Track.DownloadUrl);
 
             if (useYtDlp && (job.Track.HasExtractionSource || string.IsNullOrWhiteSpace(job.Track.DownloadUrl)))
             {
-                var (ok, err) = await DownloadViaYtDlpAsync(job, cts.Token);
-                if (!ok) throw new InvalidOperationException(err ?? "Media engine extraction failed.");
+                var (ok, producedStaged, err) = await DownloadViaYtDlpAsync(job, stagingDir, cts.Token);
+                if (!ok || string.IsNullOrEmpty(producedStaged) || !File.Exists(producedStaged))
+                    throw new InvalidOperationException(err ?? "Media engine extraction failed.");
+                stagedFinal = producedStaged;
+                finalPath = job.DestinationPath;
             }
             else
             {
-                var partPath = job.DestinationPath + ".part";
+                var partPath = Path.Combine(stagingDir, "download.part");
                 var existingPartBytes = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
 
                 using var req = new HttpRequestMessage(HttpMethod.Get, job.Track.DownloadUrl);
@@ -3539,46 +3630,66 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
                     await StreamResponseToPartAsync(resp, partPath, append, job, cts.Token);
                 }
 
-                var isMp3 = DetectIsMp3(partPath, job.Track.SourceFormat, job.Track.DownloadUrl);
-                if (isMp3 && string.Equals(job.TargetExtension, ".mp3", StringComparison.OrdinalIgnoreCase))
+                if (job.IsVideo)
                 {
-                    File.Move(partPath, finalPath, overwrite: true);
+                    var ffmpeg = MediaSnifferService.FindFfmpegPath();
+                    if (string.IsNullOrEmpty(ffmpeg) || !File.Exists(ffmpeg))
+                        throw new InvalidOperationException("FFmpeg is required to verify & save a playable MP4 with audio.");
+                    job.Status = EchoDownloadJobStatus.Transcoding;
+                    SaveJobUpdate(job);
+                    var stagedMp4 = Path.Combine(stagingDir, "final.mp4");
+                    var (mp4Ok, mp4Err) = await EnsurePlayableMp4WithAudioAsync(ffmpeg, partPath, stagedMp4, cts.Token);
+                    if (!mp4Ok) throw new InvalidOperationException(mp4Err ?? "Could not create a playable MP4 with audio.");
+                    finalPath = Path.ChangeExtension(job.DestinationPath, ".mp4");
+                    job.DestinationPath = finalPath;
+                    stagedFinal = stagedMp4;
                 }
                 else
                 {
-                    var ffmpeg = MediaSnifferService.FindFfmpegPath();
-                    if (!string.IsNullOrEmpty(ffmpeg) && File.Exists(ffmpeg) && string.Equals(job.TargetExtension, ".mp3", StringComparison.OrdinalIgnoreCase))
+                    var isMp3 = DetectIsMp3(partPath, job.Track.SourceFormat, job.Track.DownloadUrl);
+                    if (isMp3 && string.Equals(job.TargetExtension, ".mp3", StringComparison.OrdinalIgnoreCase))
                     {
-                        job.Status = EchoDownloadJobStatus.Transcoding;
-                        SaveJobUpdate(job);
-                        var tmpMp3 = finalPath + ".conv.mp3";
-                        var ok = await TranscodeWithFfmpegAsync(ffmpeg, partPath, tmpMp3, job.TargetBitrateKbps, cts.Token);
-                        if (ok && File.Exists(tmpMp3) && new FileInfo(tmpMp3).Length > 0)
-                        {
-                            try { File.Delete(partPath); } catch { }
-                            File.Move(tmpMp3, finalPath, overwrite: true);
-                        }
-                        else
-                        {
-                            try { if (File.Exists(tmpMp3)) File.Delete(tmpMp3); } catch { }
-                            finalPath = Path.ChangeExtension(job.DestinationPath, EchoAudioSniffer.NativeExtensionFor(partPath, job.Track.SourceFormat));
-                            job.DestinationPath = finalPath;
-                            job.Notice = "Saved native format (FFmpeg transcode did not complete)";
-                            File.Move(partPath, finalPath, overwrite: true);
-                        }
+                        stagedFinal = Path.Combine(stagingDir, "final.mp3");
+                        File.Move(partPath, stagedFinal, overwrite: true);
                     }
                     else
                     {
-                        var nativeExt = EchoAudioSniffer.NativeExtensionFor(partPath, job.Track.SourceFormat);
-                        finalPath = Path.ChangeExtension(job.DestinationPath, nativeExt);
-                        job.DestinationPath = finalPath;
-                        job.Notice = "Saved native format (install ffmpeg.exe for MP3 transcoding)";
-                        File.Move(partPath, finalPath, overwrite: true);
+                        var ffmpeg = MediaSnifferService.FindFfmpegPath();
+                        if (!string.IsNullOrEmpty(ffmpeg) && File.Exists(ffmpeg) && string.Equals(job.TargetExtension, ".mp3", StringComparison.OrdinalIgnoreCase))
+                        {
+                            job.Status = EchoDownloadJobStatus.Transcoding;
+                            SaveJobUpdate(job);
+                            var tmpMp3 = Path.Combine(stagingDir, "final.mp3");
+                            var ok = await TranscodeWithFfmpegAsync(ffmpeg, partPath, tmpMp3, job.TargetBitrateKbps, cts.Token);
+                            if (ok && File.Exists(tmpMp3) && new FileInfo(tmpMp3).Length > 0)
+                            {
+                                stagedFinal = tmpMp3;
+                            }
+                            else
+                            {
+                                try { if (File.Exists(tmpMp3)) File.Delete(tmpMp3); } catch { }
+                                var nativeExt = EchoAudioSniffer.NativeExtensionFor(partPath, job.Track.SourceFormat);
+                                finalPath = Path.ChangeExtension(job.DestinationPath, nativeExt);
+                                job.DestinationPath = finalPath;
+                                job.Notice = "Saved native format (FFmpeg transcode did not complete)";
+                                stagedFinal = Path.Combine(stagingDir, "final" + nativeExt);
+                                File.Move(partPath, stagedFinal, overwrite: true);
+                            }
+                        }
+                        else
+                        {
+                            var nativeExt = EchoAudioSniffer.NativeExtensionFor(partPath, job.Track.SourceFormat);
+                            finalPath = Path.ChangeExtension(job.DestinationPath, nativeExt);
+                            job.DestinationPath = finalPath;
+                            job.Notice = "Saved native format (install ffmpeg.exe for MP3 transcoding)";
+                            stagedFinal = Path.Combine(stagingDir, "final" + nativeExt);
+                            File.Move(partPath, stagedFinal, overwrite: true);
+                        }
                     }
                 }
             }
 
-            if (finalPath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
+            if (!job.IsVideo && finalPath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
             {
                 job.Status = EchoDownloadJobStatus.Tagging;
                 SaveJobUpdate(job);
@@ -3589,8 +3700,11 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
                     string.IsNullOrWhiteSpace(job.Track.Album) ? job.PlaylistTitle : job.Track.Album,
                     job.Track.Genre,
                     (uint)Math.Max(0, job.Track.Year));
-                AudioTagEditor.WriteId3v23TagsAndArt(finalPath, tagEdit, coverBytes, job.TrackIndex);
+                AudioTagEditor.WriteId3v23TagsAndArt(stagedFinal, tagEdit, coverBytes, job.TrackIndex);
             }
+
+            // Publish ONLY the single clean, finished .mp3 / .mp4 file into the Downloads folder.
+            File.Move(stagedFinal, finalPath, overwrite: true);
 
             if (!job.IsVideo)
             {
@@ -3603,7 +3717,7 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
             job.CompletedUtc = DateTimeOffset.UtcNow;
             if (string.IsNullOrWhiteSpace(job.Notice))
                 job.Notice = job.IsVideo
-                    ? $"Saved {job.MaxVideoHeight}p MP4"
+                    ? $"Saved {job.MaxVideoHeight}p MP4 (with audio)"
                     : (finalPath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)
                         ? $"Saved · ID3v2.3 tagged ({job.TargetBitrateKbps} kbps)"
                         : "Saved native M4A audio");
@@ -3633,6 +3747,8 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
                 if (_activeCts.Remove(job.JobId, out var removed))
                     removed.Dispose();
             }
+            if (stagingDir is not null && job.Status != EchoDownloadJobStatus.Paused)
+                CleanupDirectoryQuietly(stagingDir);
             if (slotTaken) _workerSlots.Release();
         }
     }
@@ -3688,16 +3804,39 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
         catch { return null; }
     }
 
+    private string CreateJobStagingDir(string jobId, bool create)
+    {
+        var baseDir = string.IsNullOrWhiteSpace(_profilePath)
+            ? Path.Combine(Path.GetTempPath(), "makaw-dl-staging")
+            : Path.Combine(_profilePath, "dl-staging");
+        var dir = Path.Combine(baseDir, SanitizeSegment(jobId, "job"));
+        if (create) Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void CleanupDirectoryQuietly(string dir)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+        catch { }
+    }
+
     private async Task TryFetchLrclibAsync(string audioPath, EchoCatalogTrack track, CancellationToken ct)
     {
-        if (_offlineMode || string.IsNullOrWhiteSpace(track.Artist) || string.IsNullOrWhiteSpace(track.Title))
+        if (_offlineMode || string.IsNullOrWhiteSpace(_profilePath) ||
+            string.IsNullOrWhiteSpace(track.Artist) || string.IsNullOrWhiteSpace(track.Title))
             return;
         // Skip live LRCLIB HTTP calls for loopback QA/self-hosted test URLs so offline tests stay hermetic.
         if (Uri.TryCreate(track.DownloadUrl, UriKind.Absolute, out var dlUri) && dlUri.IsLoopback)
             return;
         try
         {
-            var lrcPath = Path.ChangeExtension(audioPath, ".lrc");
+            // Save cached .lrc inside Makaw's profile directory (never cluttering Downloads).
+            var lyricsDir = Path.Combine(_profilePath, "lyrics-cache");
+            var lrcPath = Path.Combine(lyricsDir, Path.GetFileNameWithoutExtension(audioPath) + ".lrc");
             if (File.Exists(lrcPath) || FileExclusionFilter.ShouldExclude(lrcPath)) return;
             // Try cleaned lyric-search candidates (feat-stripped, bare-title,
             // split "Artist - Song") until LRCLIB returns synced lyrics.
@@ -3713,6 +3852,7 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
                 var synced = doc.RootElement.TryGetProperty("syncedLyrics", out var sEl) ? sEl.GetString() : null;
                 if (!string.IsNullOrWhiteSpace(synced))
                 {
+                    Directory.CreateDirectory(lyricsDir);
                     File.WriteAllText(lrcPath, synced, new UTF8Encoding(false));
                     return;
                 }
@@ -3721,15 +3861,18 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
         catch { }
     }
 
-    private async Task<(bool Ok, string? Error)> DownloadViaYtDlpAsync(EchoDownloadJob job, CancellationToken ct)
+    private async Task<(bool Ok, string? StagedPath, string? Error)> DownloadViaYtDlpAsync(
+        EchoDownloadJob job,
+        string stagingDir,
+        CancellationToken ct)
     {
         var ytDlp = MediaEngineLocator.FindYtDlpPath();
         if (string.IsNullOrEmpty(ytDlp))
-            return (false, "Install Media Engine (yt-dlp) from Discover toolbar to download YouTube tracks.");
+            return (false, null, "Install Media Engine (yt-dlp) from Discover toolbar to download YouTube tracks.");
 
         var ffmpeg = MediaSnifferService.FindFfmpegPath();
         if ((job.TargetExtension == ".mp3" || job.IsVideo) && string.IsNullOrEmpty(ffmpeg))
-            return (false, "FFmpeg was not found for MP3/MP4 muxing (or choose Fast M4A format).");
+            return (false, null, "FFmpeg was not found for MP3/MP4 muxing (or choose Fast M4A format).");
 
         var targetUrl = !string.IsNullOrWhiteSpace(job.Track.VideoId)
             ? $"https://www.youtube.com/watch?v={job.Track.VideoId}"
@@ -3737,7 +3880,8 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
                 ? job.Track.PageUrl
                 : $"ytsearch1:{job.Track.SearchQueryFallback ?? $"{job.Track.Artist} {job.Track.Title} official music video"}");
 
-        var stemTmp = Path.Combine(job.DestinationFolder, $".{job.JobId}.tmp");
+        Directory.CreateDirectory(stagingDir);
+        var stemTmp = Path.Combine(stagingDir, "media");
         var psi = new ProcessStartInfo(ytDlp)
         {
             UseShellExecute = false,
@@ -3747,6 +3891,12 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
         };
         psi.ArgumentList.Add("--no-playlist");
         psi.ArgumentList.Add("--no-warnings");
+        psi.ArgumentList.Add("--no-write-subs");
+        psi.ArgumentList.Add("--no-write-thumbnail");
+        psi.ArgumentList.Add("--no-write-info-json");
+        psi.ArgumentList.Add("--no-write-description");
+        psi.ArgumentList.Add("--no-write-comments");
+        psi.ArgumentList.Add("--no-keep-fragments");
         psi.ArgumentList.Add("--newline");
         psi.ArgumentList.Add("--progress");
         if (!string.IsNullOrEmpty(ffmpeg) && Path.GetDirectoryName(ffmpeg) is { } ffDir)
@@ -3759,8 +3909,10 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
         {
             var h = job.MaxVideoHeight > 0 ? job.MaxVideoHeight : 720;
             psi.ArgumentList.Add("-f");
-            psi.ArgumentList.Add($"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/best[height<={h}][ext=mp4]/best[height<={h}]");
+            psi.ArgumentList.Add($"bestvideo[height<={h}][vcodec^=avc1][ext=mp4]+bestaudio[acodec^=mp4a][ext=m4a]/bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}]");
             psi.ArgumentList.Add("--merge-output-format");
+            psi.ArgumentList.Add("mp4");
+            psi.ArgumentList.Add("--remux-video");
             psi.ArgumentList.Add("mp4");
         }
         else if (string.Equals(job.TargetExtension, ".m4a", StringComparison.OrdinalIgnoreCase))
@@ -3770,6 +3922,8 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
         }
         else
         {
+            psi.ArgumentList.Add("-f");
+            psi.ArgumentList.Add("bestaudio/best");
             psi.ArgumentList.Add("--extract-audio");
             psi.ArgumentList.Add("--audio-format");
             psi.ArgumentList.Add("mp3");
@@ -3783,7 +3937,7 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
         try
         {
             using var proc = Process.Start(psi);
-            if (proc is null) return (false, "Could not start yt-dlp process.");
+            if (proc is null) return (false, null, "Could not start yt-dlp process.");
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
             linked.CancelAfter(TimeSpan.FromMinutes(3));
             using var reg = linked.Token.Register(() => { try { proc.Kill(entireProcessTree: true); } catch { } });
@@ -3802,7 +3956,8 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
                         JobChanged?.Invoke(job);
                     }
                     else if (line.Contains("[ExtractAudio]", StringComparison.OrdinalIgnoreCase) ||
-                             line.Contains("[Merger]", StringComparison.OrdinalIgnoreCase))
+                             line.Contains("[Merger]", StringComparison.OrdinalIgnoreCase) ||
+                             line.Contains("[VideoRemuxer]", StringComparison.OrdinalIgnoreCase))
                     {
                         job.Status = EchoDownloadJobStatus.Transcoding;
                         SaveJobUpdate(job);
@@ -3821,33 +3976,202 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
             await proc.WaitForExitAsync(linked.Token);
             await Task.WhenAll(outTask, errTask);
 
-            var produced = Directory.EnumerateFiles(job.DestinationFolder, $".{job.JobId}.tmp.*")
-                .Where(p => !p.EndsWith(".part", StringComparison.OrdinalIgnoreCase) && !p.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase))
+            var produced = Directory.EnumerateFiles(stagingDir, "media.*")
+                .Where(p => !p.EndsWith(".part", StringComparison.OrdinalIgnoreCase) &&
+                            !p.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase) &&
+                            new FileInfo(p).Length > 1024)
                 .OrderByDescending(p => string.Equals(Path.GetExtension(p), job.TargetExtension, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(p => new FileInfo(p).Length)
                 .FirstOrDefault();
 
-            if (proc.ExitCode == 0 && !string.IsNullOrEmpty(produced) && File.Exists(produced) && new FileInfo(produced).Length > 1024)
+            if (proc.ExitCode != 0 || string.IsNullOrEmpty(produced) || !File.Exists(produced))
+                return (false, null, string.IsNullOrWhiteSpace(lastErr) ? $"yt-dlp exited with code {proc.ExitCode}." : lastErr);
+
+            if (job.IsVideo)
             {
-                var actualExt = Path.GetExtension(produced).ToLowerInvariant();
-                if (!string.Equals(actualExt, job.TargetExtension, StringComparison.OrdinalIgnoreCase))
-                {
-                    job.DestinationPath = Path.ChangeExtension(job.DestinationPath, actualExt);
-                }
-                File.Move(produced, job.DestinationPath, overwrite: true);
-                CleanupTempFiles(job.DestinationFolder, $".{job.JobId}.tmp.*");
-                return (true, null);
+                job.Status = EchoDownloadJobStatus.Transcoding;
+                job.Notice = "Verifying audio & finalizing MP4…";
+                SaveJobUpdate(job);
+                var stagedMp4 = Path.Combine(stagingDir, "final.mp4");
+                var (mp4Ok, mp4Err) = await EnsurePlayableMp4WithAudioAsync(ffmpeg!, produced, stagedMp4, ct);
+                if (!mp4Ok) return (false, null, mp4Err ?? "Could not mux playable MP4 with audio.");
+                job.DestinationPath = Path.ChangeExtension(job.DestinationPath, ".mp4");
+                return (true, stagedMp4, null);
             }
-            CleanupTempFiles(job.DestinationFolder, $".{job.JobId}.tmp.*");
-            return (false, string.IsNullOrWhiteSpace(lastErr) ? $"yt-dlp exited with code {proc.ExitCode}." : lastErr);
+
+            if (string.Equals(job.TargetExtension, ".mp3", StringComparison.OrdinalIgnoreCase))
+            {
+                if (EchoAudioSniffer.SniffFile(produced) == EchoAudioContainer.Mp3 &&
+                    produced.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
+                {
+                    var stagedMp3 = Path.Combine(stagingDir, "final.mp3");
+                    File.Move(produced, stagedMp3, overwrite: true);
+                    return (true, stagedMp3, null);
+                }
+
+                if (!string.IsNullOrEmpty(ffmpeg) && File.Exists(ffmpeg))
+                {
+                    job.Status = EchoDownloadJobStatus.Transcoding;
+                    job.Notice = "Converting to MP3…";
+                    SaveJobUpdate(job);
+                    var stagedMp3 = Path.Combine(stagingDir, "final.mp3");
+                    if (await TranscodeWithFfmpegAsync(ffmpeg, produced, stagedMp3, job.TargetBitrateKbps, ct) &&
+                        File.Exists(stagedMp3) && new FileInfo(stagedMp3).Length > 1024)
+                    {
+                        return (true, stagedMp3, null);
+                    }
+                }
+            }
+
+            var actualExt = EchoAudioSniffer.NativeExtensionFor(produced, job.TargetExtension);
+            if (string.IsNullOrEmpty(actualExt)) actualExt = Path.GetExtension(produced).ToLowerInvariant();
+            if (!string.Equals(actualExt, job.TargetExtension, StringComparison.OrdinalIgnoreCase))
+                job.DestinationPath = Path.ChangeExtension(job.DestinationPath, actualExt);
+            var stagedNative = Path.Combine(stagingDir, "final" + actualExt);
+            File.Move(produced, stagedNative, overwrite: true);
+            return (true, stagedNative, null);
         }
         catch (OperationCanceledException)
         {
-            CleanupTempFiles(job.DestinationFolder, $".{job.JobId}.tmp.*");
             throw;
         }
         catch (Exception ex)
         {
-            CleanupTempFiles(job.DestinationFolder, $".{job.JobId}.tmp.*");
+            return (false, null, ex.Message);
+        }
+    }
+
+    internal static async Task<(bool HasVideo, bool HasAudio, string? VideoCodec, string? AudioCodec)> ProbeMediaStreamsAsync(
+        string ffmpegExe,
+        string filePath,
+        CancellationToken ct)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(ffmpegExe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psi.ArgumentList.Add("-hide_banner");
+            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add(filePath);
+
+            using var proc = Process.Start(psi);
+            if (proc is null) return (false, false, null, null);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linked.CancelAfter(TimeSpan.FromSeconds(20));
+            _ = proc.StandardOutput.ReadToEndAsync(linked.Token);
+            var errTask = proc.StandardError.ReadToEndAsync(linked.Token);
+            await proc.WaitForExitAsync(linked.Token);
+            var err = await errTask;
+
+            var vMatch = Regex.Match(err, @"Stream #\d+:\d+[^\r\n]*?:\s*Video:\s*([^\s(,]+)", RegexOptions.IgnoreCase);
+            var aMatch = Regex.Match(err, @"Stream #\d+:\d+[^\r\n]*?:\s*Audio:\s*([^\s(,]+)", RegexOptions.IgnoreCase);
+            return (
+                vMatch.Success,
+                aMatch.Success,
+                vMatch.Success ? vMatch.Groups[1].Value.Trim().ToLowerInvariant() : null,
+                aMatch.Success ? aMatch.Groups[1].Value.Trim().ToLowerInvariant() : null);
+        }
+        catch
+        {
+            return (false, false, null, null);
+        }
+    }
+
+    internal static async Task<(bool Ok, string? Error)> EnsurePlayableMp4WithAudioAsync(
+        string ffmpegExe,
+        string inputPath,
+        string outputMp4Path,
+        CancellationToken ct)
+    {
+        try
+        {
+            var (hasVideo, hasAudio, vCodec, aCodec) = await ProbeMediaStreamsAsync(ffmpegExe, inputPath, ct);
+            if (!hasVideo) return (false, "Downloaded media contains no video stream.");
+            if (!hasAudio) return (false, "Downloaded video contains no audio stream (aborted to avoid silent MP4).");
+
+            var isH264 = vCodec is not null && (vCodec.Contains("h264", StringComparison.OrdinalIgnoreCase) || vCodec.Contains("avc", StringComparison.OrdinalIgnoreCase));
+            var isAac = aCodec is not null && aCodec.Contains("aac", StringComparison.OrdinalIgnoreCase);
+
+            var psi = new ProcessStartInfo(ffmpegExe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psi.ArgumentList.Add("-y");
+            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add(inputPath);
+            psi.ArgumentList.Add("-map");
+            psi.ArgumentList.Add("0:v:0");
+            psi.ArgumentList.Add("-map");
+            psi.ArgumentList.Add("0:a:0");
+
+            if (isH264)
+            {
+                psi.ArgumentList.Add("-c:v");
+                psi.ArgumentList.Add("copy");
+            }
+            else
+            {
+                psi.ArgumentList.Add("-c:v");
+                psi.ArgumentList.Add("libx264");
+                psi.ArgumentList.Add("-preset");
+                psi.ArgumentList.Add("veryfast");
+                psi.ArgumentList.Add("-crf");
+                psi.ArgumentList.Add("22");
+                psi.ArgumentList.Add("-pix_fmt");
+                psi.ArgumentList.Add("yuv420p");
+            }
+
+            if (isAac)
+            {
+                psi.ArgumentList.Add("-c:a");
+                psi.ArgumentList.Add("copy");
+            }
+            else
+            {
+                psi.ArgumentList.Add("-c:a");
+                psi.ArgumentList.Add("aac");
+                psi.ArgumentList.Add("-b:a");
+                psi.ArgumentList.Add("192k");
+                psi.ArgumentList.Add("-ac");
+                psi.ArgumentList.Add("2");
+            }
+
+            psi.ArgumentList.Add("-movflags");
+            psi.ArgumentList.Add("+faststart");
+            psi.ArgumentList.Add(outputMp4Path);
+
+            using var proc = Process.Start(psi);
+            if (proc is null) return (false, "Could not start FFmpeg for MP4 finalization.");
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linked.CancelAfter(TimeSpan.FromMinutes(3));
+            _ = proc.StandardOutput.ReadToEndAsync(linked.Token);
+            var errTask = proc.StandardError.ReadToEndAsync(linked.Token);
+            await proc.WaitForExitAsync(linked.Token);
+            var err = await errTask;
+
+            if (proc.ExitCode != 0 || !File.Exists(outputMp4Path) || new FileInfo(outputMp4Path).Length <= 4096)
+                return (false, string.IsNullOrWhiteSpace(err) ? "FFmpeg MP4 conversion failed." : err.Trim().Split('\n').LastOrDefault());
+
+            var verified = await ProbeMediaStreamsAsync(ffmpegExe, outputMp4Path, ct);
+            if (!verified.HasVideo || !verified.HasAudio)
+                return (false, "Finalized MP4 failed audio/video stream verification.");
+
+            return (true, null);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
             return (false, ex.Message);
         }
     }
@@ -3914,13 +4238,14 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
     {
         List<(string Title, string Artist, int Duration, string Path)> entries;
         IReadOnlyList<string> paths;
-        string m3uPath;
+        var m3uPath = "";
         lock (_m3uGate)
         {
             lock (_gate)
             {
                 entries = _jobs
-                    .Where(j => string.Equals(j.PlaylistId, playlistId, StringComparison.OrdinalIgnoreCase) &&
+                    .Where(j => !j.IsVideo &&
+                                string.Equals(j.PlaylistId, playlistId, StringComparison.OrdinalIgnoreCase) &&
                                 j.Status is EchoDownloadJobStatus.Completed or EchoDownloadJobStatus.SkippedExisting &&
                                 File.Exists(j.DestinationPath))
                     .OrderBy(j => j.TrackIndex)
@@ -3928,7 +4253,13 @@ internal sealed class EchoPlaylistDownloadManager : IDisposable
                     .ToList();
             }
             if (entries.Count == 0) return;
-            m3uPath = EchoLibraryResolver.WritePlaylistM3u8(destDir, playlistTitle, entries);
+            // Store internal .m3u8 playlist index under Makaw's profile directory
+            // so the user's Downloads folder stays strictly single MP3/MP4 files.
+            if (!string.IsNullOrWhiteSpace(_profilePath))
+            {
+                var playlistDir = Path.Combine(_profilePath, "playlists");
+                m3uPath = EchoLibraryResolver.WritePlaylistM3u8(playlistDir, playlistTitle, entries);
+            }
             paths = entries.Select(e => e.Path).ToArray();
         }
         PlaylistCompletedOrUpdated?.Invoke(playlistTitle, destDir, m3uPath, paths);

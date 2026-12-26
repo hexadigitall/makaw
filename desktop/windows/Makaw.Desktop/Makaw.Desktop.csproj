@@ -35,6 +35,7 @@
     <Content Include="Assets/Terminal/**/*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets/Monaco/**/*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets/DocsPro/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets/AiChat/**/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
 

@@ -188,16 +188,57 @@ html, body {
   word-wrap: break-word;
 }
 
-#doc-body p {
+#doc-body p,
+#doc-body > div:not(.makaw-pagebreak):not(.makaw-math-block):not(.makaw-vspace) {
   margin-top: var(--space-before);
   margin-bottom: var(--space-after);
   text-indent: var(--first-indent);
 }
 
+#doc-body p[data-align="center"],
+#doc-body p[data-align="right"],
+#doc-body p[style*="text-align: center"],
+#doc-body p[style*="text-align:center"],
 #doc-body p.makaw-no-indent,
+#doc-body > div[data-align="center"],
+#doc-body > div[style*="text-align: center"],
+#doc-body > div.makaw-no-indent,
 #doc-body h1, #doc-body h2, #doc-body h3, #doc-body h4,
 #doc-body blockquote, #doc-body pre, #doc-body table, #doc-body figure {
   text-indent: 0;
+}
+
+#doc-body p.makaw-hanging-ref {
+  padding-left: 0.5in;
+  text-indent: -0.5in;
+}
+
+#doc-body .makaw-vspace {
+  display: block;
+  user-select: none;
+}
+
+#doc-body font {
+  font-family: inherit !important;
+  font-size: inherit !important;
+}
+
+body.first-page-unnumbered #page-number-badge {
+  display: none !important;
+}
+
+body.first-page-unnumbered #page-header-text:not(.hf-editing) {
+  visibility: hidden;
+}
+
+body.preset-mla #page-header-band {
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+body.preset-mla #page-header-text {
+  min-width: auto;
+  text-align: right;
 }
 
 #doc-body h1 { font-size: 1.75em; font-weight: 700; margin: 10pt 0 6pt; color: #0f172a; break-after: avoid; }
@@ -206,11 +247,28 @@ html, body {
 #doc-body h4 { font-size: 1.0em; font-weight: 700; font-style: italic; margin: 6pt 0 2pt; }
 
 body.preset-apa #doc-body h1,
-body.preset-mla #doc-body h1,
-body.preset-chicago #doc-body h1 {
+body.preset-chicago #doc-body h1,
+body.preset-cover #doc-body h1 {
   font-size: 12pt;
   text-align: center;
   font-weight: 700;
+}
+body.preset-mla #doc-body h1 {
+  font-size: 12pt;
+  text-align: center;
+  font-weight: 400;
+}
+body.preset-apa #doc-body h2.makaw-ref-heading,
+body.preset-chicago #doc-body h2.makaw-ref-heading,
+body.preset-cover #doc-body h2.makaw-ref-heading {
+  font-size: 12pt;
+  font-weight: 700;
+  text-align: center;
+}
+body.preset-mla #doc-body h2.makaw-ref-heading {
+  font-size: 12pt;
+  font-weight: 400;
+  text-align: center;
 }
 body.preset-apa #doc-body h2,
 body.preset-apa #doc-body h3 {
@@ -312,6 +370,22 @@ body.preset-apa #doc-body h3 {
   border: 1px solid #e2e8f0;
 }
 
+#doc-body figure.makaw-svg-figure .makaw-svg-host {
+  display: inline-block;
+  text-indent: 0;
+  max-width: 100%;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 10px;
+}
+
+#doc-body figure.makaw-svg-figure .makaw-svg-host svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
 #doc-body figure.makaw-figure figcaption {
   font-size: 9.5pt;
   color: #475569;
@@ -335,6 +409,7 @@ body.preset-apa #doc-body h3 {
   padding: 10pt 14pt;
   margin: 10pt 0;
   text-align: center;
+  text-indent: 0;
   font-family: 'Cambria Math', 'STIX Two Math', 'Georgia', serif;
   font-size: 1.15em;
   border-radius: 4px;
@@ -355,7 +430,8 @@ body.preset-apa #doc-body h3 {
   border-radius: 3px;
   cursor: pointer;
   display: inline-block;
-  vertical-align: middle;
+  text-indent: 0;
+  vertical-align: baseline;
 }
 
 #doc-body .makaw-math-block math,

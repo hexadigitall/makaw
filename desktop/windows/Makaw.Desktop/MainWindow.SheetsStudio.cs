@@ -892,6 +892,7 @@ public sealed partial class MainWindow
                     ("Flat OpenDocument Sheet (.fods)", ".fods"),
                     ("CSV (Comma-delimited)", ".csv"),
                     ("TSV (Tab-delimited)", ".tsv"),
+                    ("PDF Workbook (.pdf)", ".pdf"),
                     ("VisiCalc DIF (.dif)", ".dif"),
                     ("SYLK (.slk)", ".slk"),
                     ("Gnumeric Workbook (.gnumeric)", ".gnumeric"),
@@ -902,6 +903,15 @@ public sealed partial class MainWindow
 
         var outExt = Path.GetExtension(target).ToLowerInvariant();
         var activeSheet = wb.Sheets[_activeSheetIndex];
+        if (outExt == ".pdf")
+        {
+            var pdfName = Path.GetFileNameWithoutExtension(target);
+            var blocks = SpreadsheetWorkbook.ExportPdfBlocks(activeSheet);
+            await Task.Run(() => SimplePdfExporter.ExportDocumentPdf(target, pdfName, blocks));
+            ShowMakawToast($"Exported PDF: {Path.GetFileName(target)}");
+            SetStatus($"Exported PDF: {Path.GetFileName(target)}");
+            return;
+        }
         await Task.Run(() =>
         {
             switch (outExt)

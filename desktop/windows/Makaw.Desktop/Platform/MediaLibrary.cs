@@ -9,10 +9,20 @@ internal static class MediaLibrary
     private const int VideoLimit = 100;
     private const int PhotoLimit = 150;
 
-    internal static async Task<VideoCollection> ReadVideosAsync(string root, CancellationToken token)
+    internal static Task<VideoCollection> ReadVideosAsync(string root, CancellationToken token) =>
+        ReadVideosUnifiedAsync(root, null, null, token);
+
+    internal static async Task<VideoCollection> ReadVideosUnifiedAsync(
+        string primaryRoot,
+        IEnumerable<string>? additionalRoots,
+        IEnumerable<string>? additionalFiles,
+        CancellationToken token)
     {
-        var listing = FolderBrowser.Read(root, root, token);
+        var listing = FolderBrowser.Read(primaryRoot, primaryRoot, token);
         var entries = new List<FolderEntry>(listing.Entries);
+        var seen = new HashSet<string>(
+            listing.Entries.Where(r => !r.IsDirectory).Select(r => r.Path),
+            StringComparer.OrdinalIgnoreCase);
         var partial = listing.IsPartial;
 
         foreach (var dir in listing.Entries.Where(r => r.IsDirectory).Take(20))
@@ -21,10 +31,48 @@ internal static class MediaLibrary
             try
             {
                 var sub = FolderBrowser.Read(listing.Root, dir.Path, token);
-                entries.AddRange(sub.Entries.Where(r => !r.IsDirectory));
+                foreach (var item in sub.Entries.Where(r => !r.IsDirectory))
+                {
+                    if (seen.Add(item.Path)) entries.Add(item);
+                }
                 partial |= sub.IsPartial;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException) { }
+        }
+
+        if (additionalRoots is not null)
+        {
+            foreach (var extra in additionalRoots)
+            {
+                token.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(extra) || !Directory.Exists(extra)) continue;
+                try
+                {
+                    var normExtra = Path.GetFullPath(extra).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    var normPrimary = Path.GetFullPath(listing.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (string.Equals(normExtra, normPrimary, StringComparison.OrdinalIgnoreCase)) continue;
+                    var extraListing = FolderBrowser.Read(extra, extra, token);
+                    foreach (var row in extraListing.Entries.Where(r => !r.IsDirectory && VideoItem.VideoContentTypeFor(r.Name) is not null))
+                    {
+                        if (seen.Add(row.Path)) entries.Add(row);
+                    }
+                    partial |= extraListing.IsPartial;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { }
+            }
+        }
+
+        if (additionalFiles is not null)
+        {
+            foreach (var filePath in additionalFiles)
+            {
+                token.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) continue;
+                if (FileExclusionFilter.ShouldExclude(filePath) || VideoItem.VideoContentTypeFor(filePath) is null) continue;
+                var full = Path.GetFullPath(filePath);
+                if (seen.Add(full))
+                    entries.Add(new FolderEntry(full, Path.GetFileName(full), false));
+            }
         }
 
         var candidates = entries

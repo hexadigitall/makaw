@@ -163,13 +163,14 @@ public sealed partial class MainWindow
     {
         if (!_unified || MusicMixShelf is null || MusicMixShelfScroll is null) return;
         MusicMixShelf.Children.Clear();
-        if (_musicCollection is not { Tracks.Count: > 0 })
+        EnsurePlaylistsLoaded();
+        if (_musicCollection is not { Tracks.Count: > 0 } && _musicPlaylists.Count == 0)
         {
             MusicMixShelfScroll.Visibility = Visibility.Collapsed;
             return;
         }
 
-        void AddPillCard(string keyName, string subtitle, bool selected)
+        void AddPillCard(string keyName, string subtitle, bool selected, bool isCustomPlaylist)
         {
             var btn = new Button
             {
@@ -197,20 +198,38 @@ public sealed partial class MainWindow
                 RefreshPlaylistCombo();
                 FilterMusic(SelectedTrack?.Path);
                 RebuildMusicMixShelf();
+                RefreshCommands();
             };
+            if (isCustomPlaylist)
+            {
+                var capturedName = keyName;
+                var flyout = new MenuFlyout();
+                MenuFlyoutItem MakeItem(string text, string glyph, Action onClick)
+                {
+                    var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+                    item.Click += (_, _) => onClick();
+                    return item;
+                }
+                flyout.Items.Add(MakeItem("Play Playlist", "\uE768", () => PlayPlaylistByName(capturedName)));
+                flyout.Items.Add(MakeItem("Add All to Up Next Queue", "\uE90B", () => QueuePlaylistByName(capturedName)));
+                flyout.Items.Add(new MenuFlyoutSeparator());
+                flyout.Items.Add(MakeItem("Rename Playlist…", "\uE8AC", () => _ = PromptRenamePlaylistAsync(capturedName)));
+                flyout.Items.Add(MakeItem("Export .m3u8…", "\uE792", () => _ = ExportPlaylistM3uAsync(capturedName)));
+                flyout.Items.Add(MakeItem("Delete Playlist…", "\uE74D", () => _ = ConfirmDeletePlaylistAsync(capturedName)));
+                btn.ContextFlyout = flyout;
+            }
             MusicMixShelf.Children.Add(btn);
         }
 
-        AddPillCard("All Tracks", $"{_musicCollection.Tracks.Count} tracks", string.IsNullOrEmpty(_selectedPlaylistName));
+        AddPillCard("All Tracks", $"{_musicCollection?.Tracks.Count ?? 0} tracks", string.IsNullOrEmpty(_selectedPlaylistName), false);
         foreach (var mix in _smartMixes.Values)
         {
             var clean = mix.Label.Replace("Smart: ", "", StringComparison.Ordinal);
-            AddPillCard(mix.Label, clean, string.Equals(_selectedPlaylistName, mix.Label, StringComparison.OrdinalIgnoreCase));
+            AddPillCard(mix.Label, clean, string.Equals(_selectedPlaylistName, mix.Label, StringComparison.OrdinalIgnoreCase), false);
         }
-        EnsurePlaylistsLoaded();
         foreach (var pl in _musicPlaylists.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
         {
-            AddPillCard(pl.Key, $"{pl.Value.Count} track(s)", string.Equals(_selectedPlaylistName, pl.Key, StringComparison.OrdinalIgnoreCase));
+            AddPillCard(pl.Key, $"{pl.Value.Count} track(s)", string.Equals(_selectedPlaylistName, pl.Key, StringComparison.OrdinalIgnoreCase), true);
         }
 
         // The mix shelf belongs to the Library sub-mode only; async library
@@ -285,7 +304,10 @@ public sealed partial class MainWindow
                 _ = ShowMusicTagEditorAsync();
                 break;
             case "MusicCtxAddPlaylist":
-                _ = PromptAddSelectedToPlaylistAsync();
+                _ = PromptAddSelectedToPlaylistAsync([track]);
+                break;
+            case "MusicCtxRemoveFromPlaylist":
+                RemoveSelectedFromActivePlaylist();
                 break;
             case "MusicCtxRename":
                 _ = RenameSelectedMusicAsync();

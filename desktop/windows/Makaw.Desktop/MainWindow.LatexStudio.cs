@@ -546,8 +546,32 @@ public sealed partial class MainWindow
         if (saveAs || string.IsNullOrEmpty(target))
         {
             var baseName = string.IsNullOrEmpty(target) ? "Paper" : Path.GetFileNameWithoutExtension(target);
-            target = await DocumentPicker.PickSaveFileAsync(AppWindow.Id, baseName, "LaTeX Document (.tex)", ".tex", _lifetime.Token);
+            target = await DocumentPicker.PickSaveFileWithChoicesAsync(
+                AppWindow.Id,
+                baseName,
+                [
+                    ("LaTeX Document (.tex)", ".tex"),
+                    ("PDF Document (.pdf)", ".pdf"),
+                    ("HTML Paper (.html)", ".html"),
+                ],
+                _lifetime.Token);
             if (string.IsNullOrEmpty(target)) return;
+        }
+
+        var outExt = Path.GetExtension(target).ToLowerInvariant();
+        if (outExt == ".pdf")
+        {
+            await ExportLatexPdfToPathAsync(target);
+            ShowMakawToast($"Exported PDF: {Path.GetFileName(target)}");
+            SetStatus($"Exported PDF: {Path.GetFileName(target)}");
+            return;
+        }
+        if (outExt == ".html" || outExt == ".htm")
+        {
+            await ExportLatexHtmlToPathAsync(target);
+            ShowMakawToast($"Exported HTML: {Path.GetFileName(target)}");
+            SetStatus($"Exported HTML: {Path.GetFileName(target)}");
+            return;
         }
 
         var content = LatexEditor.Text ?? "";
@@ -569,6 +593,12 @@ public sealed partial class MainWindow
         var target = await DocumentPicker.PickSaveFileAsync(AppWindow.Id, baseName, "PDF Document (.pdf)", ".pdf", _lifetime.Token);
         if (string.IsNullOrEmpty(target)) return;
 
+        await ExportLatexPdfToPathAsync(target);
+        SetStatus($"Exported PDF: {Path.GetFileName(target)}");
+    }
+
+    private async Task ExportLatexPdfToPathAsync(string target)
+    {
         var parsed = LatexDocumentParser.Parse(LatexEditor.Text ?? "");
         var blocks = new List<PdfExportBlock>();
         if (!string.IsNullOrWhiteSpace(parsed.Author) || !string.IsNullOrWhiteSpace(parsed.Date))
@@ -607,7 +637,6 @@ public sealed partial class MainWindow
         }
 
         await Task.Run(() => SimplePdfExporter.ExportDocumentPdf(target, parsed.Title, blocks));
-        SetStatus($"Exported PDF: {Path.GetFileName(target)}");
     }
 
     private async Task ExportLatexHtmlAsync()
@@ -617,8 +646,13 @@ public sealed partial class MainWindow
         var target = await DocumentPicker.PickSaveFileAsync(AppWindow.Id, baseName, "HTML Paper (.html)", ".html", _lifetime.Token);
         if (string.IsNullOrEmpty(target)) return;
 
+        await ExportLatexHtmlToPathAsync(target);
+        SetStatus($"Exported HTML: {Path.GetFileName(target)}");
+    }
+
+    private async Task ExportLatexHtmlToPathAsync(string target)
+    {
         var parsed = LatexDocumentParser.Parse(LatexEditor.Text ?? "");
         await Task.Run(() => LatexDocumentParser.ExportHtml(target, parsed));
-        SetStatus($"Exported HTML: {Path.GetFileName(target)}");
     }
 }

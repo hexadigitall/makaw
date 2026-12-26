@@ -468,6 +468,10 @@ public sealed partial class MainWindow
         AddCmd("\uE8C1", "Iris: Extract Text from Image (OCR)", "Recognize and copy text from the open photo", "", "PhotoOcrExtract");
         AddCmd("\uE792", "Iris: Save Lossless Photo Copy…", "Export edited PNG / JPEG / BMP without modifying original", "", "PhotoExportCopy");
         AddCmd("\uE710", "Echo: New Playlist", "Create a saved music playlist", "", "MusicNewPlaylist");
+        AddCmd("\uE8F1", "Echo: Manage / Add Track to Playlists…", "Assign selected track(s) or create playlists", "", "MusicAddToPlaylist");
+        AddCmd("\uE8FD", "Echo: Manage All Playlists…", "Create, play, queue, rename, export & delete playlists", "", "MusicManagePlaylists");
+        AddCmd("\uE8E5", "Echo: Import Playlist (.m3u8)…", "Import an M3U / M3U8 playlist into Echo", "", "MusicImportPlaylistM3u");
+        AddCmd("\uE792", "Echo: Export Active Playlist (.m3u8)…", "Export active playlist to an M3U8 file", "", "MusicExportPlaylistM3u");
         AddCmd("\uE70F", "Echo: Edit Track Tags", "Edit Title, Artist, Album, Genre & Year metadata", "", "MusicEditTags");
         AddCmd("\uE8A7", "Cinema: Picture-in-Picture (CompactOverlay)", "Float playing video always-on-top (P)", "P", "VideoPipToggle");
         AddCmd("\uE8D6", "Cinema: Play Video as Audio in Echo", "Hand video playback to Echo audio mini-player", "", "VideoPlayAsAudio");

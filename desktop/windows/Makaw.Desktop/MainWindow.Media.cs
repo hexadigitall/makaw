@@ -64,6 +64,7 @@ public sealed partial class MainWindow
     private int _photoLoadGeneration;
     private int _photoThumbGeneration;
     private int _videoThumbGeneration;
+    private bool _videoUserPickedCustomFolder;
     private bool _autoLoadedMusic, _autoLoadedVideos, _autoLoadedPhotos;
 
     private bool IsVideoStageOpen => _unified && _panel == ShellPanel.Music && _mediaSection == MediaSection.Video && _activeVideo is not null;
@@ -154,14 +155,20 @@ public sealed partial class MainWindow
         if (section == MediaSection.Music && _musicCollection is null && !_autoLoadedMusic)
         {
             _autoLoadedMusic = true;
-            var folder = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
-            if (Directory.Exists(folder)) _ = AutoLoadMusicAsync(folder);
+            _musicUserPickedCustomFolder = false;
+            var myMusic = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
+            var dlRoot = CurrentDownloadsRoot();
+            var folder = Directory.Exists(myMusic) ? myMusic : (Directory.Exists(dlRoot) ? dlRoot : null);
+            if (folder is not null) _ = AutoLoadMusicAsync(folder);
         }
         else if (section == MediaSection.Video && _videoCollection is null && !_autoLoadedVideos)
         {
             _autoLoadedVideos = true;
-            var folder = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
-            if (Directory.Exists(folder)) _ = AutoLoadVideosAsync(folder);
+            _videoUserPickedCustomFolder = false;
+            var myVideos = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+            var dlRoot = CurrentDownloadsRoot();
+            var folder = Directory.Exists(myVideos) ? myVideos : (Directory.Exists(dlRoot) ? dlRoot : null);
+            if (folder is not null) _ = AutoLoadVideosAsync(folder);
         }
     }
 
@@ -299,12 +306,57 @@ public sealed partial class MainWindow
                 SetVideoMessage("Windows couldn’t open the folder picker. Try Choose Folder again.");
                 return;
             }
-            if (path is not null) loaded = await LoadVideosAsync(path, null, token);
+            if (path is not null)
+            {
+                _videoUserPickedCustomFolder = !IsDefaultVideoRoot(path);
+                loaded = await LoadVideosAsync(path, null, token);
+            }
         }, () =>
         {
             if (_panel != ShellPanel.Music || _mediaSection != MediaSection.Video) return;
             if (loaded) FocusVideoLibrary(); else RestorePickerFocus(previous, VideoChoose);
         });
+    }
+
+    private bool IsDefaultVideoRoot(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var myVideos = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+            if (!string.IsNullOrWhiteSpace(myVideos) &&
+                string.Equals(full, Path.GetFullPath(myVideos).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                return true;
+            var dlRoot = CurrentDownloadsRoot();
+            if (!string.IsNullOrWhiteSpace(dlRoot) &&
+                string.Equals(full, Path.GetFullPath(dlRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        catch { }
+        return false;
+    }
+
+    private string ResolveVideoAllowedRoot(string collectionRoot, string videoPath)
+    {
+        static bool IsUnder(string rootDir, string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(rootDir)) return false;
+            try
+            {
+                var normRoot = Path.GetFullPath(rootDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                var normFile = Path.GetFullPath(filePath);
+                return normFile.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        if (IsUnder(collectionRoot, videoPath)) return collectionRoot;
+        var dlRoot = CurrentDownloadsRoot();
+        if (IsUnder(dlRoot, videoPath)) return dlRoot;
+        if (IsUnder(EchoPlaylistDownloadManager.DefaultDownloadsRoot, videoPath)) return EchoPlaylistDownloadManager.DefaultDownloadsRoot;
+        var myVideos = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+        if (IsUnder(myVideos, videoPath)) return myVideos;
+        return Path.GetDirectoryName(videoPath) ?? collectionRoot;
     }
 
     private void ReadVideos(string root, string? selected) =>
@@ -315,13 +367,29 @@ public sealed partial class MainWindow
         SetVideoMessage("Reading videos in folder…");
         try
         {
-            var collection = await Task.Run(() => MediaLibrary.ReadVideosAsync(root, token), token);
+            List<string> extraRoots = [];
+            List<string> extraFiles = [];
+            if (_unified)
+            {
+                var dlRoot = CurrentDownloadsRoot();
+                if (!_videoUserPickedCustomFolder && !string.IsNullOrWhiteSpace(dlRoot) && Directory.Exists(dlRoot))
+                    extraRoots.Add(dlRoot);
+                var mgr = _echoDownloadManager ?? (string.IsNullOrWhiteSpace(_profilePath) ? null : EnsureEchoDownloadManager());
+                if (mgr is not null && !_videoUserPickedCustomFolder)
+                    extraFiles.AddRange(mgr.CompletedVideoFiles());
+            }
+
+            var collection = await Task.Run(
+                () => MediaLibrary.ReadVideosUnifiedAsync(root, extraRoots, extraFiles, token),
+                token);
             token.ThrowIfCancellationRequested();
             _videoCollection = collection;
             EnsureCinemaStateLoaded();
             RefreshVideoCategoriesAndBadges();
-            VideoFolder.Text = collection.Root;
-            ToolTipService.SetToolTip(VideoFolder, collection.Root);
+            var hasSeparateDl = extraRoots.Any(r =>
+                !string.Equals(Path.GetFullPath(r).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(collection.Root).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase));
+            VideoFolder.Text = hasSeparateDl ? "Videos + Downloads" : collection.Root;
+            ToolTipService.SetToolTip(VideoFolder, hasSeparateDl ? $"{collection.Root}\n{string.Join("\n", extraRoots)}" : collection.Root);
             FilterVideos(selected);
             RefreshHomeDashboard();
             return true;
@@ -411,7 +479,8 @@ public sealed partial class MainWindow
             StopMusic();
             DisposeVideoResources();
 
-            _videoFileStream = LocalMusicFile.Open(root, video.Path);
+            var allowedRoot = ResolveVideoAllowedRoot(root, video.Path);
+            _videoFileStream = LocalMusicFile.Open(allowedRoot, video.Path);
             _videoRandomStream = _videoFileStream.AsRandomAccessStream();
             _videoSource = MediaSource.CreateFromStream(_videoRandomStream, video.ContentType);
             _videoPlayer = new MediaPlayer

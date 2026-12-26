@@ -458,9 +458,36 @@
                             <MenuFlyoutItem Text="New Playlist…" Tag="MusicNewPlaylist" Click="OnCommand">
                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem Text="Add Selected to Playlist…" Tag="MusicAddToPlaylist" Click="OnCommand">
+                            <MenuFlyoutItem Text="Add / Manage Track Playlists…" Tag="MusicAddToPlaylist" Click="OnCommand">
                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Remove Selected from Playlist" Tag="MusicRemoveFromPlaylist" Click="OnCommand">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE738;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Play Active Playlist" Tag="MusicPlayPlaylist" Click="OnCommand">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Add Active Playlist to Up Next" Tag="MusicQueuePlaylist" Click="OnCommand">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE90B;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Rename Active Playlist…" Tag="MusicRenamePlaylist" Click="OnCommand">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Delete Active Playlist…" Tag="MusicDeletePlaylist" Click="OnCommand">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Manage All Playlists…" Tag="MusicManagePlaylists" Click="OnCommand">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8FD;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Import Playlist (.m3u8)…" Tag="MusicImportPlaylistM3u" Click="OnCommand">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8E5;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Export Active Playlist (.m3u8)…" Tag="MusicExportPlaylistM3u" Click="OnCommand">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE792;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="Up Next Queue Drawer" Tag="MusicQueueToggle" Click="OnCommand" KeyboardAcceleratorTextOverride="Q">
                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE90B;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
@@ -731,6 +758,7 @@
                                     <MenuFlyoutItem Text="APA 7th Manuscript" Tag="DocsNewApa7th" Click="OnCommand" />
                                     <MenuFlyoutItem Text="MLA 9 Essay" Tag="DocsNewMla9" Click="OnCommand" />
                                     <MenuFlyoutItem Text="Chicago Manual Style" Tag="DocsNewChicago" Click="OnCommand" />
+                                    <MenuFlyoutItem Text="University Cover Sheet" Tag="DocsNewUnivCover" Click="OnCommand" />
                                     <MenuFlyoutItem Text="IEEE Two-Column" Tag="DocsNewIeee" Click="OnCommand" />
                                 </MenuFlyoutSubItem>
                                 <MenuFlyoutItem Text="Open File…" Tag="Open" Click="OnCommand" KeyboardAcceleratorTextOverride="Ctrl+O">
@@ -3005,6 +3033,15 @@
                                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                                             <Button Content="∑" Tag="SheetFnSum" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}"
                                                                     ToolTipService.ToolTip="Insert SUM Formula" AutomationProperties.Name="AutoSum" />
+                                                            <Button x:Name="SheetsAiTransformButton" Tag="SheetsAiInlineOpen" Click="OnCommand"
+                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}"
+                                                                    ToolTipService.ToolTip="AI Workbook, Table &amp; Formula Builder"
+                                                                    AutomationProperties.Name="Sheets AI Assist" AutomationProperties.AutomationId="SheetsAiTransformButton">
+                                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                    <FontIcon Glyph="&#xE99A;" FontSize="11.5" Foreground="#60A5FA" />
+                                                                    <TextBlock Text="AI Assist" FontWeight="SemiBold" />
+                                                                </StackPanel>
+                                                            </Button>
                                                             <Button x:Name="SheetSaveButton" Content="Save .xlsx" Tag="SheetSave" Click="OnCommand" Style="{StaticResource MakawPrimaryButtonStyle}" Height="28" Padding="10,0" AutomationProperties.AutomationId="SheetSaveButton" />
                                                         </StackPanel>
                                                         <TextBlock Text="Workbook" Style="{StaticResource MakawRibbonCaptionStyle}" />
@@ -3020,6 +3057,16 @@
                                                             <Button Content="+ Insert Column" Tag="SheetAddCol" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" />
                                                         </StackPanel>
                                                         <TextBlock Text="Structure" Style="{StaticResource MakawRibbonCaptionStyle}" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border Style="{StaticResource MakawRibbonGroupStyle}">
+                                                    <StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                            <Button x:Name="SheetInsertPivotButton" Content="Pivot Summary" Tag="SheetInsertPivot" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="SheetInsertPivotButton" />
+                                                            <Button x:Name="SheetInsertSparklineButton" Content="Sparklines" Tag="SheetInsertSparkline" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="SheetInsertSparklineButton" />
+                                                            <Button x:Name="SheetsInsertElementsButton" Content="+ Elements…" Tag="SheetInsertElements" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="SheetsInsertElementsButton" />
+                                                        </StackPanel>
+                                                        <TextBlock Text="Visuals &amp; Pivot" Style="{StaticResource MakawRibbonCaptionStyle}" />
                                                     </StackPanel>
                                                 </Border>
                                                 <Border Style="{StaticResource MakawRibbonGroupStyle}" BorderThickness="0">
@@ -3183,7 +3230,7 @@
                                                 <Border Style="{StaticResource MakawRibbonGroupStyle}" Padding="3,1,7,1" Margin="0,1,4,1">
                                                     <StackPanel>
                                                         <StackPanel Orientation="Horizontal" Spacing="3">
-                                                            <ComboBox x:Name="DocsFontFamilyCombo" SelectionChanged="OnDocsFontFamilyChanged" Width="136" Height="28" MinHeight="28" FontSize="12" SelectedIndex="0"
+                                                            <ComboBox x:Name="DocsFontFamilyCombo" SelectionChanged="OnDocsFontFamilyChanged" Width="98" Height="28" MinHeight="28" FontSize="12" SelectedIndex="0"
                                                                       ToolTipService.ToolTip="Document Font Family" AutomationProperties.AutomationId="DocsFontFamilyCombo">
                                                                 <ComboBoxItem Content="Calibri" Tag="Calibri" />
                                                                 <ComboBoxItem Content="Times New Roman" Tag="Times New Roman" />
@@ -3192,7 +3239,7 @@
                                                                 <ComboBoxItem Content="Segoe UI" Tag="Segoe UI" />
                                                                 <ComboBoxItem Content="Cascadia Code" Tag="Cascadia Code" />
                                                             </ComboBox>
-                                                            <ComboBox x:Name="DocsFontSizeCombo" SelectionChanged="OnDocsFontSizeChanged" Width="68" Height="28" MinHeight="28" FontSize="12" SelectedIndex="1"
+                                                            <ComboBox x:Name="DocsFontSizeCombo" SelectionChanged="OnDocsFontSizeChanged" Width="64" Height="28" MinHeight="28" FontSize="12" SelectedIndex="1"
                                                                       ToolTipService.ToolTip="Font Size (pt)" AutomationProperties.AutomationId="DocsFontSizeCombo">
                                                                 <ComboBoxItem Content="10" Tag="10" />
                                                                 <ComboBoxItem Content="11" Tag="11" />
@@ -3256,14 +3303,12 @@
                                                 <Border Style="{StaticResource MakawRibbonGroupStyle}" Padding="3,1,7,1" Margin="0,1,4,1">
                                                     <StackPanel>
                                                         <StackPanel Orientation="Horizontal" Spacing="3">
-                                                            <Button x:Name="DocsFmtListButton" Tag="DocsFmtList" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="6,3"
-                                                                    AutomationProperties.Name="Bullet List" AutomationProperties.AutomationId="DocsFmtListButton">
-                                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                                    <FontIcon Glyph="&#xE8FD;" FontSize="12" />
-                                                                    <TextBlock Text="List" />
-                                                                </StackPanel>
+                                                            <Button x:Name="DocsFmtListButton" Tag="DocsFmtList" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="7,3"
+                                                                    ToolTipService.ToolTip="Bullet List" AutomationProperties.Name="Bullet List" AutomationProperties.AutomationId="DocsFmtListButton">
+                                                                <FontIcon Glyph="&#xE8FD;" FontSize="12.5" />
                                                             </Button>
-                                                            <Button x:Name="DocsFmtOrderedListButton" Content="1. List" Tag="DocsFmtOrderedList" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="6,3" AutomationProperties.AutomationId="DocsFmtOrderedListButton" />
+                                                            <Button x:Name="DocsFmtOrderedListButton" Content="1." Tag="DocsFmtOrderedList" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="7,3"
+                                                                    ToolTipService.ToolTip="Numbered List" AutomationProperties.Name="Numbered List" AutomationProperties.AutomationId="DocsFmtOrderedListButton" />
                                                             <Button x:Name="DocsFmtCheckButton" Tag="DocsFmtCheck" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="7,3"
                                                                     ToolTipService.ToolTip="Checklist" AutomationProperties.Name="Checklist" AutomationProperties.AutomationId="DocsFmtCheckButton">
                                                                 <FontIcon Glyph="&#xE73A;" FontSize="12.5" />
@@ -3288,7 +3333,7 @@
                                                                     ToolTipService.ToolTip="Justify" AutomationProperties.Name="Justify" AutomationProperties.AutomationId="DocsAlignJustifyButton">
                                                                 <FontIcon Glyph="&#xE700;" FontSize="12.5" />
                                                             </Button>
-                                                            <ComboBox x:Name="DocsLineSpacingCombo" SelectionChanged="OnDocsLineSpacingChanged" Width="86" Height="28" MinHeight="28" FontSize="12" SelectedIndex="1"
+                                                            <ComboBox x:Name="DocsLineSpacingCombo" SelectionChanged="OnDocsLineSpacingChanged" Width="78" Height="28" MinHeight="28" FontSize="12" SelectedIndex="1"
                                                                       ToolTipService.ToolTip="Line Spacing" AutomationProperties.AutomationId="DocsLineSpacingCombo">
                                                                 <ComboBoxItem Content="1.0x" Tag="1" />
                                                                 <ComboBoxItem Content="1.15x" Tag="1.15" />
@@ -3303,10 +3348,10 @@
                                                     <StackPanel>
                                                         <StackPanel Orientation="Horizontal" Spacing="3">
                                                             <Button x:Name="DocsFmtTableButton" Content="Table" Tag="DocsFmtTable" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="7,3" />
-                                                            <Button x:Name="DocsEquationButton" Content="∑ Equation" Tag="DocsInsertEquation" Click="OnCommand"
-                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="7,3" AutomationProperties.AutomationId="DocsEquationButton" />
-                                                            <Button x:Name="DocsSymbolButton" Content="Ω Symbols" Tag="DocsInsertSymbol" Click="OnCommand"
-                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="7,3" AutomationProperties.AutomationId="DocsSymbolButton" />
+                                                            <Button x:Name="DocsEquationButton" Content="∑ Eq" Tag="DocsInsertEquation" Click="OnCommand"
+                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="6,3" ToolTipService.ToolTip="Insert Equation" AutomationProperties.AutomationId="DocsEquationButton" />
+                                                            <Button x:Name="DocsSymbolButton" Content="Ω Sym" Tag="DocsInsertSymbol" Click="OnCommand"
+                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="6,3" ToolTipService.ToolTip="Insert Symbol" AutomationProperties.AutomationId="DocsSymbolButton" />
                                                         </StackPanel>
                                                         <TextBlock Text="Insert" Style="{StaticResource MakawRibbonCaptionStyle}" />
                                                     </StackPanel>
@@ -3318,7 +3363,7 @@
                                                                     Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="7,3" AutomationProperties.AutomationId="DocsFindButton" />
                                                             <Button x:Name="DocsAiTransformButton" Content="AI Assist" Tag="DocAiTransform" Click="OnCommand"
                                                                     Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="7,3"
-                                                                    ToolTipService.ToolTip="Summarize, Shorten, Humanize, or Proofread"
+                                                                    ToolTipService.ToolTip="AI Assist (Ctrl+J) — Write &amp; format directly on this page canvas"
                                                                     AutomationProperties.AutomationId="DocsAiTransformButton" />
                                                         </StackPanel>
                                                         <TextBlock Text="Editing &amp; AI" Style="{StaticResource MakawRibbonCaptionStyle}" />
@@ -3327,10 +3372,11 @@
                                                 <Border Style="{StaticResource MakawRibbonGroupStyle}" BorderThickness="0" Padding="3,1,4,1" Margin="0,1,0,1">
                                                     <StackPanel>
                                                         <StackPanel Orientation="Horizontal" Spacing="3">
-                                                            <Button x:Name="DocsSaveButton" Content="Save .docx" Tag="DocsSave" Click="OnCommand"
-                                                                    Style="{StaticResource MakawPrimaryButtonStyle}" Height="28" Padding="10,0" AutomationProperties.AutomationId="DocsSaveButton" />
+                                                            <Button x:Name="DocsSaveButton" Content="Save" Tag="DocsSave" Click="OnCommand"
+                                                                    Style="{StaticResource MakawPrimaryButtonStyle}" Height="28" Padding="9,0"
+                                                                    ToolTipService.ToolTip="Save .docx (Ctrl+S)" AutomationProperties.AutomationId="DocsSaveButton" />
                                                             <Button x:Name="DocsExportPdfButton" Content="PDF" Tag="DocsExportPdf" Click="OnCommand"
-                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="7,3" AutomationProperties.AutomationId="DocsExportPdfButton" />
+                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}" Padding="6,3" AutomationProperties.AutomationId="DocsExportPdfButton" />
                                                         </StackPanel>
                                                         <TextBlock Text="Document" Style="{StaticResource MakawRibbonCaptionStyle}" />
                                                     </StackPanel>
@@ -3355,6 +3401,10 @@
                                                                     Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="DocsInsertPageBreakButton" />
                                                             <Button x:Name="DocsInsertHrButton" Content="Divider —" Tag="DocsInsertHr" Click="OnCommand"
                                                                     Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="DocsInsertHrButton" />
+                                                            <Button x:Name="DocsInsertElementsButton" Content="+ Elements…" Tag="DocsInsertElements" Click="OnCommand"
+                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="DocsInsertElementsButton" />
+                                                            <Button x:Name="DocsInsertFromFileButton" Content="From File…" Tag="DocsInsertFromFile" Click="OnCommand"
+                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="DocsInsertFromFileButton" />
                                                         </StackPanel>
                                                         <TextBlock Text="Media &amp; Pages" Style="{StaticResource MakawRibbonCaptionStyle}" />
                                                     </StackPanel>
@@ -3487,6 +3537,7 @@
                                                                 <ComboBoxItem Content="APA 7th" Tag="Apa7th" />
                                                                 <ComboBoxItem Content="MLA 9" Tag="Mla9" />
                                                                 <ComboBoxItem Content="Chicago" Tag="Chicago" />
+                                                                <ComboBoxItem Content="University Cover" Tag="UniversityCover" />
                                                                 <ComboBoxItem Content="IEEE (2-Col)" Tag="Ieee" />
                                                             </ComboBox>
                                                             <Button x:Name="DocsApaTemplateButton" Content="APA 7th" Tag="DocsNewApa7th" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}"
@@ -3613,6 +3664,15 @@
                                                                     <TextBlock Text="Present (F5)" />
                                                                 </StackPanel>
                                                             </Button>
+                                                            <Button x:Name="SlidesAiTransformButton" Tag="SlidesAiInlineOpen" Click="OnCommand"
+                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}"
+                                                                    ToolTipService.ToolTip="AI Multi-Slide Deck &amp; Speaker Notes Builder"
+                                                                    AutomationProperties.Name="Slides AI Deck" AutomationProperties.AutomationId="SlidesAiTransformButton">
+                                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                    <FontIcon Glyph="&#xE99A;" FontSize="11.5" Foreground="#60A5FA" />
+                                                                    <TextBlock Text="AI Deck" FontWeight="SemiBold" />
+                                                                </StackPanel>
+                                                            </Button>
                                                             <Button x:Name="SlidesSaveButton" Content="Save .pptx" Tag="SlidesSave" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="SlidesSaveButton" />
                                                         </StackPanel>
                                                         <TextBlock Text="Deck" Style="{StaticResource MakawRibbonCaptionStyle}" />
@@ -3630,13 +3690,22 @@
                                                         <TextBlock Text="Media &amp; Tables" Style="{StaticResource MakawRibbonCaptionStyle}" />
                                                     </StackPanel>
                                                 </Border>
-                                                <Border Style="{StaticResource MakawRibbonGroupStyle}" BorderThickness="0">
+                                                <Border Style="{StaticResource MakawRibbonGroupStyle}">
                                                     <StackPanel>
                                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                                             <Button x:Name="SlidesEquationButton" Content="∑ Equation" Tag="SlidesEquation" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="SlidesEquationButton" />
                                                             <Button x:Name="SlidesSymbolButton" Content="Ω Symbols" Tag="SlidesSymbol" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="SlidesSymbolButton" />
                                                         </StackPanel>
                                                         <TextBlock Text="Math &amp; Symbols" Style="{StaticResource MakawRibbonCaptionStyle}" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border Style="{StaticResource MakawRibbonGroupStyle}" BorderThickness="0">
+                                                    <StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                            <Button x:Name="SlidesInsertElementsButton" Content="+ Elements…" Tag="SlidesInsertElements" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="SlidesInsertElementsButton" />
+                                                            <Button x:Name="SlidesSlideNumbersButton" Content="Slide #" Tag="SlidesToggleSlideNumbers" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="SlidesSlideNumbersButton" />
+                                                        </StackPanel>
+                                                        <TextBlock Text="Visuals &amp; Numbers" Style="{StaticResource MakawRibbonCaptionStyle}" />
                                                     </StackPanel>
                                                 </Border>
                                             </StackPanel>
@@ -3753,6 +3822,15 @@
                                                     <StackPanel>
                                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                                             <Button x:Name="LatexCompileButton" Content="Typeset" Tag="LatexCompile" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="LatexCompileButton" />
+                                                            <Button x:Name="LatexAiTransformButton" Tag="LatexAiInlineOpen" Click="OnCommand"
+                                                                    Style="{StaticResource MakawRibbonControlButtonStyle}"
+                                                                    ToolTipService.ToolTip="AI LaTeX &amp; Proof Typesetter"
+                                                                    AutomationProperties.Name="LaTeX AI" AutomationProperties.AutomationId="LatexAiTransformButton">
+                                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                    <FontIcon Glyph="&#xE99A;" FontSize="11.5" Foreground="#60A5FA" />
+                                                                    <TextBlock Text="AI TeX" FontWeight="SemiBold" />
+                                                                </StackPanel>
+                                                            </Button>
                                                             <Button x:Name="LatexSaveButton" Content="Save .tex" Tag="LatexSave" Click="OnCommand" Style="{StaticResource MakawPrimaryButtonStyle}" Height="28" Padding="10,0" AutomationProperties.AutomationId="LatexSaveButton" />
                                                         </StackPanel>
                                                         <TextBlock Text="Build" Style="{StaticResource MakawRibbonCaptionStyle}" />
@@ -3787,8 +3865,13 @@
                                                 <Border Style="{StaticResource MakawRibbonGroupStyle}" BorderThickness="0">
                                                     <StackPanel>
                                                         <StackPanel Orientation="Horizontal" Spacing="4">
-                                                            <Button x:Name="LatexSnipMatrixButton" Content="Matrix (\begin{bmatrix})" Tag="LatexSnipMatrix" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" />
-                                                            <Button x:Name="LatexSnipTheoremButton" Content="Theorem (\begin{theorem})" Tag="LatexSnipTheorem" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" />
+                                                            <Button x:Name="LatexSnipMatrixButton" Content="Matrix (\begin{bmatrix})" Tag="LatexSnipMatrix" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="LatexSnipMatrixButton" />
+                                                            <Button x:Name="LatexSnipTheoremButton" Content="Theorem (\begin{theorem})" Tag="LatexSnipTheorem" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="LatexSnipTheoremButton" />
+                                                            <Button x:Name="LatexSnipTableButton" Content="Table" Tag="LatexSnipTable" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="LatexSnipTableButton" />
+                                                            <Button x:Name="LatexSnipFigureButton" Content="Figure" Tag="LatexSnipFigure" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="LatexSnipFigureButton" />
+                                                            <Button x:Name="LatexSnipProofButton" Content="Proof" Tag="LatexSnipProof" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="LatexSnipProofButton" />
+                                                            <Button x:Name="LatexSnipCiteRefButton" Content="Cite / Ref" Tag="LatexSnipCiteRef" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="LatexSnipCiteRefButton" />
+                                                            <Button x:Name="LatexSnipTocBibButton" Content="TOC &amp; Bib" Tag="LatexSnipTocBib" Click="OnCommand" Style="{StaticResource MakawRibbonControlButtonStyle}" AutomationProperties.AutomationId="LatexSnipTocBibButton" />
                                                         </StackPanel>
                                                         <TextBlock Text="Academic Blocks" Style="{StaticResource MakawRibbonCaptionStyle}" />
                                                     </StackPanel>
@@ -4081,7 +4164,78 @@
 
                                     <!-- Docs Studio View (DOCX / DOC / RTF + Outline + Context Menu & Selection Mini-Toolbar) -->
                                     <Grid x:Name="DocsStudioView" Visibility="Collapsed" AutomationProperties.AutomationId="DocsStudioView">
-                                        <Grid ColumnSpacing="8" Padding="8">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <Border Grid.Row="0" x:Name="DocsAiInlineBar" Visibility="Collapsed" Margin="8,6,8,0" Padding="10,7" CornerRadius="8"
+                                                Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawAccentBrush}" BorderThickness="1"
+                                                AutomationProperties.Name="Docs Pro in-place AI writer" AutomationProperties.AutomationId="DocsAiInlineBar">
+                                            <StackPanel Spacing="5">
+                                                <Grid ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon Glyph="&#xE945;" FontSize="15" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Margin="2,0,2,0" />
+                                                    <ComboBox Grid.Column="1" x:Name="DocsAiInlineActionCombo" SelectedIndex="0" Height="30" MinHeight="30" FontSize="12" Width="198"
+                                                              AutomationProperties.Name="AI write mode" AutomationProperties.AutomationId="DocsAiInlineActionCombo">
+                                                        <ComboBoxItem Content="Write Full Document" />
+                                                        <ComboBoxItem Content="Continue / Expand" />
+                                                        <ComboBoxItem Content="Format Full Doc" />
+                                                        <ComboBoxItem Content="Summarize" />
+                                                        <ComboBoxItem Content="Shorten" />
+                                                        <ComboBoxItem Content="Humanize" />
+                                                        <ComboBoxItem Content="Proofread" />
+                                                    </ComboBox>
+                                                    <ComboBox Grid.Column="2" x:Name="DocsAiInlineStyleCombo" SelectedIndex="0" Height="30" MinHeight="30" FontSize="12" Width="202"
+                                                              AutomationProperties.Name="Document style" AutomationProperties.AutomationId="DocsAiInlineStyleCombo">
+                                                        <ComboBoxItem Content="Standard Essay" />
+                                                        <ComboBoxItem Content="APA 7th" />
+                                                        <ComboBoxItem Content="MLA 9th" />
+                                                        <ComboBoxItem Content="Chicago" />
+                                                        <ComboBoxItem Content="IEEE (2-Col)" />
+                                                        <ComboBoxItem Content="University Cover Sheet" />
+                                                        <ComboBoxItem Content="Executive Report" />
+                                                    </ComboBox>
+                                                    <TextBox Grid.Column="3" x:Name="DocsAiInlinePromptBox" MinHeight="30" MaxHeight="72" AcceptsReturn="True" TextWrapping="Wrap"
+                                                             ScrollViewer.VerticalScrollBarVisibility="Auto" FontSize="12.5"
+                                                             PlaceholderText="Ask AI to write on this page, or paste/attach a file path (.docx, .pdf, .md, .txt) — Enter…"
+                                                             KeyDown="OnDocsAiInlinePromptKeyDown"
+                                                             AutomationProperties.Name="AI writing prompt" AutomationProperties.AutomationId="DocsAiInlinePromptBox" />
+                                                    <Button Grid.Column="4" x:Name="DocsAiInlineFileBtn" Content="File…" Tag="DocsAiInlineAttachFile" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Height="30" Padding="10,0"
+                                                            ToolTipService.ToolTip="Browse and attach an assignment or reference file (.docx, .pdf, .odt, .rtf, .txt, .md)"
+                                                            AutomationProperties.Name="Attach assignment file" AutomationProperties.AutomationId="DocsAiInlineFileBtn" />
+                                                    <Button Grid.Column="5" x:Name="DocsAiInlineGoBtn" Content="Write on Page" Tag="DocsAiInlineRun" Click="OnCommand"
+                                                            Style="{StaticResource MakawPrimaryButtonStyle}" Height="30" Padding="12,0"
+                                                            AutomationProperties.AutomationId="DocsAiInlineGoBtn" />
+                                                    <Button Grid.Column="6" x:Name="DocsAiInlineStopBtn" Content="Stop" Tag="DocsAiInlineStop" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Height="30" Padding="10,0" Visibility="Collapsed"
+                                                            AutomationProperties.AutomationId="DocsAiInlineStopBtn" />
+                                                    <Button Grid.Column="7" x:Name="DocsAiInlineUndoBtn" Content="Undo AI" Tag="DocsAiInlineUndo" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Height="30" Padding="10,0" Visibility="Collapsed"
+                                                            AutomationProperties.AutomationId="DocsAiInlineUndoBtn" />
+                                                    <Button Grid.Column="8" x:Name="DocsAiInlineCloseBtn" Tag="DocsAiInlineClose" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Height="30" Padding="8,0"
+                                                            ToolTipService.ToolTip="Close AI writer bar (Esc)" AutomationProperties.Name="Close AI writer" AutomationProperties.AutomationId="DocsAiInlineCloseBtn">
+                                                        <FontIcon Glyph="&#xE711;" FontSize="11" />
+                                                    </Button>
+                                                </Grid>
+                                                <TextBlock x:Name="DocsAiInlineStatusText" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                                           Text="Writes &amp; streams rich Docs Pro headings, tables, quotes, headers, and footnotes straight onto the page canvas."
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="DocsAiInlineStatusText" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Grid Grid.Row="1" ColumnSpacing="8" Padding="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition x:Name="DocsOutlineCol" Width="0" />
                                                 <ColumnDefinition x:Name="DocsEditorColumn" Width="*" />
@@ -4201,6 +4355,7 @@
                                     <Grid x:Name="SheetGridHost" Visibility="Collapsed" AutomationProperties.AutomationId="SheetGridHost">
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
                                             <RowDefinition Height="*" />
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
@@ -4208,28 +4363,78 @@
                                             <ColumnDefinition Width="52" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
+                                        <!-- In-Place Sheets AI Model & Formula Bar -->
+                                        <Border Grid.Row="0" Grid.ColumnSpan="2" x:Name="SheetsAiInlineBar" Visibility="Collapsed" Margin="8,6,8,4" Padding="10,7" CornerRadius="8"
+                                                Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1"
+                                                AutomationProperties.Name="Sheets AI bar" AutomationProperties.AutomationId="SheetsAiInlineBar">
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="170" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon Grid.Column="0" Glyph="&#xE99A;" FontSize="13" Foreground="#60A5FA" VerticalAlignment="Center" Margin="2,0" />
+                                                    <ComboBox Grid.Column="1" x:Name="SheetsAiModeCombo" SelectedIndex="0" Height="30" MinHeight="30" FontSize="12"
+                                                              AutomationProperties.Name="Sheets AI mode" AutomationProperties.AutomationId="SheetsAiModeCombo">
+                                                        <ComboBoxItem Content="Build Model / Workbook" />
+                                                        <ComboBoxItem Content="Write Formula" />
+                                                        <ComboBoxItem Content="Add Summary Sheet" />
+                                                    </ComboBox>
+                                                    <TextBox Grid.Column="2" x:Name="SheetsAiPromptBox" MinHeight="30" MaxHeight="72" AcceptsReturn="True" TextWrapping="Wrap"
+                                                             PlaceholderText="Describe model or paste file path (.pdf/.docx/.xlsx) e.g. D:\...\Assignment.pdf (Ctrl+Enter runs)"
+                                                             KeyDown="OnSheetsAiPromptKeyDown"
+                                                             AutomationProperties.Name="Sheets AI prompt" AutomationProperties.AutomationId="SheetsAiPromptBox" />
+                                                    <Button Grid.Column="3" x:Name="SheetsAiFileBtn" Content="File…" Tag="SheetsAiInlineAttachFile" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="9,0" Height="30"
+                                                            AutomationProperties.Name="Attach file" AutomationProperties.AutomationId="SheetsAiFileBtn" />
+                                                    <Button Grid.Column="4" x:Name="SheetsAiRunBtn" Content="Build Sheet" Tag="SheetsAiInlineRun" Click="OnCommand"
+                                                            Style="{StaticResource MakawPrimaryButtonStyle}" Padding="12,0" Height="30"
+                                                            AutomationProperties.AutomationId="SheetsAiRunBtn" />
+                                                    <Button Grid.Column="5" x:Name="SheetsAiStopBtn" Content="Stop" Tag="SheetsAiInlineStop" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,0" Height="30" Visibility="Collapsed"
+                                                            AutomationProperties.AutomationId="SheetsAiStopBtn" />
+                                                    <Button Grid.Column="6" x:Name="SheetsAiUndoBtn" Content="Undo AI" Tag="SheetsAiInlineUndo" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,0" Height="30" Visibility="Collapsed"
+                                                            AutomationProperties.AutomationId="SheetsAiUndoBtn" />
+                                                    <Button Grid.Column="7" x:Name="SheetsAiCloseBtn" Tag="SheetsAiInlineClose" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,0" Height="30"
+                                                            AutomationProperties.Name="Close Sheets AI" AutomationProperties.AutomationId="SheetsAiCloseBtn">
+                                                        <FontIcon Glyph="&#xE711;" FontSize="11" />
+                                                    </Button>
+                                                </Grid>
+                                                <TextBlock x:Name="SheetsAiStatusText" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="SheetsAiStatusText" />
+                                            </StackPanel>
+                                        </Border>
                                         <!-- Top-left corner -->
-                                        <Border Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}"
+                                        <Border Grid.Row="1" Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}"
                                                 BorderThickness="0,0,1,1" Height="30">
                                             <TextBlock Text="#" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                         </Border>
                                         <!-- Frozen Column Header Strip -->
-                                        <ScrollViewer Grid.Column="1" x:Name="SheetColHeaderScroller"
+                                        <ScrollViewer Grid.Row="1" Grid.Column="1" x:Name="SheetColHeaderScroller"
                                                       HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
                                                       VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled"
                                                       AutomationProperties.AutomationId="SheetColHeaderScroller">
                                             <StackPanel x:Name="SheetColHeaderStrip" Orientation="Horizontal" />
                                         </ScrollViewer>
                                         <!-- Frozen Row Header Strip -->
-                                        <ScrollViewer Grid.Row="1" x:Name="SheetRowHeaderScroller"
+                                        <ScrollViewer Grid.Row="2" x:Name="SheetRowHeaderScroller"
                                                       HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                                       VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Hidden"
                                                       AutomationProperties.AutomationId="SheetRowHeaderScroller">
                                             <StackPanel x:Name="SheetRowHeaderStrip" />
                                         </ScrollViewer>
                                         <!-- Bottom Chrome Sheet Tabs Strip + Range Pager (ordered before 3,200-cell SheetViewport for fast UIA & keyboard access) -->
-                                        <Border Grid.Row="2" Grid.ColumnSpan="2" x:Name="SheetsBottomTabBar" Padding="8,4"
+                                        <Border Grid.Row="3" Grid.ColumnSpan="2" x:Name="SheetsBottomTabBar" Padding="8,4"
                                                 Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="0,1,0,0"
                                                 AutomationProperties.AutomationId="SheetsBottomTabBar">
                                             <Grid ColumnSpacing="8">
@@ -4291,7 +4496,7 @@
                                             </Grid>
                                         </Border>
                                         <!-- Main 2D Scrollable Data Grid -->
-                                        <ScrollViewer Grid.Row="1" Grid.Column="1" x:Name="SheetViewport" Visibility="Visible"
+                                        <ScrollViewer Grid.Row="2" Grid.Column="1" x:Name="SheetViewport" Visibility="Visible"
                                                       HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Visible"
                                                       VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Visible"
                                                       ZoomMode="Disabled" ViewChanged="OnSheetViewportViewChanged"
@@ -4388,7 +4593,61 @@
                                             </ListView>
                                         </Border>
                                         <Grid Grid.Column="1">
-                                            <ScrollViewer x:Name="SlidesMainScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Auto">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="*" />
+                                            </Grid.RowDefinitions>
+                                            <!-- In-Place Slides AI Deck & Notes Builder -->
+                                            <Border Grid.Row="0" x:Name="SlidesAiInlineBar" Visibility="Collapsed" Margin="10,8,10,0" Padding="10,7" CornerRadius="8"
+                                                    Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1"
+                                                    AutomationProperties.Name="Slides AI bar" AutomationProperties.AutomationId="SlidesAiInlineBar">
+                                                <StackPanel Spacing="4">
+                                                    <Grid ColumnSpacing="6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="168" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <FontIcon Grid.Column="0" Glyph="&#xE99A;" FontSize="13" Foreground="#60A5FA" VerticalAlignment="Center" Margin="2,0" />
+                                                        <ComboBox Grid.Column="1" x:Name="SlidesAiModeCombo" SelectedIndex="0" Height="30" MinHeight="30" FontSize="12"
+                                                                  AutomationProperties.Name="Slides AI mode" AutomationProperties.AutomationId="SlidesAiModeCombo">
+                                                            <ComboBoxItem Content="Generate Full Deck" />
+                                                            <ComboBoxItem Content="Rewrite Current Slide" />
+                                                            <ComboBoxItem Content="Write Speaker Notes" />
+                                                        </ComboBox>
+                                                        <TextBox Grid.Column="2" x:Name="SlidesAiPromptBox" MinHeight="30" MaxHeight="72" AcceptsReturn="True" TextWrapping="Wrap"
+                                                                 PlaceholderText="Describe presentation topic or paste brief path (.pdf/.docx) e.g. D:\...\Deck.pdf (Ctrl+Enter builds)"
+                                                                 KeyDown="OnSlidesAiPromptKeyDown"
+                                                                 AutomationProperties.Name="Slides AI prompt" AutomationProperties.AutomationId="SlidesAiPromptBox" />
+                                                        <Button Grid.Column="3" x:Name="SlidesAiFileBtn" Content="File…" Tag="SlidesAiInlineAttachFile" Click="OnCommand"
+                                                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="9,0" Height="30"
+                                                                AutomationProperties.Name="Attach brief file" AutomationProperties.AutomationId="SlidesAiFileBtn" />
+                                                        <Button Grid.Column="4" x:Name="SlidesAiRunBtn" Content="Build Slides" Tag="SlidesAiInlineRun" Click="OnCommand"
+                                                                Style="{StaticResource MakawPrimaryButtonStyle}" Padding="12,0" Height="30"
+                                                                AutomationProperties.AutomationId="SlidesAiRunBtn" />
+                                                        <Button Grid.Column="5" x:Name="SlidesAiStopBtn" Content="Stop" Tag="SlidesAiInlineStop" Click="OnCommand"
+                                                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,0" Height="30" Visibility="Collapsed"
+                                                                AutomationProperties.AutomationId="SlidesAiStopBtn" />
+                                                        <Button Grid.Column="6" x:Name="SlidesAiUndoBtn" Content="Undo AI" Tag="SlidesAiInlineUndo" Click="OnCommand"
+                                                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,0" Height="30" Visibility="Collapsed"
+                                                                AutomationProperties.AutomationId="SlidesAiUndoBtn" />
+                                                        <Button Grid.Column="7" x:Name="SlidesAiCloseBtn" Tag="SlidesAiInlineClose" Click="OnCommand"
+                                                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,0" Height="30"
+                                                                AutomationProperties.Name="Close Slides AI" AutomationProperties.AutomationId="SlidesAiCloseBtn">
+                                                            <FontIcon Glyph="&#xE711;" FontSize="11" />
+                                                        </Button>
+                                                    </Grid>
+                                                    <TextBlock x:Name="SlidesAiStatusText" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="SlidesAiStatusText" />
+                                                </StackPanel>
+                                            </Border>
+                                            <ScrollViewer Grid.Row="1" x:Name="SlidesMainScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Auto">
                                                 <Grid RowSpacing="10" Padding="14">
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="Auto" />
@@ -4491,7 +4750,7 @@
                                                              AutomationProperties.AutomationId="SlidesNotesInput" />
                                                 </Grid>
                                             </ScrollViewer>
-                                            <ScrollViewer x:Name="SlidesSorterScroller" Visibility="Collapsed" Padding="14"
+                                            <ScrollViewer Grid.Row="1" x:Name="SlidesSorterScroller" Visibility="Collapsed" Padding="14"
                                                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                                           AutomationProperties.AutomationId="SlidesSorterScroller">
                                                 <GridView x:Name="SlidesSorterGrid" SelectionMode="Single" IsItemClickEnabled="True"
@@ -4524,11 +4783,62 @@
                                     <!-- Split-Pane LaTeX Workbench View (.tex + Outline + Diagnostics) -->
                                     <Grid x:Name="LatexStudioView" Visibility="Collapsed" AutomationProperties.AutomationId="LatexStudioView">
                                         <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
                                             <RowDefinition Height="*" />
                                             <RowDefinition x:Name="LatexDiagRow" Height="0" />
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
-                                        <Grid ColumnSpacing="8" Padding="8">
+                                        <!-- In-Place LaTeX AI Math & Proof Typesetter -->
+                                        <Border Grid.Row="0" x:Name="LatexAiInlineBar" Visibility="Collapsed" Margin="8,6,8,0" Padding="10,7" CornerRadius="8"
+                                                Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1"
+                                                AutomationProperties.Name="LaTeX AI bar" AutomationProperties.AutomationId="LatexAiInlineBar">
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="168" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon Grid.Column="0" Glyph="&#xE99A;" FontSize="13" Foreground="#60A5FA" VerticalAlignment="Center" Margin="2,0" />
+                                                    <ComboBox Grid.Column="1" x:Name="LatexAiModeCombo" SelectedIndex="0" Height="30" MinHeight="30" FontSize="12"
+                                                              AutomationProperties.Name="LaTeX AI mode" AutomationProperties.AutomationId="LatexAiModeCombo">
+                                                        <ComboBoxItem Content="Write Full .tex" />
+                                                        <ComboBoxItem Content="Add Proof / Section" />
+                                                        <ComboBoxItem Content="Fix &amp; Polish LaTeX" />
+                                                    </ComboBox>
+                                                    <TextBox Grid.Column="2" x:Name="LatexAiPromptBox" MinHeight="30" MaxHeight="72" AcceptsReturn="True" TextWrapping="Wrap"
+                                                             PlaceholderText="Describe proofs/equations or paste file path (.pdf/.tex/.docx) e.g. D:\...\ProblemSet.pdf (Ctrl+Enter typesets)"
+                                                             KeyDown="OnLatexAiPromptKeyDown"
+                                                             AutomationProperties.Name="LaTeX AI prompt" AutomationProperties.AutomationId="LatexAiPromptBox" />
+                                                    <Button Grid.Column="3" x:Name="LatexAiFileBtn" Content="File…" Tag="LatexAiInlineAttachFile" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="9,0" Height="30"
+                                                            AutomationProperties.Name="Attach problem set file" AutomationProperties.AutomationId="LatexAiFileBtn" />
+                                                    <Button Grid.Column="4" x:Name="LatexAiRunBtn" Content="Write TeX" Tag="LatexAiInlineRun" Click="OnCommand"
+                                                            Style="{StaticResource MakawPrimaryButtonStyle}" Padding="12,0" Height="30"
+                                                            AutomationProperties.AutomationId="LatexAiRunBtn" />
+                                                    <Button Grid.Column="5" x:Name="LatexAiStopBtn" Content="Stop" Tag="LatexAiInlineStop" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,0" Height="30" Visibility="Collapsed"
+                                                            AutomationProperties.AutomationId="LatexAiStopBtn" />
+                                                    <Button Grid.Column="6" x:Name="LatexAiUndoBtn" Content="Undo AI" Tag="LatexAiInlineUndo" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,0" Height="30" Visibility="Collapsed"
+                                                            AutomationProperties.AutomationId="LatexAiUndoBtn" />
+                                                    <Button Grid.Column="7" x:Name="LatexAiCloseBtn" Tag="LatexAiInlineClose" Click="OnCommand"
+                                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,0" Height="30"
+                                                            AutomationProperties.Name="Close LaTeX AI" AutomationProperties.AutomationId="LatexAiCloseBtn">
+                                                        <FontIcon Glyph="&#xE711;" FontSize="11" />
+                                                    </Button>
+                                                </Grid>
+                                                <TextBlock x:Name="LatexAiStatusText" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="LatexAiStatusText" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Grid Grid.Row="1" ColumnSpacing="8" Padding="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition x:Name="LatexOutlineCol" Width="0" />
                                                 <ColumnDefinition x:Name="LatexEditorColumn" Width="*" />
@@ -4563,7 +4873,7 @@
                                                             AutomationProperties.AutomationId="LatexPreviewPanel" />
                                             </ScrollViewer>
                                         </Grid>
-                                        <Border Grid.Row="1" x:Name="LatexDiagnosticsBorder" Visibility="Collapsed" Margin="8,0,8,4"
+                                        <Border Grid.Row="2" x:Name="LatexDiagnosticsBorder" Visibility="Collapsed" Margin="8,0,8,4"
                                                 CornerRadius="6" Padding="6"
                                                 Background="{ThemeResource MakawCodeSurfaceBrush}"
                                                 BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
@@ -5725,6 +6035,8 @@
                                                         AutomationProperties.AutomationId="MusicSelQueueBtn" />
                                                 <Button x:Name="MusicSelPlaylistBtn" Content="+ Playlist" Tag="MusicAddToPlaylist" Click="OnCommand" Padding="8,3" FontSize="11.5"
                                                         AutomationProperties.AutomationId="MusicSelPlaylistBtn" />
+                                                <Button x:Name="MusicSelRemovePlaylistBtn" Content="- Playlist" Tag="MusicRemoveFromPlaylist" Click="OnCommand" Padding="8,3" FontSize="11.5"
+                                                        Visibility="Collapsed" AutomationProperties.AutomationId="MusicSelRemovePlaylistBtn" />
                                                 <Button x:Name="MusicSelRevealBtn" Content="Reveal" Tag="MusicRevealSelected" Click="OnCommand" Padding="8,3" FontSize="11.5"
                                                         AutomationProperties.AutomationId="MusicSelRevealBtn" />
                                                 <Button x:Name="MusicSelRenameBtn" Content="Rename" Tag="MusicRenameSelected" Click="OnCommand" Padding="8,3" FontSize="11.5"
@@ -5767,16 +6079,35 @@
                                                     <Grid Padding="4,6" ColumnSpacing="10" ToolTipService.ToolTip="{Binding FileName}">
                                                         <Grid.ContextFlyout>
                                                             <MenuFlyout>
-                                                                <MenuFlyoutItem Text="Play Now" Tag="MusicPlaySelected" Click="OnTrackMenuAction" />
-                                                                <MenuFlyoutItem Text="Play Next" Tag="MusicCtxPlayNext" Click="OnTrackMenuAction" />
-                                                                <MenuFlyoutItem Text="Add to Up Next Queue" Tag="MusicCtxEnqueue" Click="OnTrackMenuAction" />
+                                                                <MenuFlyoutItem Text="Play Now" Tag="MusicPlaySelected" Click="OnTrackMenuAction">
+                                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
+                                                                <MenuFlyoutItem Text="Play Next" Tag="MusicCtxPlayNext" Click="OnTrackMenuAction">
+                                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE893;" /></MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
+                                                                <MenuFlyoutItem Text="Add to Up Next Queue" Tag="MusicCtxEnqueue" Click="OnTrackMenuAction">
+                                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE90B;" /></MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
                                                                 <MenuFlyoutSeparator />
-                                                                <MenuFlyoutItem Text="Edit Tags…" Tag="MusicCtxEditTags" Click="OnTrackMenuAction" />
-                                                                <MenuFlyoutItem Text="Add to Playlist…" Tag="MusicCtxAddPlaylist" Click="OnTrackMenuAction" />
-                                                                <MenuFlyoutItem Text="Rename…" Tag="MusicCtxRename" Click="OnTrackMenuAction" KeyboardAcceleratorTextOverride="F2" />
-                                                                <MenuFlyoutItem Text="Show in Explorer" Tag="MusicCtxReveal" Click="OnTrackMenuAction" />
+                                                                <MenuFlyoutItem Text="Edit Tags…" Tag="MusicCtxEditTags" Click="OnTrackMenuAction">
+                                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE70F;" /></MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
+                                                                <MenuFlyoutItem Text="Add / Manage Playlists…" Tag="MusicCtxAddPlaylist" Click="OnTrackMenuAction">
+                                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
+                                                                <MenuFlyoutItem Text="Remove from Active Playlist" Tag="MusicCtxRemoveFromPlaylist" Click="OnTrackMenuAction">
+                                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE738;" /></MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
+                                                                <MenuFlyoutItem Text="Rename…" Tag="MusicCtxRename" Click="OnTrackMenuAction" KeyboardAcceleratorTextOverride="F2">
+                                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
+                                                                <MenuFlyoutItem Text="Show in Explorer" Tag="MusicCtxReveal" Click="OnTrackMenuAction">
+                                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
                                                                 <MenuFlyoutSeparator />
-                                                                <MenuFlyoutItem Text="Move to Recycle Bin…" Tag="MusicCtxDelete" Click="OnTrackMenuAction" KeyboardAcceleratorTextOverride="Del" />
+                                                                <MenuFlyoutItem Text="Move to Recycle Bin…" Tag="MusicCtxDelete" Click="OnTrackMenuAction" KeyboardAcceleratorTextOverride="Del">
+                                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
                                                             </MenuFlyout>
                                                         </Grid.ContextFlyout>
                                                         <Grid.ColumnDefinitions>
@@ -6343,6 +6674,9 @@
                                             <MenuFlyout>
                                                 <MenuFlyoutItem Text="Play Selected" Tag="EchoDlPlaySelected" Click="OnCommand">
                                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutItem Text="Add to Playlist…" Tag="EchoDlAddToPlaylist" Click="OnCommand">
+                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <MenuFlyoutSeparator />
                                                 <MenuFlyoutItem Text="Pause Selected" Tag="EchoDlPauseSelected" Click="OnCommand">
@@ -7430,6 +7764,17 @@
                                                     AutomationProperties.AutomationId="PhotoEditResetBtn" />
                                         </StackPanel>
 
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" x:Name="PhotoBatchMergeBtn" Content="Batch &amp; HDR…" Tag="PhotoBatchMerge" Click="OnCommand"
+                                                    HorizontalAlignment="Stretch" AutomationProperties.AutomationId="PhotoBatchMergeBtn" />
+                                            <Button Grid.Column="1" x:Name="PhotoAskAiBtn" Content="Ask AI" Tag="PhotoAskAi" Click="OnCommand"
+                                                    AutomationProperties.AutomationId="PhotoAskAiBtn" />
+                                        </Grid>
+
                                         <Button x:Name="PhotoExportSaveBtn" Content="Save Lossless Copy…" Tag="PhotoExportCopy" Click="OnCommand"
                                                 Style="{StaticResource MakawPrimaryButtonStyle}" HorizontalAlignment="Stretch"
                                                 AutomationProperties.AutomationId="PhotoExportSaveBtn" />
@@ -7726,6 +8071,7 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
                                 <Grid ColumnSpacing="4" MinHeight="28">
@@ -7747,6 +8093,15 @@
                                                 Background="Transparent" BorderThickness="0" Padding="5,3" Height="26"
                                                 ToolTipService.ToolTip="Save active file (Ctrl+S)" AutomationProperties.Name="Save" AutomationProperties.AutomationId="StudioSave">
                                             <FontIcon Glyph="&#xE74E;" FontSize="12" />
+                                        </Button>
+                                        <Button x:Name="StudioAiTransformButton" Tag="StudioAiInlineOpen" Click="OnCommand"
+                                                Background="Transparent" BorderThickness="0" Padding="6,3" Height="26"
+                                                ToolTipService.ToolTip="In-place AI Code Assistant (refactor, generate tests, scripts, Git help)"
+                                                AutomationProperties.Name="AI Code Assistant" AutomationProperties.AutomationId="StudioAiTransformButton">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <FontIcon Glyph="&#xE99A;" FontSize="12" Foreground="#60A5FA" />
+                                                <TextBlock Text="AI" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            </StackPanel>
                                         </Button>
                                         <ToggleButton x:Name="StudioSplitEditorButton" Tag="StudioSplitToggle" Click="OnCommand"
                                                       Visibility="Collapsed" Padding="5,3" Height="26"
@@ -7803,10 +8158,61 @@
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
-                                <TextBlock Grid.Row="2" x:Name="StudioFile" Text="Editor" FontSize="11" Margin="4,0,0,0"
+                                <!-- In-Place Anvil AI Coding & Script Assistant -->
+                                <Border Grid.Row="2" x:Name="StudioAiInlineBar" Visibility="Collapsed" Padding="10,7" CornerRadius="8"
+                                        Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1"
+                                        AutomationProperties.Name="Anvil AI bar" AutomationProperties.AutomationId="StudioAiInlineBar">
+                                    <StackPanel Spacing="4">
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="178" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Grid.Column="0" Glyph="&#xE99A;" FontSize="13" Foreground="#60A5FA" VerticalAlignment="Center" Margin="2,0" />
+                                            <ComboBox Grid.Column="1" x:Name="StudioAiModeCombo" SelectedIndex="0" Height="30" MinHeight="30" FontSize="12"
+                                                      AutomationProperties.Name="Anvil AI mode" AutomationProperties.AutomationId="StudioAiModeCombo">
+                                                <ComboBoxItem Content="Refactor / Fix File" />
+                                                <ComboBoxItem Content="Generate Unit Tests" />
+                                                <ComboBoxItem Content="Write / Generate Script" />
+                                                <ComboBoxItem Content="Explain / Git Help" />
+                                            </ComboBox>
+                                            <TextBox Grid.Column="2" x:Name="StudioAiPromptBox" MinHeight="30" MaxHeight="72" AcceptsReturn="True" TextWrapping="Wrap"
+                                                     PlaceholderText="Describe code fix, unit tests, script, or paste file path (.pdf/.py/.sh) e.g. D:\...\Assignment.pdf (Ctrl+Enter)"
+                                                     KeyDown="OnStudioAiPromptKeyDown"
+                                                     AutomationProperties.Name="Anvil AI prompt" AutomationProperties.AutomationId="StudioAiPromptBox" />
+                                            <Button Grid.Column="3" x:Name="StudioAiFileBtn" Content="File…" Tag="StudioAiInlineAttachFile" Click="OnCommand"
+                                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="9,0" Height="30"
+                                                    AutomationProperties.Name="Attach assignment or spec file" AutomationProperties.AutomationId="StudioAiFileBtn" />
+                                            <Button Grid.Column="4" x:Name="StudioAiRunBtn" Content="Run AI" Tag="StudioAiInlineRun" Click="OnCommand"
+                                                    Style="{StaticResource MakawPrimaryButtonStyle}" Padding="12,0" Height="30"
+                                                    AutomationProperties.AutomationId="StudioAiRunBtn" />
+                                            <Button Grid.Column="5" x:Name="StudioAiStopBtn" Content="Stop" Tag="StudioAiInlineStop" Click="OnCommand"
+                                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,0" Height="30" Visibility="Collapsed"
+                                                    AutomationProperties.AutomationId="StudioAiStopBtn" />
+                                            <Button Grid.Column="6" x:Name="StudioAiUndoBtn" Content="Undo AI" Tag="StudioAiInlineUndo" Click="OnCommand"
+                                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,0" Height="30" Visibility="Collapsed"
+                                                    AutomationProperties.AutomationId="StudioAiUndoBtn" />
+                                            <Button Grid.Column="7" x:Name="StudioAiCloseBtn" Tag="StudioAiInlineClose" Click="OnCommand"
+                                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,0" Height="30"
+                                                    AutomationProperties.Name="Close Anvil AI" AutomationProperties.AutomationId="StudioAiCloseBtn">
+                                                <FontIcon Glyph="&#xE711;" FontSize="11" />
+                                            </Button>
+                                        </Grid>
+                                        <TextBlock x:Name="StudioAiStatusText" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="StudioAiStatusText" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Grid.Row="3" x:Name="StudioFile" Text="Editor" FontSize="11" Margin="4,0,0,0"
                                            TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="StudioFile" />
-                                <Border Grid.Row="3" Background="{ThemeResource MakawCodeSurfaceBrush}"
+                                <Border Grid.Row="4" Background="{ThemeResource MakawCodeSurfaceBrush}"
                                         BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1" CornerRadius="6">
                                     <Grid>
                                         <TextBlock x:Name="StudioEditorEmpty" Text="Open a UTF-8 text file from Project Explorer to edit it here."
@@ -8096,6 +8502,11 @@
                                         <Button x:Name="TerminalRunFileButton" Tag="TerminalRunFile" Click="OnCommand" Padding="5,2" Height="24" Background="Transparent" BorderThickness="0"
                                                 ToolTipService.ToolTip="Run active script in Terminal (F5)" AutomationProperties.Name="Run File" AutomationProperties.AutomationId="TerminalRunFileButton">
                                             <FontIcon Glyph="&#xE768;" FontSize="11.5" />
+                                        </Button>
+                                        <Button x:Name="TerminalAskAiButton" Tag="TerminalAskAi" Click="OnCommand" Padding="5,2" Height="24" Background="Transparent" BorderThickness="0"
+                                                ToolTipService.ToolTip="Send recent terminal output to Makaw AI for diagnosis or next steps"
+                                                AutomationProperties.Name="Ask AI" AutomationProperties.AutomationId="TerminalAskAiButton">
+                                            <FontIcon Glyph="&#xE99A;" FontSize="11.5" Foreground="#60A5FA" />
                                         </Button>
                                         <Button x:Name="TerminalEcosystemButton" Tag="StudioEcosystem" Click="OnCommand" Padding="5,2" Height="24" Background="Transparent" BorderThickness="0"
                                                 ToolTipService.ToolTip="Toolchain, Runbooks, AI CLI Vault &amp; Doctor, Models, SSH Hosts, Sessions"
@@ -8406,145 +8817,488 @@
             </Grid>
         </Border>
 
-        <!-- Makaw AI standalone chat tool (Gemini-style; overlays tool pages, reuses each tool's insert paths) -->
+        <!-- Makaw AI standalone chat workspace (Full-width desktop Gemini-style with named chats, rich WebView2 rendering, multi-format export & attachments) -->
         <Grid Grid.Row="1" Grid.RowSpan="2" x:Name="AiToolPanel" Visibility="Collapsed" Canvas.ZIndex="30"
-              Background="{ThemeResource MakawCanvasBrush}" Padding="18,12"
+              Background="{ThemeResource MakawCanvasBrush}" Padding="12,10"
+              AllowDrop="True" DragOver="OnAiToolDragOver" Drop="OnAiToolDrop"
               AutomationProperties.Name="Makaw AI chat" AutomationProperties.AutomationId="AiToolPanel">
-            <Grid RowSpacing="10">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="Makaw AI" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
-                    <ComboBox x:Name="AiProviderCombo" Grid.Column="1" MinWidth="220" Height="32" MinHeight="32" FontSize="12"
-                              SelectionChanged="OnAiProviderChanged"
-                              ToolTipService.ToolTip="AI provider / agent endpoint"
-                              AutomationProperties.Name="AI provider" AutomationProperties.AutomationId="AiProviderCombo" />
-                    <ComboBox x:Name="AiModelCombo" Grid.Column="2" MinWidth="180" Height="32" MinHeight="32" FontSize="12" IsEditable="True"
-                              PlaceholderText="Model…"
-                              ToolTipService.ToolTip="Model (type or pick after Refresh models)"
-                              AutomationProperties.Name="AI model" AutomationProperties.AutomationId="AiModelCombo" />
-                    <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Button x:Name="AiModelsRefreshBtn" Content="Models" Tag="AiToolRefreshModels" Click="OnCommand"
-                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,5" FontSize="12"
-                                ToolTipService.ToolTip="List models from the active provider"
-                                AutomationProperties.AutomationId="AiModelsRefreshBtn" />
-                        <Button x:Name="AiProvidersBtn" Content="Providers…" Tag="AiToolProviders" Click="OnCommand"
-                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,5" FontSize="12"
-                                ToolTipService.ToolTip="Insert, configure and switch free/local/API-key providers and agents"
-                                AutomationProperties.AutomationId="AiProvidersBtn" />
-                        <Button x:Name="AiToolExportMdBtn" Content="Export .md" Tag="AiToolExportMd" Click="OnCommand"
-                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,5" FontSize="12"
-                                AutomationProperties.AutomationId="AiToolExportMdBtn" />
-                        <Button x:Name="AiToolClearBtn" Content="Clear" Tag="AiToolClear" Click="OnCommand"
-                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,5" FontSize="12"
-                                AutomationProperties.AutomationId="AiToolClearBtn" />
-                        <Button x:Name="AiToolCloseBtn" Tag="AiToolClose" Click="OnCommand"
-                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,5" FontSize="12"
-                                ToolTipService.ToolTip="Close AI chat (Ctrl+Alt+A)"
-                                AutomationProperties.Name="Close AI chat" AutomationProperties.AutomationId="AiToolCloseBtn">
-                            <FontIcon Glyph="&#xE711;" FontSize="11" />
-                        </Button>
-                    </StackPanel>
-                </Grid>
-                <Grid Grid.Row="1" ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="AiToolContextLabel" Text="General chat" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="AiToolContextLabel" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                        <Button x:Name="AiInsertDocsBtn" Tag="AiInsertDocs" Click="OnCommand"
-                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,4" FontSize="11.5"
-                                ToolTipService.ToolTip="Insert the last AI reply at the cursor in Docs Pro (formatted, editable)"
-                                AutomationProperties.Name="Into Document" AutomationProperties.AutomationId="AiInsertDocsBtn">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <FontIcon Glyph="&#xE8A5;" FontSize="12" />
-                                <TextBlock Text="Into Document" />
-                            </StackPanel>
-                        </Button>
-                        <Button x:Name="AiInsertSheetsBtn" Tag="AiInsertSheets" Click="OnCommand"
-                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,4" FontSize="11.5"
-                                ToolTipService.ToolTip="Write the reply table/text into cells from the selected cell"
-                                AutomationProperties.Name="Into Sheet" AutomationProperties.AutomationId="AiInsertSheetsBtn">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <FontIcon Glyph="&#xE9F9;" FontSize="12" />
-                                <TextBlock Text="Into Sheet" />
-                            </StackPanel>
-                        </Button>
-                        <Button x:Name="AiInsertSlidesBtn" Tag="AiInsertSlides" Click="OnCommand"
-                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,4" FontSize="11.5"
-                                ToolTipService.ToolTip="Fill the current slide title/body from the reply"
-                                AutomationProperties.Name="Into Slides" AutomationProperties.AutomationId="AiInsertSlidesBtn">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <FontIcon Glyph="&#xE8A1;" FontSize="12" />
-                                <TextBlock Text="Into Slides" />
-                            </StackPanel>
-                        </Button>
-                        <Button x:Name="AiInsertTextBtn" Tag="AiInsertText" Click="OnCommand"
-                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="10,4" FontSize="11.5"
-                                ToolTipService.ToolTip="Insert the reply into the Jot note or TeX source at the cursor"
-                                AutomationProperties.Name="Into Jot / TeX" AutomationProperties.AutomationId="AiInsertTextBtn">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <FontIcon Glyph="&#xE70B;" FontSize="12" />
-                                <TextBlock Text="Into Jot / TeX" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </Grid>
-                <ListView Grid.Row="2" x:Name="AiToolList" SelectionMode="None"
-                          AutomationProperties.Name="AI conversation" AutomationProperties.AutomationId="AiToolList">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemTemplate>
-                        <DataTemplate>
-                            <Border Padding="12,9" Margin="0,4" CornerRadius="10"
-                                    Background="{ThemeResource MakawCardBrush}"
-                                    BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1" MaxWidth="860" HorizontalAlignment="Stretch">
-                                <StackPanel Spacing="4">
-                                    <Grid>
-                                        <TextBlock Text="{Binding Role}" FontSize="11.5" FontWeight="SemiBold"
-                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                        <TextBlock Text="{Binding Timestamp}" HorizontalAlignment="Right" FontSize="11"
-                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="AiChatsSidebarCol" Width="252" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Named Chats Sidebar -->
+                <Border Grid.Column="0" x:Name="AiChatsSidebar" Padding="10" CornerRadius="10"
+                        Background="{ThemeResource MakawCardBrush}"
+                        BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1"
+                        AutomationProperties.Name="Named chats sidebar" AutomationProperties.AutomationId="AiChatsSidebar">
+                    <Grid RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid>
+                            <TextBlock Text="Chats" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            <Button x:Name="AiNewChatBtn" Tag="AiToolNewChat" Click="OnCommand" HorizontalAlignment="Right"
+                                    Style="{StaticResource MakawPrimaryButtonStyle}" Padding="10,4" FontSize="12"
+                                    ToolTipService.ToolTip="Start a new named chat"
+                                    AutomationProperties.Name="New Chat" AutomationProperties.AutomationId="AiNewChatBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <FontIcon Glyph="&#xE710;" FontSize="11" />
+                                    <TextBlock Text="New Chat" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <TextBox Grid.Row="1" x:Name="AiChatSearchBox" PlaceholderText="Search chats…" FontSize="12"
+                                 TextChanged="OnAiChatSearchChanged"
+                                 AutomationProperties.Name="Search chats" AutomationProperties.AutomationId="AiChatSearchBox" />
+                        <ListView Grid.Row="2" x:Name="AiChatsList" SelectionMode="Single"
+                                  SelectionChanged="OnAiChatSelectionChanged"
+                                  AutomationProperties.Name="Saved chats" AutomationProperties.AutomationId="AiChatsList">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="6,5" />
+                                    <Setter Property="MinHeight" Value="42" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Grid.Column="0" Glyph="&#xE718;" FontSize="11" VerticalAlignment="Center"
+                                                  Visibility="{Binding PinVisibility}"
+                                                  Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <StackPanel Grid.Column="1" Spacing="1">
+                                            <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding MetaText}" FontSize="10.5"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
                                     </Grid>
-                                    <TextBlock Text="{Binding Body}" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="13" />
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                </Border>
+
+                <!-- Right Full-Width Conversation Workspace -->
+                <Grid Grid.Column="1" RowSpacing="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Row 0: Chat Identity, Mode/Model/Provider & Classified Export -->
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <Button x:Name="AiSidebarToggleBtn" Tag="AiToolToggleSidebar" Click="OnCommand"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,5"
+                                    ToolTipService.ToolTip="Show or hide Chats sidebar"
+                                    AutomationProperties.Name="Toggle chats sidebar" AutomationProperties.AutomationId="AiSidebarToggleBtn">
+                                <FontIcon Glyph="&#xE700;" FontSize="12" />
+                            </Button>
+                            <TextBlock Text="Makaw AI" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock x:Name="AiActiveChatTitle" Text="New Chat" FontSize="12" VerticalAlignment="Center"
+                                       MaxWidth="96" TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       AutomationProperties.AutomationId="AiActiveChatTitle" />
+                            <Border CornerRadius="7" Padding="2" Background="{ThemeResource MakawCardBrush}"
+                                    BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                    <Button x:Name="AiRenameChatBtn" Tag="AiToolRenameChat" Click="OnCommand"
+                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="6,4" BorderThickness="0" Background="Transparent"
+                                            ToolTipService.ToolTip="Rename current chat"
+                                            AutomationProperties.Name="Rename chat" AutomationProperties.AutomationId="AiRenameChatBtn">
+                                        <FontIcon Glyph="&#xE8AC;" FontSize="11" />
+                                    </Button>
+                                    <Button x:Name="AiPinChatBtn" Tag="AiToolPinChat" Click="OnCommand"
+                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="6,4" BorderThickness="0" Background="Transparent"
+                                            ToolTipService.ToolTip="Pin or unpin current chat"
+                                            AutomationProperties.Name="Pin chat" AutomationProperties.AutomationId="AiPinChatBtn">
+                                        <FontIcon Glyph="&#xE718;" FontSize="11" />
+                                    </Button>
+                                    <Button x:Name="AiDeleteChatBtn" Tag="AiToolDeleteChat" Click="OnCommand"
+                                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="6,4" BorderThickness="0" Background="Transparent"
+                                            ToolTipService.ToolTip="Delete current chat"
+                                            AutomationProperties.Name="Delete chat" AutomationProperties.AutomationId="AiDeleteChatBtn">
+                                        <FontIcon Glyph="&#xE74D;" FontSize="11" />
+                                    </Button>
                                 </StackPanel>
                             </Border>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-                <Grid Grid.Row="3" ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBox x:Name="AiToolInput" PlaceholderText="Ask Makaw AI… (Enter sends · Shift+Enter for a new line)"
-                             AcceptsReturn="True" Height="64" TextWrapping="Wrap" TextChanged="OnAiToolInputChanged" KeyDown="OnAiToolInputKeyDown"
-                             AutomationProperties.Name="Ask Makaw AI" AutomationProperties.AutomationId="AiToolInput" />
-                    <Button Grid.Column="1" x:Name="AiToolSendBtn" Content="Send" Tag="AiToolSend" Click="OnCommand"
-                            Style="{StaticResource MakawPrimaryButtonStyle}" Padding="14,0" Height="32" VerticalAlignment="Center"
-                            AutomationProperties.AutomationId="AiToolSendBtn" />
-                    <Button Grid.Column="2" x:Name="AiToolStopBtn" Content="Stop" Tag="AiToolStop" Click="OnCommand"
-                            Style="{StaticResource MakawSecondaryButtonStyle}" Padding="12,0" Height="32" VerticalAlignment="Center"
-                            Visibility="Collapsed"
-                            AutomationProperties.AutomationId="AiToolStopBtn" />
+                        </StackPanel>
+
+                        <Border Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" MaxWidth="540"
+                                CornerRadius="8" Padding="4,2" Background="{ThemeResource MakawCardBrush}"
+                                BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                            <Grid ColumnSpacing="4" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox Grid.Column="0" x:Name="AiModeCombo" Width="104" Height="32" MinHeight="32" Padding="8,4,8,4" FontSize="11.5"
+                                          SelectedIndex="0" SelectionChanged="OnAiModeChanged"
+                                          ToolTipService.ToolTip="Assistant specialization mode (shapes structure and tone)"
+                                          AutomationProperties.Name="AI specialization mode" AutomationProperties.AutomationId="AiModeCombo">
+                                    <ComboBoxItem Content="Auto Mode" Tag="Auto" />
+                                    <ComboBoxItem Content="Academic" Tag="Academic" />
+                                    <ComboBoxItem Content="Code" Tag="Code" />
+                                    <ComboBoxItem Content="Data / Sheets" Tag="Data" />
+                                    <ComboBoxItem Content="Slides" Tag="Slides" />
+                                    <ComboBoxItem Content="Math / TeX" Tag="MathLatex" />
+                                    <ComboBoxItem Content="Vision" Tag="Vision" />
+                                </ComboBox>
+                                <ComboBox Grid.Column="1" x:Name="AiProviderCombo" HorizontalAlignment="Stretch" MinWidth="96" Height="32" MinHeight="32" Padding="8,4,8,4" FontSize="11.5"
+                                          SelectionChanged="OnAiProviderChanged"
+                                          ToolTipService.ToolTip="AI provider / agent endpoint"
+                                          AutomationProperties.Name="AI provider" AutomationProperties.AutomationId="AiProviderCombo" />
+                                <ComboBox Grid.Column="2" x:Name="AiModelCombo" HorizontalAlignment="Stretch" MinWidth="92" Height="32" MinHeight="32" Padding="8,4,8,4" FontSize="11.5" IsEditable="True"
+                                          PlaceholderText="Model…"
+                                          ToolTipService.ToolTip="Model (type or pick after Models)"
+                                          AutomationProperties.Name="AI model" AutomationProperties.AutomationId="AiModelCombo" />
+                                <ToggleButton Grid.Column="3" x:Name="AiAutoSwitchBtn" Content="Auto" IsChecked="True" Tag="AiToolAutoSwitch" Click="OnCommand"
+                                              Style="{StaticResource MakawTitleSegmentStyle}" Padding="7,4" Height="32" FontSize="11.5"
+                                              ToolTipService.ToolTip="Automatically switch to another available free model or provider on rate limit, quota, or connection errors"
+                                              AutomationProperties.Name="Auto-switch models" AutomationProperties.AutomationId="AiAutoSwitchBtn" />
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <Button x:Name="AiModelsRefreshBtn" Tag="AiToolRefreshModels" Click="OnCommand"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,4" Height="32" FontSize="11.5"
+                                    ToolTipService.ToolTip="List models from the active provider"
+                                    AutomationProperties.Name="Models" AutomationProperties.AutomationId="AiModelsRefreshBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="11" />
+                                    <TextBlock Text="Models" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiProvidersBtn" Content="Providers…" Tag="AiToolProviders" Click="OnCommand"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,4" Height="32" FontSize="11.5"
+                                    ToolTipService.ToolTip="Insert, configure and switch free/local/API-key providers and agents"
+                                    AutomationProperties.AutomationId="AiProvidersBtn" />
+                            <Button x:Name="AiToolExportMenuBtn" Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="32" FontSize="11.5"
+                                    ToolTipService.ToolTip="Classified multi-format export for last AI reply or full chat"
+                                    AutomationProperties.Name="Export reply" AutomationProperties.AutomationId="AiToolExportMenuBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xEDE1;" FontSize="11" />
+                                    <TextBlock Text="Export" />
+                                    <FontIcon Glyph="&#xE70D;" FontSize="10" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="— Documents &amp; Academic —" IsEnabled="False" />
+                                        <MenuFlyoutItem Text="Word Document (.docx)…" Tag="AiToolExportDocx" Click="OnCommand" />
+                                        <MenuFlyoutItem Text="PDF Document (.pdf)…" Tag="AiToolExportPdf" Click="OnCommand" />
+                                        <MenuFlyoutItem Text="Web Page (.html)…" Tag="AiToolExportHtml" Click="OnCommand" />
+                                        <MenuFlyoutItem Text="LaTeX Paper (.tex)…" Tag="AiToolExportTex" Click="OnCommand" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="— Data &amp; Decks —" IsEnabled="False" />
+                                        <MenuFlyoutItem Text="Excel Workbook (.xlsx)…" Tag="AiToolExportXlsx" Click="OnCommand" />
+                                        <MenuFlyoutItem Text="PowerPoint Deck (.pptx)…" Tag="AiToolExportPptx" Click="OnCommand" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="— Code &amp; Visuals —" IsEnabled="False" />
+                                        <MenuFlyoutItem Text="Detected Code File…" Tag="AiToolExportCode" Click="OnCommand" />
+                                        <MenuFlyoutItem Text="SVG Diagram (.svg)…" Tag="AiToolExportSvg" Click="OnCommand" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="— Full Thread &amp; Bundles —" IsEnabled="False" />
+                                        <MenuFlyoutItem x:Name="AiToolExportBundleBtn" Text="Export All Formats Bundle (DOCX/PDF/HTML/XLSX/PPTX/TeX/MD)" Tag="AiToolExportBundle" Click="OnCommand"
+                                                        AutomationProperties.AutomationId="AiToolExportBundleBtn" />
+                                        <MenuFlyoutItem x:Name="AiToolExportMdBtn" Text="Save Full Chat Markdown (.md)" Tag="AiToolExportMd" Click="OnCommand"
+                                                        AutomationProperties.AutomationId="AiToolExportMdBtn" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Button x:Name="AiToolClearBtn" Content="Clear" Tag="AiToolClear" Click="OnCommand"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,4" Height="32" FontSize="11.5"
+                                    AutomationProperties.AutomationId="AiToolClearBtn" />
+                            <Button x:Name="AiToolCloseBtn" Tag="AiToolClose" Click="OnCommand"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="7,5" Height="32" FontSize="11.5"
+                                    ToolTipService.ToolTip="Close AI chat (Ctrl+Alt+A)"
+                                    AutomationProperties.Name="Close AI chat" AutomationProperties.AutomationId="AiToolCloseBtn">
+                                <FontIcon Glyph="&#xE711;" FontSize="11" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Row 1: Detected Relevance Pill, Context Label & Context-Aware Workspace Handoffs -->
+                    <Grid Grid.Row="1" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" x:Name="AiDetectedKindBadge" Padding="8,3" CornerRadius="6" VerticalAlignment="Center"
+                                Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1"
+                                AutomationProperties.AutomationId="AiDetectedKindBadge">
+                            <TextBlock x:Name="AiDetectedKindText" Text="Ready · Smart Assistant" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                        </Border>
+                        <TextBlock Grid.Column="1" x:Name="AiToolContextLabel" Text="General chat" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="AiToolContextLabel" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                            <Button x:Name="AiOpenInDocsBtn" Tag="AiToolOpenInDocs" Click="OnCommand" Visibility="Collapsed"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Open the last AI reply directly on the Docs Pro editable canvas"
+                                    AutomationProperties.Name="Open in Docs Pro" AutomationProperties.AutomationId="AiOpenInDocsBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE8A7;" FontSize="11" />
+                                    <TextBlock Text="Open in Docs Pro" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiOpenInSheetsBtn" Tag="AiToolOpenInSheets" Click="OnCommand" Visibility="Collapsed"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Open the AI table or financial model as a live editable workbook in Makaw Sheets"
+                                    AutomationProperties.Name="Open in Sheets" AutomationProperties.AutomationId="AiOpenInSheetsBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE9F9;" FontSize="11" />
+                                    <TextBlock Text="Open in Sheets" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiOpenInSlidesBtn" Tag="AiToolOpenInSlides" Click="OnCommand" Visibility="Collapsed"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Open the AI presentation outline as a full slide deck in Makaw Slides"
+                                    AutomationProperties.Name="Open in Slides" AutomationProperties.AutomationId="AiOpenInSlidesBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE8A1;" FontSize="11" />
+                                    <TextBlock Text="Open in Slides" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiOpenInLatexBtn" Tag="AiToolOpenInLatex" Click="OnCommand" Visibility="Collapsed"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Open the AI paper or proofs in Makaw LaTeX Workbench"
+                                    AutomationProperties.Name="Open in TeX" AutomationProperties.AutomationId="AiOpenInLatexBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE76E;" FontSize="11" />
+                                    <TextBlock Text="Open in TeX" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiOpenInAnvilBtn" Tag="AiToolOpenInAnvil" Click="OnCommand" Visibility="Collapsed"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Open primary code block from last AI reply in Anvil IDE"
+                                    AutomationProperties.Name="Open in Anvil" AutomationProperties.AutomationId="AiOpenInAnvilBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE943;" FontSize="11" />
+                                    <TextBlock Text="Open in Anvil" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiInsertDocsBtn" Tag="AiInsertDocs" Click="OnCommand" Visibility="Collapsed"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Insert the last AI reply at the cursor in Docs Pro (formatted, editable)"
+                                    AutomationProperties.Name="Into Document" AutomationProperties.AutomationId="AiInsertDocsBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE8A5;" FontSize="11" />
+                                    <TextBlock Text="+ Doc" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiInsertSheetsBtn" Tag="AiInsertSheets" Click="OnCommand" Visibility="Collapsed"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Write the reply table/text into cells from the selected cell"
+                                    AutomationProperties.Name="Into Sheet" AutomationProperties.AutomationId="AiInsertSheetsBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE9F9;" FontSize="11" />
+                                    <TextBlock Text="+ Sheet" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiInsertSlidesBtn" Tag="AiInsertSlides" Click="OnCommand" Visibility="Collapsed"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Fill the active slide or build deck from the reply"
+                                    AutomationProperties.Name="Into Slides" AutomationProperties.AutomationId="AiInsertSlidesBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE8A1;" FontSize="11" />
+                                    <TextBlock Text="+ Slides" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiInsertTextBtn" Tag="AiInsertText" Click="OnCommand" Visibility="Collapsed"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Insert the reply into the Jot note or TeX source at the cursor"
+                                    AutomationProperties.Name="Into Jot / TeX" AutomationProperties.AutomationId="AiInsertTextBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE70B;" FontSize="11" />
+                                    <TextBlock Text="+ Jot/TeX" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AiSendToMenuBtn" Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" Height="28" FontSize="11.5"
+                                    ToolTipService.ToolTip="Send or insert the active reply into any Makaw workspace"
+                                    AutomationProperties.Name="Send to workspace" AutomationProperties.AutomationId="AiSendToMenuBtn">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE724;" FontSize="11" />
+                                    <TextBlock Text="Send to" />
+                                    <FontIcon Glyph="&#xE70D;" FontSize="10" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="— Open as New Canvas —" IsEnabled="False" />
+                                        <MenuFlyoutItem x:Name="AiSendOpenDocsItem" Text="Docs Pro Manuscript…" Tag="AiToolOpenInDocs" Click="OnCommand" />
+                                        <MenuFlyoutItem x:Name="AiSendOpenSheetsItem" Text="Makaw Sheets Workbook…" Tag="AiToolOpenInSheets" Click="OnCommand" />
+                                        <MenuFlyoutItem x:Name="AiSendOpenSlidesItem" Text="Makaw Slides Deck…" Tag="AiToolOpenInSlides" Click="OnCommand" />
+                                        <MenuFlyoutItem x:Name="AiSendOpenLatexItem" Text="LaTeX Workbench (.tex)…" Tag="AiToolOpenInLatex" Click="OnCommand" />
+                                        <MenuFlyoutItem x:Name="AiSendOpenAnvilItem" Text="Anvil Code Editor…" Tag="AiToolOpenInAnvil" Click="OnCommand" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="— Insert into Open Studio —" IsEnabled="False" />
+                                        <MenuFlyoutItem x:Name="AiSendInsertDocsItem" Text="Insert into Docs Pro" Tag="AiInsertDocs" Click="OnCommand" />
+                                        <MenuFlyoutItem x:Name="AiSendInsertSheetsItem" Text="Insert into Active Sheet" Tag="AiInsertSheets" Click="OnCommand" />
+                                        <MenuFlyoutItem x:Name="AiSendInsertSlidesItem" Text="Insert into Active Slide" Tag="AiInsertSlides" Click="OnCommand" />
+                                        <MenuFlyoutItem x:Name="AiSendInsertTextItem" Text="Insert into Jot / TeX" Tag="AiInsertText" Click="OnCommand" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Row 2: Full-Width Conversation Canvas (WebView2 rich renderer over full-width UIA-live ListView) -->
+                    <Grid Grid.Row="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="10"
+                          BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1">
+                        <ListView x:Name="AiToolList" SelectionMode="None" Canvas.ZIndex="0"
+                                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                  AutomationProperties.Name="AI conversation" AutomationProperties.AutomationId="AiToolList">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Padding="14,10" Margin="12,4" CornerRadius="10"
+                                            Background="{ThemeResource MakawCardBrush}"
+                                            BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch">
+                                        <StackPanel Spacing="4">
+                                            <Grid>
+                                                <TextBlock Text="{Binding Role}" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                <TextBlock Text="{Binding Timestamp}" HorizontalAlignment="Right" FontSize="11"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </Grid>
+                                            <TextBlock Text="{Binding Body}" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="13" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                        <WebView2 x:Name="AiToolWebView" Canvas.ZIndex="1" Visibility="Visible" Opacity="0" IsHitTestVisible="False"
+                                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                  AutomationProperties.Name="Makaw AI rich view" AutomationProperties.AutomationId="AiToolWebView" />
+                    </Grid>
+
+                    <!-- Row 3: Dynamic Content-Specific Smart Tools Bar -->
+                    <Border Grid.Row="3" x:Name="AiSmartToolsBar" Padding="8,5" CornerRadius="8"
+                            Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1"
+                            AutomationProperties.Name="Smart content tools" AutomationProperties.AutomationId="AiSmartToolsBar">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE945;" FontSize="11.5" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <TextBlock x:Name="AiSmartToolsLabel" Text="Smart Tools" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="AiSmartToolsChips" Orientation="Horizontal" Spacing="6" />
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <!-- Row 4: Pending Attachments Bar -->
+                    <Border Grid.Row="4" x:Name="AiAttachmentsPanel" Visibility="Collapsed" Padding="8,6" CornerRadius="8"
+                            Background="{ThemeResource MakawCardBrush}" BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1"
+                            AutomationProperties.Name="Pending attachments" AutomationProperties.AutomationId="AiAttachmentsPanel">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="AiAttachmentsChips" Orientation="Horizontal" Spacing="6" />
+                            </ScrollViewer>
+                            <Button Grid.Column="1" x:Name="AiClearAttachmentsBtn" Content="Clear" Tag="AiToolClearAttachments" Click="OnCommand"
+                                    Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,4" FontSize="11"
+                                    AutomationProperties.Name="Clear attachments" AutomationProperties.AutomationId="AiClearAttachmentsBtn" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Row 5: Full-Width Composer & Grouped Multi-Source Attach Dock -->
+                    <Grid Grid.Row="5" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" CornerRadius="8" Padding="3" Background="{ThemeResource MakawCardBrush}"
+                                BorderBrush="{ThemeResource MakawBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <Button x:Name="AiAttachFileBtn" Tag="AiToolAttachFile" Click="OnCommand"
+                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5" BorderThickness="0" Background="Transparent" FontSize="11.5"
+                                        ToolTipService.ToolTip="Attach document, spreadsheet, deck, PDF, or code file"
+                                        AutomationProperties.Name="Attach File" AutomationProperties.AutomationId="AiAttachFileBtn">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xE723;" FontSize="12" />
+                                        <TextBlock Text="File" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="AiAttachLinkBtn" Tag="AiToolAttachLink" Click="OnCommand"
+                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5" BorderThickness="0" Background="Transparent" FontSize="11.5"
+                                        ToolTipService.ToolTip="Fetch web page or GitHub link context"
+                                        AutomationProperties.Name="Attach Link" AutomationProperties.AutomationId="AiAttachLinkBtn">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xE71B;" FontSize="12" />
+                                        <TextBlock Text="Link" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="AiAttachRepoBtn" Tag="AiToolAttachRepo" Click="OnCommand"
+                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5" BorderThickness="0" Background="Transparent" FontSize="11.5"
+                                        ToolTipService.ToolTip="Index a local code repository folder"
+                                        AutomationProperties.Name="Attach Repo" AutomationProperties.AutomationId="AiAttachRepoBtn">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xED25;" FontSize="12" />
+                                        <TextBlock Text="Repo" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="AiAttachImageBtn" Tag="AiToolAttachImage" Click="OnCommand"
+                                        Style="{StaticResource MakawSecondaryButtonStyle}" Padding="8,5" BorderThickness="0" Background="Transparent" FontSize="11.5"
+                                        ToolTipService.ToolTip="Attach image (with OCR + multimodal vision)"
+                                        AutomationProperties.Name="Attach Image" AutomationProperties.AutomationId="AiAttachImageBtn">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xEB9F;" FontSize="12" />
+                                        <TextBlock Text="Image" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                        <TextBox Grid.Column="1" x:Name="AiToolInput" PlaceholderText="Ask Makaw AI… paste file paths or drop files/images/folders (Enter sends · Shift+Enter for new line)"
+                                 AcceptsReturn="True" MinHeight="56" MaxHeight="130" TextWrapping="Wrap"
+                                 TextChanged="OnAiToolInputChanged" KeyDown="OnAiToolInputKeyDown"
+                                 AutomationProperties.Name="Ask Makaw AI" AutomationProperties.AutomationId="AiToolInput" />
+                        <Button Grid.Column="2" x:Name="AiToolSendBtn" Content="Send" Tag="AiToolSend" Click="OnCommand"
+                                Style="{StaticResource MakawPrimaryButtonStyle}" Padding="16,0" Height="34" VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="AiToolSendBtn" />
+                        <Button Grid.Column="3" x:Name="AiToolStopBtn" Content="Stop" Tag="AiToolStop" Click="OnCommand"
+                                Style="{StaticResource MakawSecondaryButtonStyle}" Padding="12,0" Height="34" VerticalAlignment="Center"
+                                Visibility="Collapsed"
+                                AutomationProperties.AutomationId="AiToolStopBtn" />
+                    </Grid>
                 </Grid>
             </Grid>
         </Grid>

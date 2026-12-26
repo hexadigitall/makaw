@@ -5,10 +5,22 @@ using Makaw.Desktop.Domain;
 
 namespace Makaw.Desktop.Platform;
 
+internal sealed record AcademicTitleMetadata(
+    string Title,
+    string StudentName,
+    string StudentId = "",
+    string Department = "",
+    string FacultyOrProgram = "",
+    string ProgramYear = "",
+    string Institution = "",
+    string Course = "",
+    string Lecturer = "",
+    string DateText = "");
+
 /// <summary>
 /// Pure-.NET scholarly citation engine for Makaw Docs Pro: BibTeX parsing &amp; export,
-/// APA 7th / MLA 9 / Chicago / IEEE inline citations &amp; bibliography generation,
-/// footnote extraction, auto-TOC synthesis, and academic title page builder.
+/// APA 7th / MLA 9 / Chicago / IEEE / University Cover formatting, inline citations,
+/// bibliography generation, footnote extraction, and academic title page builder.
 /// </summary>
 internal static partial class CitationFormatterService
 {
@@ -124,7 +136,13 @@ internal static partial class CitationFormatterService
         return sb.ToString().TrimEnd();
     }
 
-    internal static string FormatInlineCitation(BibEntry entry, CitationStyle style, int index = 1)
+    internal static string ExtractPrimaryLastName(string author)
+    {
+        var authors = SplitAuthors(author);
+        return authors.Length > 0 ? ExtractLastName(authors[0]) : "";
+    }
+
+    internal static string FormatInlineCitation(BibEntry entry, CitationStyle style, int index = 1, string? page = null)
     {
         if (style == CitationStyle.Ieee) return $"[{Math.Max(1, index)}]";
         var authors = SplitAuthors(entry.Author);
@@ -137,12 +155,46 @@ internal static partial class CitationFormatterService
             _ => $"{lastNames[0]} et al.",
         };
         var yr = string.IsNullOrWhiteSpace(entry.Year) ? "n.d." : entry.Year;
+        var cleanPage = string.IsNullOrWhiteSpace(page) ? "" : page.Trim();
         return style switch
         {
-            CitationStyle.Mla9 => $"({authorLead})",
-            CitationStyle.Chicago => $"({authorLead} {yr})",
-            _ => $"({authorLead}, {yr})",
+            CitationStyle.Mla9 => cleanPage.Length > 0 ? $"({authorLead} {cleanPage})" : $"({authorLead})",
+            CitationStyle.Chicago => cleanPage.Length > 0 ? $"({authorLead} {yr}, {cleanPage})" : $"({authorLead} {yr})",
+            _ => cleanPage.Length > 0 ? $"({authorLead}, {yr}, p. {cleanPage})" : $"({authorLead}, {yr})",
         };
+    }
+
+    internal static string FormatChicagoFootnote(BibEntry entry, string? page = null)
+    {
+        var authors = SplitAuthors(entry.Author);
+        var noteAuthors = FormatAuthorsInitialsFirst(authors, " and ");
+        var title = string.IsNullOrWhiteSpace(entry.Title) ? entry.Key : entry.Title.TrimEnd('.');
+        var venue = entry.JournalOrPublisher.Trim();
+        var year = string.IsNullOrWhiteSpace(entry.Year) ? "n.d." : entry.Year;
+        var cleanPage = string.IsNullOrWhiteSpace(page) ? "" : page.Trim();
+        var isBook = string.Equals(entry.EntryType, "book", StringComparison.OrdinalIgnoreCase);
+
+        var sb = new StringBuilder();
+        sb.Append($"{noteAuthors}, ");
+        if (isBook)
+        {
+            sb.Append($"*{title}*");
+            if (venue.Length > 0) sb.Append($" ({venue}, {year})");
+            else sb.Append($" ({year})");
+            if (cleanPage.Length > 0) sb.Append($", {cleanPage}");
+            sb.Append('.');
+        }
+        else
+        {
+            sb.Append($"\"{title},\"");
+            if (venue.Length > 0) sb.Append($" *{venue}*");
+            if (entry.Volume.Length > 0) sb.Append($" {entry.Volume}");
+            if (entry.Issue.Length > 0) sb.Append($", no. {entry.Issue}");
+            sb.Append($" ({year})");
+            if (cleanPage.Length > 0) sb.Append($": {cleanPage}");
+            sb.Append('.');
+        }
+        return sb.ToString();
     }
 
     internal static string FormatBibliographyEntry(BibEntry entry, CitationStyle style, int index = 1)
@@ -152,14 +204,24 @@ internal static partial class CitationFormatterService
         var title = string.IsNullOrWhiteSpace(entry.Title) ? entry.Key : entry.Title.TrimEnd('.');
         var venue = entry.JournalOrPublisher.Trim();
         var doiUrl = FormatDoiOrUrl(entry.DoiOrUrl);
+        var isBook = string.Equals(entry.EntryType, "book", StringComparison.OrdinalIgnoreCase);
 
         switch (style)
         {
             case CitationStyle.Ieee:
             {
                 var ieeeAuth = FormatAuthorsInitialsFirst(authors, " and ");
-                var sb = new StringBuilder($"[{Math.Max(1, index)}] {ieeeAuth}, \"{title},\"");
-                if (venue.Length > 0) sb.Append($" *{venue}*");
+                var sb = new StringBuilder($"[{Math.Max(1, index)}] {ieeeAuth}, ");
+                if (isBook)
+                {
+                    sb.Append($"*{title}*");
+                    if (venue.Length > 0) sb.Append($", {venue}");
+                }
+                else
+                {
+                    sb.Append($"\"{title},\"");
+                    if (venue.Length > 0) sb.Append($" *{venue}*");
+                }
                 if (entry.Volume.Length > 0) sb.Append($", vol. {entry.Volume}");
                 if (entry.Issue.Length > 0) sb.Append($", no. {entry.Issue}");
                 if (entry.Pages.Length > 0) sb.Append($", pp. {entry.Pages}");
@@ -170,43 +232,67 @@ internal static partial class CitationFormatterService
             case CitationStyle.Mla9:
             {
                 var mlaAuth = FormatAuthorsFirstLastTrailing(authors, andWord: "and", invertAllAfterFirst: false);
-                var sb = new StringBuilder($"{mlaAuth}. \"{title}.\"");
-                if (venue.Length > 0) sb.Append($" *{venue}*");
-                if (entry.Volume.Length > 0) sb.Append($", vol. {entry.Volume}");
-                if (entry.Issue.Length > 0) sb.Append($", no. {entry.Issue}");
-                sb.Append($", {year}");
-                if (entry.Pages.Length > 0) sb.Append($", pp. {entry.Pages}");
-                sb.Append('.');
+                var sb = new StringBuilder($"{mlaAuth}. ");
+                if (isBook)
+                {
+                    sb.Append($"*{title}*.");
+                    if (venue.Length > 0) sb.Append($" {venue},");
+                    sb.Append($" {year}.");
+                }
+                else
+                {
+                    sb.Append($"\"{title}.\"");
+                    if (venue.Length > 0) sb.Append($" *{venue}*");
+                    if (entry.Volume.Length > 0) sb.Append($", vol. {entry.Volume}");
+                    if (entry.Issue.Length > 0) sb.Append($", no. {entry.Issue}");
+                    sb.Append($", {year}");
+                    if (entry.Pages.Length > 0) sb.Append($", pp. {entry.Pages}");
+                    sb.Append('.');
+                }
                 if (doiUrl.Length > 0) sb.Append($" {doiUrl}");
                 return sb.ToString();
             }
             case CitationStyle.Chicago:
             {
                 var chiAuth = FormatAuthorsFirstLastTrailing(authors, andWord: "and", invertAllAfterFirst: false);
-                var sb = new StringBuilder($"{chiAuth}. \"{title}.\"");
-                if (venue.Length > 0) sb.Append($" *{venue}*");
-                if (entry.Volume.Length > 0) sb.Append($" {entry.Volume}");
-                if (entry.Issue.Length > 0) sb.Append($", no. {entry.Issue}");
-                sb.Append($" ({year})");
-                if (entry.Pages.Length > 0) sb.Append($": {entry.Pages}");
-                sb.Append('.');
+                var sb = new StringBuilder($"{chiAuth}. ");
+                if (isBook)
+                {
+                    sb.Append($"*{title}*.");
+                    if (venue.Length > 0) sb.Append($" {venue},");
+                    sb.Append($" {year}.");
+                }
+                else
+                {
+                    sb.Append($"\"{title}.\"");
+                    if (venue.Length > 0) sb.Append($" *{venue}*");
+                    if (entry.Volume.Length > 0) sb.Append($" {entry.Volume}");
+                    if (entry.Issue.Length > 0) sb.Append($", no. {entry.Issue}");
+                    sb.Append($" ({year})");
+                    if (entry.Pages.Length > 0) sb.Append($": {entry.Pages}");
+                    sb.Append('.');
+                }
                 if (doiUrl.Length > 0) sb.Append($" {doiUrl}");
                 return sb.ToString();
             }
             default: // APA 7th
             {
                 var apaAuth = FormatAuthorsApa(authors);
-                var sb = new StringBuilder($"{apaAuth} ({year}). {title}.");
+                var titleFmt = isBook ? $"*{title}*" : title;
+                var sb = new StringBuilder($"{apaAuth} ({year}). {titleFmt}.");
                 if (venue.Length > 0)
                 {
-                    sb.Append($" *{venue}*");
-                    if (entry.Volume.Length > 0)
+                    sb.Append(isBook ? $" {venue}." : $" *{venue}*");
+                    if (!isBook)
                     {
-                        sb.Append($", *{entry.Volume}*");
-                        if (entry.Issue.Length > 0) sb.Append($"({entry.Issue})");
+                        if (entry.Volume.Length > 0)
+                        {
+                            sb.Append($", *{entry.Volume}*");
+                            if (entry.Issue.Length > 0) sb.Append($"({entry.Issue})");
+                        }
+                        if (entry.Pages.Length > 0) sb.Append($", {entry.Pages}");
+                        sb.Append('.');
                     }
-                    if (entry.Pages.Length > 0) sb.Append($", {entry.Pages}");
-                    sb.Append('.');
                 }
                 if (doiUrl.Length > 0) sb.Append($" {doiUrl}");
                 return sb.ToString();
@@ -304,46 +390,95 @@ internal static partial class CitationFormatterService
         string affiliation,
         string course,
         string instructor,
-        string dateText)
+        string dateText) =>
+        BuildAcademicTitlePageMarkdown(preset, new AcademicTitleMetadata(
+            Title: title,
+            StudentName: authors,
+            Department: affiliation,
+            Course: course,
+            Lecturer: instructor,
+            DateText: dateText));
+
+    internal static string BuildAcademicTitlePageMarkdown(DocScholarlyPreset preset, AcademicTitleMetadata meta)
     {
-        var cleanTitle = string.IsNullOrWhiteSpace(title) ? "Untitled Manuscript" : title.Trim();
-        var cleanAuthors = string.IsNullOrWhiteSpace(authors) ? "Author Name" : authors.Trim();
-        var cleanDate = string.IsNullOrWhiteSpace(dateText) ? DateTime.Now.ToString("MMMM d, yyyy") : dateText.Trim();
+        var cleanTitle = string.IsNullOrWhiteSpace(meta.Title) ? "Untitled Manuscript" : meta.Title.Trim();
+        var cleanStudent = string.IsNullOrWhiteSpace(meta.StudentName) ? "Author Name" : meta.StudentName.Trim();
+        var cleanDate = string.IsNullOrWhiteSpace(meta.DateText)
+            ? DateTime.Now.ToString(preset == DocScholarlyPreset.Mla9 ? "d MMMM yyyy" : "MMMM d, yyyy")
+            : meta.DateText.Trim();
+
+        var combinedAffiliation = string.Join(", ",
+            new[] { meta.Department.Trim(), meta.Institution.Trim() }.Where(s => s.Length > 0 && !meta.Department.Contains(s, StringComparison.OrdinalIgnoreCase)));
+        if (string.IsNullOrWhiteSpace(combinedAffiliation))
+            combinedAffiliation = string.IsNullOrWhiteSpace(meta.Department) ? meta.Institution.Trim() : meta.Department.Trim();
+
         var sb = new StringBuilder();
+        void AddCenterLine(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            sb.AppendLine("<!-- align:center -->").AppendLine(text.Trim()).AppendLine();
+        }
+        void AddNoIndentLine(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            sb.AppendLine("<!-- no-indent -->").AppendLine(text.Trim()).AppendLine();
+        }
 
         switch (preset)
         {
             case DocScholarlyPreset.Mla9:
-                sb.AppendLine(cleanAuthors).AppendLine();
-                if (!string.IsNullOrWhiteSpace(instructor)) sb.AppendLine(instructor.Trim()).AppendLine();
-                if (!string.IsNullOrWhiteSpace(course)) sb.AppendLine(course.Trim()).AppendLine();
-                sb.AppendLine(cleanDate).AppendLine();
+                AddNoIndentLine(cleanStudent);
+                if (!string.IsNullOrWhiteSpace(meta.Lecturer)) AddNoIndentLine(meta.Lecturer);
+                if (!string.IsNullOrWhiteSpace(meta.Course)) AddNoIndentLine(meta.Course);
+                AddNoIndentLine(cleanDate);
                 sb.AppendLine($"# {cleanTitle}");
                 break;
 
             case DocScholarlyPreset.Chicago:
+                sb.AppendLine("<!-- vspace:4 -->").AppendLine();
                 sb.AppendLine($"# {cleanTitle}").AppendLine();
-                sb.AppendLine(cleanAuthors).AppendLine();
-                if (!string.IsNullOrWhiteSpace(course)) sb.AppendLine(course.Trim()).AppendLine();
-                if (!string.IsNullOrWhiteSpace(instructor)) sb.AppendLine(instructor.Trim()).AppendLine();
-                sb.AppendLine(cleanDate).AppendLine();
+                sb.AppendLine("<!-- vspace:5 -->").AppendLine();
+                AddCenterLine(cleanStudent);
+                if (!string.IsNullOrWhiteSpace(meta.Course)) AddCenterLine(meta.Course);
+                if (!string.IsNullOrWhiteSpace(combinedAffiliation)) AddCenterLine(combinedAffiliation);
+                if (!string.IsNullOrWhiteSpace(meta.Lecturer)) AddCenterLine(meta.Lecturer);
+                AddCenterLine(cleanDate);
+                sb.AppendLine("<!-- pagebreak -->");
+                break;
+
+            case DocScholarlyPreset.UniversityCover:
+                if (!string.IsNullOrWhiteSpace(meta.Institution) && !meta.Department.Contains(meta.Institution.Trim(), StringComparison.OrdinalIgnoreCase))
+                    AddCenterLine(meta.Institution.ToUpperInvariant());
+                if (!string.IsNullOrWhiteSpace(meta.FacultyOrProgram)) AddCenterLine(meta.FacultyOrProgram);
+                if (!string.IsNullOrWhiteSpace(meta.Department)) AddCenterLine(meta.Department);
+                if (!string.IsNullOrWhiteSpace(meta.ProgramYear)) AddCenterLine(meta.ProgramYear);
+                if (!string.IsNullOrWhiteSpace(meta.Course)) AddCenterLine(meta.Course);
+                sb.AppendLine("<!-- vspace:2 -->").AppendLine();
+                sb.AppendLine($"# {cleanTitle}").AppendLine();
+                sb.AppendLine("<!-- vspace:2 -->").AppendLine();
+                AddCenterLine($"Student Name: {cleanStudent}");
+                if (!string.IsNullOrWhiteSpace(meta.StudentId)) AddCenterLine($"Matric / Student ID: {meta.StudentId.Trim()}");
+                if (!string.IsNullOrWhiteSpace(meta.Lecturer)) AddCenterLine($"Lecturer: {meta.Lecturer.Trim()}");
+                AddCenterLine($"Date: {cleanDate}");
                 sb.AppendLine("<!-- pagebreak -->");
                 break;
 
             case DocScholarlyPreset.Ieee:
                 sb.AppendLine($"# {cleanTitle}").AppendLine();
-                var affPart = string.IsNullOrWhiteSpace(affiliation) ? "" : $" — {affiliation.Trim()}";
-                sb.AppendLine($"{cleanAuthors}{affPart}").AppendLine();
+                var affPart = string.IsNullOrWhiteSpace(combinedAffiliation) ? "" : $" — {combinedAffiliation}";
+                AddCenterLine($"{cleanStudent}{affPart}");
                 break;
 
-            default: // APA 7th
+            default: // APA 7th Student Title Page
+                sb.AppendLine("<!-- vspace:3 -->").AppendLine();
                 sb.AppendLine($"# {cleanTitle}").AppendLine();
-                sb.AppendLine(cleanAuthors);
-                if (!string.IsNullOrWhiteSpace(affiliation)) sb.AppendLine(affiliation.Trim());
-                if (!string.IsNullOrWhiteSpace(course)) sb.AppendLine(course.Trim());
-                if (!string.IsNullOrWhiteSpace(instructor)) sb.AppendLine(instructor.Trim());
-                sb.AppendLine(cleanDate).AppendLine();
-                sb.AppendLine("<!-- pagebreak -->");
+                AddCenterLine(cleanStudent);
+                if (!string.IsNullOrWhiteSpace(combinedAffiliation)) AddCenterLine(combinedAffiliation);
+                if (!string.IsNullOrWhiteSpace(meta.Course)) AddCenterLine(meta.Course);
+                if (!string.IsNullOrWhiteSpace(meta.Lecturer)) AddCenterLine(meta.Lecturer);
+                AddCenterLine(cleanDate);
+                sb.AppendLine("<!-- pagebreak -->").AppendLine();
+                sb.AppendLine($"# {cleanTitle}");
                 break;
         }
 

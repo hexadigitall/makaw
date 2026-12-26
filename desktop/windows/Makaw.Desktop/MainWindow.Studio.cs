@@ -473,9 +473,39 @@ public sealed partial class MainWindow
     {
         if (!_unified || _studio.Document is not { } original) return;
         var currentName = Path.GetFileName(original.Path);
+        var stem = Path.GetFileNameWithoutExtension(currentName);
+        if (string.IsNullOrEmpty(stem)) stem = currentName;
         var ext = Path.GetExtension(currentName);
         if (string.IsNullOrEmpty(ext)) ext = ".txt";
-        var dest = await DocumentPicker.PickSaveFileAsync(AppWindow.Id, currentName, $"{ext.TrimStart('.').ToUpperInvariant()} File", ext, _lifetime.Token);
+
+        var standardChoices = new (string Label, string Ext)[]
+        {
+            ("Python Script (.py)", ".py"),
+            ("Bash / Shell Script (.sh)", ".sh"),
+            ("JavaScript (.js)", ".js"),
+            ("TypeScript (.ts)", ".ts"),
+            ("C# Source (.cs)", ".cs"),
+            ("JSON (.json)", ".json"),
+            ("Markdown (.md)", ".md"),
+            ("Plain Text (.txt)", ".txt"),
+            ("HTML Document (.html)", ".html"),
+            ("CSS Stylesheet (.css)", ".css"),
+            ("PowerShell Script (.ps1)", ".ps1"),
+            ("YAML (.yaml)", ".yaml"),
+        };
+        var choices = new List<(string Label, string Ext)>(standardChoices.Length + 1);
+        var matchingCurrent = standardChoices.FirstOrDefault(c => string.Equals(c.Ext, ext, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrEmpty(matchingCurrent.Ext))
+            choices.Add(matchingCurrent);
+        else
+            choices.Add(($"{ext.TrimStart('.').ToUpperInvariant()} File ({ext})", ext));
+        foreach (var item in standardChoices)
+        {
+            if (!choices.Any(c => string.Equals(c.Ext, item.Ext, StringComparison.OrdinalIgnoreCase)))
+                choices.Add(item);
+        }
+
+        var dest = await DocumentPicker.PickSaveFileWithChoicesAsync(AppWindow.Id, stem, choices, _lifetime.Token);
         if (string.IsNullOrWhiteSpace(dest)) return;
         if (FileExclusionFilter.ShouldExclude(dest))
         {
@@ -484,7 +514,10 @@ public sealed partial class MainWindow
         }
         try
         {
-            await File.WriteAllTextAsync(dest, _studio.Draft, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), _lifetime.Token);
+            var payload = dest.EndsWith(".sh", StringComparison.OrdinalIgnoreCase)
+                ? (_studio.Draft ?? "").Replace("\r\n", "\n")
+                : (_studio.Draft ?? "");
+            await File.WriteAllTextAsync(dest, payload, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), _lifetime.Token);
             if (_studio.Folder is { } curFolder &&
                 string.Equals(Path.GetDirectoryName(dest), curFolder.Path, StringComparison.OrdinalIgnoreCase))
             {

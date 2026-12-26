@@ -136,6 +136,10 @@ public sealed partial class MainWindow
         ReloadDocsCitationsFromMarkup(cleanMarkup);
         _docsUndo.Clear();
         _docsUndoSnapshot = cleanMarkup;
+        _docsAiPreStreamSnapshot = null;
+        _docsAiPreStreamLayout = null;
+        _docsAiPreStreamImages = null;
+        if (DocsAiInlineUndoBtn is not null) DocsAiInlineUndoBtn.Visibility = Visibility.Collapsed;
         _docsProLastPostedMarkup = null;
         _docsEmbeddedImages.Clear();
         if (images is not null)

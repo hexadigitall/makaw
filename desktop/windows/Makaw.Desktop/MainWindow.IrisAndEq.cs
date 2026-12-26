@@ -471,18 +471,23 @@ public sealed partial class MainWindow
         using var file = LocalMusicFile.Open(root, path);
         using var stream = file.AsRandomAccessStream();
         var decoder = await BitmapDecoder.CreateAsync(stream);
-        var w = decoder.PixelWidth;
-        var h = decoder.PixelHeight;
+        var rawW = decoder.PixelWidth;
+        var rawH = decoder.PixelHeight;
+        var orientedW = decoder.OrientedPixelWidth;
+        var orientedH = decoder.OrientedPixelHeight;
+        var rotated90 = orientedW != rawW && orientedH != rawH;
         var transform = new BitmapTransform();
-        if (maxDimension > 0 && Math.Max(w, h) > maxDimension)
+        if (maxDimension > 0 && Math.Max(rawW, rawH) > maxDimension)
         {
-            var scale = maxDimension / (double)Math.Max(w, h);
-            transform.ScaledWidth = Math.Max(1u, (uint)Math.Round(w * scale));
-            transform.ScaledHeight = Math.Max(1u, (uint)Math.Round(h * scale));
+            var scale = maxDimension / (double)Math.Max(rawW, rawH);
+            transform.ScaledWidth = Math.Max(1u, (uint)Math.Round(rawW * scale));
+            transform.ScaledHeight = Math.Max(1u, (uint)Math.Round(rawH * scale));
             transform.InterpolationMode = BitmapInterpolationMode.Fant;
         }
-        var targetW = (int)(transform.ScaledWidth > 0 ? transform.ScaledWidth : w);
-        var targetH = (int)(transform.ScaledHeight > 0 ? transform.ScaledHeight : h);
+        var scaledW = (int)(transform.ScaledWidth > 0 ? transform.ScaledWidth : rawW);
+        var scaledH = (int)(transform.ScaledHeight > 0 ? transform.ScaledHeight : rawH);
+        var targetW = rotated90 ? scaledH : scaledW;
+        var targetH = rotated90 ? scaledW : scaledH;
         var provider = await decoder.GetPixelDataAsync(
             BitmapPixelFormat.Bgra8,
             BitmapAlphaMode.Premultiplied,
@@ -552,17 +557,31 @@ public sealed partial class MainWindow
         var formatCombo = new ComboBox
         {
             Header = "Export format",
-            ItemsSource = new[] { "PNG (Lossless & Alpha Cutout)", "JPEG (92% Quality)", "BMP" },
+            ItemsSource = new[]
+            {
+                "PNG (Lossless & Alpha Cutout)",
+                "JPEG (92% High Quality)",
+                "JPEG Web Pack (85% Quality)",
+                "TIFF (Print Master Archive)",
+                "BMP",
+            },
             SelectedIndex = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         AutomationProperties.SetAutomationId(formatCombo, "PhotoExportFormatCombo");
 
-        var scaleValues = new[] { 0, 2048, 1280, 800 };
+        var scaleValues = new[] { 0, -2, 2048, 1280, 800 };
         var scaleCombo = new ComboBox
         {
             Header = "Resize Export Dimension",
-            ItemsSource = new[] { "Original 100%", "Large (2048 px max edge)", "Web (1280 px max edge)", "Compact (800 px max edge)" },
+            ItemsSource = new[]
+            {
+                "Original 100%",
+                "Upscale 2× (High-Res)",
+                "Large (2048 px max edge)",
+                "Web (1280 px max edge)",
+                "Compact (800 px max edge)",
+            },
             SelectedIndex = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
@@ -580,8 +599,9 @@ public sealed partial class MainWindow
         {
             var ext = formatCombo.SelectedIndex switch
             {
-                1 => ".jpg",
-                2 => ".bmp",
+                1 or 2 => ".jpg",
+                3 => ".tif",
+                4 => ".bmp",
                 _ => ".png",
             };
             var cur = pathBox.Text.Trim();
@@ -606,7 +626,7 @@ public sealed partial class MainWindow
 
         browseBtn.Click += async (_, _) =>
         {
-            var ext = formatCombo.SelectedIndex switch { 1 => ".jpg", 2 => ".bmp", _ => ".png" };
+            var ext = formatCombo.SelectedIndex switch { 1 or 2 => ".jpg", 3 => ".tif", 4 => ".bmp", _ => ".png" };
             try
             {
                 var picked = await DocumentPicker.PickSaveFileAsync(
@@ -679,50 +699,20 @@ public sealed partial class MainWindow
             var rendered = await Task.Run(() =>
             {
                 var edited = PhotoEditorEngine.ApplyEdits(fullSource, effectiveState);
+                if (chosenMaxEdge == -2) return PhotoEditorEngine.Upscale2x(edited);
                 return chosenMaxEdge > 0 ? PhotoEditorEngine.ResizeToMaxEdge(edited, chosenMaxEdge) : edited;
             });
 
-            var encoderId = chosenFmt switch
+            var (encoderId, jpegQuality) = chosenFmt switch
             {
-                1 => BitmapEncoder.JpegEncoderId,
-                2 => BitmapEncoder.BmpEncoderId,
-                _ => BitmapEncoder.PngEncoderId,
+                1 => (BitmapEncoder.JpegEncoderId, (float?)0.92f),
+                2 => (BitmapEncoder.JpegEncoderId, (float?)0.85f),
+                3 => (BitmapEncoder.TiffEncoderId, (float?)null),
+                4 => (BitmapEncoder.BmpEncoderId, (float?)null),
+                _ => (BitmapEncoder.PngEncoderId, (float?)null),
             };
 
-            var dir = Path.GetDirectoryName(validatedOut) ?? col.Root;
-            Directory.CreateDirectory(dir);
-            var tmp = Path.Combine(dir, $".makaw-img-{Guid.NewGuid():N}.tmp");
-            try
-            {
-                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
-                using (var ras = fs.AsRandomAccessStream())
-                {
-                    BitmapEncoder encoder;
-                    if (chosenFmt == 1)
-                    {
-                        var props = new BitmapPropertySet { { "ImageQuality", new BitmapTypedValue(0.92f, Windows.Foundation.PropertyType.Single) } };
-                        encoder = await BitmapEncoder.CreateAsync(encoderId, ras, props);
-                    }
-                    else
-                    {
-                        encoder = await BitmapEncoder.CreateAsync(encoderId, ras);
-                    }
-                    encoder.SetPixelData(
-                        BitmapPixelFormat.Bgra8,
-                        BitmapAlphaMode.Premultiplied,
-                        (uint)rendered.Width,
-                        (uint)rendered.Height,
-                        96,
-                        96,
-                        rendered.Bgra32);
-                    await encoder.FlushAsync();
-                }
-                File.Move(tmp, validatedOut, overwrite: true);
-            }
-            finally
-            {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-            }
+            await EncodePhotoBufferToFileAsync(rendered, validatedOut, encoderId, jpegQuality);
 
             SetPhotoMessage($"Saved copy: {Path.GetFileName(validatedOut)} ({rendered.Width}×{rendered.Height})");
             ShowMakawToast($"Saved copy: {Path.GetFileName(validatedOut)}");
@@ -734,6 +724,51 @@ public sealed partial class MainWindow
         catch (Exception ex)
         {
             ShowIssue($"Could not export photo: {ex.Message}");
+        }
+    }
+
+    internal static async Task EncodePhotoBufferToFileAsync(
+        PhotoPixelBuffer rendered,
+        string outputPath,
+        Guid encoderId,
+        float? jpegQuality = null)
+    {
+        var dir = Path.GetDirectoryName(outputPath) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tmp = Path.Combine(dir, $".makaw-img-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            using (var ras = fs.AsRandomAccessStream())
+            {
+                BitmapEncoder encoder;
+                if (jpegQuality is { } q)
+                {
+                    var props = new BitmapPropertySet { { "ImageQuality", new BitmapTypedValue(q, Windows.Foundation.PropertyType.Single) } };
+                    encoder = await BitmapEncoder.CreateAsync(encoderId, ras, props);
+                }
+                else
+                {
+                    encoder = await BitmapEncoder.CreateAsync(encoderId, ras);
+                }
+                var alphaMode = encoderId == BitmapEncoder.PngEncoderId
+                    ? BitmapAlphaMode.Premultiplied
+                    : BitmapAlphaMode.Ignore;
+                encoder.SetPixelData(
+                    BitmapPixelFormat.Bgra8,
+                    alphaMode,
+                    (uint)rendered.Width,
+                    (uint)rendered.Height,
+                    96,
+                    96,
+                    rendered.Bgra32);
+                await encoder.FlushAsync();
+            }
+            File.Move(tmp, outputPath, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
         }
     }
 

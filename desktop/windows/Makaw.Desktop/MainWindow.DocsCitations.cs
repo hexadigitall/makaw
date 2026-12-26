@@ -35,6 +35,20 @@ public sealed partial class MainWindow
         ];
     }
 
+    private async Task<ContentDialogResult> ShowDocsDialogWithRetryAsync(ContentDialog dialog)
+    {
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        catch (COMException) when (!_closing)
+        {
+            await Task.Delay(250);
+            if (_closing || Root.XamlRoot is null) return ContentDialogResult.None;
+            return await dialog.ShowAsync();
+        }
+    }
+
     private void ReloadDocsCitationsFromMarkup(string markup)
     {
         var (state, _) = CitationFormatterService.ExtractBibAndBody(markup);
@@ -102,7 +116,7 @@ public sealed partial class MainWindow
             };
             AutomationProperties.SetAutomationId(dialog, "DocsFootnoteDialog");
 
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (await ShowDocsDialogWithRetryAsync(dialog) != ContentDialogResult.Primary) return;
             var noteText = (noteBox.Text ?? "").Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal).Trim();
             if (noteText.Length == 0) return;
 
@@ -169,7 +183,7 @@ public sealed partial class MainWindow
             };
             AutomationProperties.SetAutomationId(dialog, "DocsCommentDialog");
 
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (await ShowDocsDialogWithRetryAsync(dialog) != ContentDialogResult.Primary) return;
             var noteText = (noteBox.Text ?? "").Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal).Trim();
             if (noteText.Length == 0) return;
             var author = (authorBox.Text ?? "").Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal).Replace("|", " ", StringComparison.Ordinal).Trim();
@@ -209,65 +223,95 @@ public sealed partial class MainWindow
         _modalDialogOpen = true;
         try
         {
-            var titleBox = new TextBox { Header = "Paper / Manuscript Title", Text = Path.GetFileNameWithoutExtension(_docsStudioPath ?? "Untitled Manuscript"), MinWidth = 420 };
-            var authorBox = new TextBox { Header = "Author(s)", Text = "Jane A. Doe" };
-            var affBox = new TextBox { Header = "Affiliation / Department", Text = "Department of Computer Science, Makaw Institute" };
-            var courseBox = new TextBox { Header = "Course / Venue (optional)", Text = "CS 401: Human-Centered Computing" };
-            var instBox = new TextBox { Header = "Instructor / Advisor (optional)", Text = "Dr. Morgan Vance" };
+            var titleBox = new TextBox { Header = "Topic / Paper Title", Text = Path.GetFileNameWithoutExtension(_docsStudioPath ?? "Untitled Manuscript"), MinWidth = 440 };
+            var authorBox = new TextBox { Header = "Student / Author Name(s)", Text = "Jane A. Doe" };
+            var idBox = new TextBox { Header = "Matric / Student ID (optional — for Cover Sheets)", PlaceholderText = "e.g., U2026/CS/042" };
+            var deptBox = new TextBox { Header = "Department", Text = "Department of Computer Science" };
+            var programBox = new TextBox { Header = "Faculty / Program (optional — for Cover Sheets)", PlaceholderText = "e.g., BSc. Computer Science" };
+            var yearBox = new TextBox { Header = "Program Year / Level (optional)", PlaceholderText = "e.g., Year 2 (200 Level)" };
+            var instBox = new TextBox { Header = "University / Institution", Text = "Makaw Research Institute" };
+            var courseBox = new TextBox { Header = "Course Code & Title", Text = "CS 401: Human-Centered Computing" };
+            var lectBox = new TextBox { Header = "Lecturer / Instructor", Text = "Dr. Morgan Vance" };
             var dateBox = new TextBox { Header = "Date", Text = DateTime.Now.ToString("MMMM d, yyyy") };
-            var presetBox = new ComboBox { Header = "Scholarly Standard", HorizontalAlignment = HorizontalAlignment.Stretch };
-            presetBox.Items.Add(new ComboBoxItem { Content = "APA 7th Edition", Tag = "Apa7th" });
-            presetBox.Items.Add(new ComboBoxItem { Content = "MLA 9th Edition", Tag = "Mla9" });
-            presetBox.Items.Add(new ComboBoxItem { Content = "Chicago 17th", Tag = "Chicago" });
+
+            var presetBox = new ComboBox { Header = "Scholarly / Cover Standard", HorizontalAlignment = HorizontalAlignment.Stretch };
+            presetBox.Items.Add(new ComboBoxItem { Content = "APA 7th Edition (Student Title Page)", Tag = "Apa7th" });
+            presetBox.Items.Add(new ComboBoxItem { Content = "MLA 9th Edition (First-Page Header)", Tag = "Mla9" });
+            presetBox.Items.Add(new ComboBoxItem { Content = "Chicago / Turabian (Title Page)", Tag = "Chicago" });
+            presetBox.Items.Add(new ComboBoxItem { Content = "University / Departmental Cover Sheet", Tag = "UniversityCover" });
             presetBox.Items.Add(new ComboBoxItem { Content = "IEEE Two-Column", Tag = "Ieee" });
             presetBox.SelectedIndex = _docsPageLayout.Preset switch
             {
                 DocScholarlyPreset.Mla9 => 1,
                 DocScholarlyPreset.Chicago => 2,
-                DocScholarlyPreset.Ieee => 3,
+                DocScholarlyPreset.UniversityCover => 3,
+                DocScholarlyPreset.Ieee => 4,
                 _ => 0,
             };
 
+            AutomationProperties.SetAutomationId(presetBox, "DocsTitlePagePresetCombo");
             AutomationProperties.SetAutomationId(titleBox, "DocsTitlePageTitleInput");
             AutomationProperties.SetAutomationId(authorBox, "DocsTitlePageAuthorInput");
+            AutomationProperties.SetAutomationId(idBox, "DocsTitlePageIdInput");
+            AutomationProperties.SetAutomationId(deptBox, "DocsTitlePageDeptInput");
+            AutomationProperties.SetAutomationId(programBox, "DocsTitlePageProgramInput");
+            AutomationProperties.SetAutomationId(yearBox, "DocsTitlePageYearInput");
+            AutomationProperties.SetAutomationId(instBox, "DocsTitlePageInstitutionInput");
+            AutomationProperties.SetAutomationId(courseBox, "DocsTitlePageCourseInput");
+            AutomationProperties.SetAutomationId(lectBox, "DocsTitlePageLecturerInput");
+            AutomationProperties.SetAutomationId(dateBox, "DocsTitlePageDateInput");
 
             var panel = new StackPanel { Spacing = 8 };
             panel.Children.Add(presetBox);
             panel.Children.Add(titleBox);
             panel.Children.Add(authorBox);
-            panel.Children.Add(affBox);
-            panel.Children.Add(courseBox);
+            panel.Children.Add(idBox);
+            panel.Children.Add(deptBox);
+            panel.Children.Add(programBox);
+            panel.Children.Add(yearBox);
             panel.Children.Add(instBox);
+            panel.Children.Add(courseBox);
+            panel.Children.Add(lectBox);
             panel.Children.Add(dateBox);
 
             var dialog = new ContentDialog
             {
                 XamlRoot = root,
                 RequestedTheme = Root.ActualTheme,
-                Title = "Academic Title Page Builder",
-                Content = new ScrollViewer { MaxHeight = 460, Content = panel },
+                Title = "Academic Title Page & Cover Sheet Builder",
+                Content = new ScrollViewer { MaxHeight = 500, Content = panel },
                 PrimaryButtonText = "Insert Title Page",
                 CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Primary,
             };
             AutomationProperties.SetAutomationId(dialog, "DocsTitlePageDialog");
 
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (await ShowDocsDialogWithRetryAsync(dialog) != ContentDialogResult.Primary) return;
 
             var chosenTag = (presetBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Apa7th";
             var preset = Enum.TryParse<DocScholarlyPreset>(chosenTag, out var p) ? p : DocScholarlyPreset.Apa7th;
-            var block = CitationFormatterService.BuildAcademicTitlePageMarkdown(
-                preset,
-                titleBox.Text ?? "",
-                authorBox.Text ?? "",
-                affBox.Text ?? "",
-                courseBox.Text ?? "",
-                instBox.Text ?? "",
-                dateBox.Text ?? "");
+            var block = CitationFormatterService.BuildAcademicTitlePageMarkdown(preset, new AcademicTitleMetadata(
+                Title: titleBox.Text ?? "",
+                StudentName: authorBox.Text ?? "",
+                StudentId: idBox.Text ?? "",
+                Department: deptBox.Text ?? "",
+                FacultyOrProgram: programBox.Text ?? "",
+                ProgramYear: yearBox.Text ?? "",
+                Institution: instBox.Text ?? "",
+                Course: courseBox.Text ?? "",
+                Lecturer: lectBox.Text ?? "",
+                DateText: dateBox.Text ?? ""));
 
-            ApplyDocsPageLayout(DocPageLayout.ForPreset(preset));
+            var targetLayout = DocPageLayout.ForPreset(preset);
+            if (preset == DocScholarlyPreset.Mla9)
+            {
+                var surname = CitationFormatterService.ExtractPrimaryLastName(authorBox.Text ?? "");
+                if (!string.IsNullOrWhiteSpace(surname))
+                    targetLayout = targetLayout with { HeaderText = surname };
+            }
+            ApplyDocsPageLayout(targetLayout);
             var cur = NormalizeCr(DocsEditorBox.Text).TrimStart();
-            var next = $"{block}\n\n{cur}";
+            var next = string.IsNullOrWhiteSpace(cur) ? block : $"{block}\n\n{cur}";
             ApplyUpdatedDocsMarkup(next, 0, $"Inserted {preset} title page");
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
@@ -353,9 +397,30 @@ public sealed partial class MainWindow
                         SetStatus($"Inserted citation {inline}");
                         dialog?.Hide();
                     };
+                    btnRow.Children.Add(citeBtn);
+                    if (activeStyle == CitationStyle.Chicago)
+                    {
+                        var fnBtn = new Button { Content = "Insert Footnote", Padding = new Thickness(8, 3, 8, 3) };
+                        fnBtn.Click += (_, _) =>
+                        {
+                            var curTxt = NormalizeCr(DocsEditorBox.Text);
+                            var nextFnId = Regex.Matches(curTxt, @"\[\^(\d+)\]")
+                                .Select(m => int.TryParse(m.Groups[1].Value, out var n) ? n : 0)
+                                .DefaultIfEmpty(0).Max() + 1;
+                            var noteBody = CitationFormatterService.FormatChicagoFootnote(entry);
+                            _docsCitations = new CitationDocumentState(activeStyle, entries.ToArray());
+                            var (_, bodyNoBib) = CitationFormatterService.ExtractBibAndBody(curTxt);
+                            var pos = Math.Clamp(DocsEditorBox.SelectionStart, 0, bodyNoBib.Length);
+                            var token = $"[^{nextFnId}]";
+                            var withRef = string.Concat(bodyNoBib.AsSpan(0, pos), token, bodyNoBib.AsSpan(pos));
+                            var updatedFn = CitationFormatterService.InjectBibComment(_docsCitations, $"{withRef.TrimEnd()}\n\n{token}: {noteBody}");
+                            ApplyUpdatedDocsMarkup(updatedFn, pos + token.Length, $"Inserted Chicago footnote {token}");
+                            dialog?.Hide();
+                        };
+                        btnRow.Children.Add(fnBtn);
+                    }
                     var delBtn = new Button { Content = "Remove", Padding = new Thickness(8, 3, 8, 3) };
                     delBtn.Click += (_, _) => { entries.RemoveAt(idx); RebuildList(); };
-                    btnRow.Children.Add(citeBtn);
                     btnRow.Children.Add(delBtn);
                     stack.Children.Add(btnRow);
                     row.Child = stack;
@@ -441,6 +506,9 @@ public sealed partial class MainWindow
             _docsCitations = new CitationDocumentState(activeStyle, entries.ToArray());
             if (res == ContentDialogResult.Primary)
             {
+                var sortedEntries = activeStyle == CitationStyle.Ieee
+                    ? entries.ToList()
+                    : entries.OrderBy(e => CitationFormatterService.ExtractPrimaryLastName(e.Author), StringComparer.OrdinalIgnoreCase).ToList();
                 var heading = activeStyle switch
                 {
                     CitationStyle.Mla9 => "## Works Cited",
@@ -448,15 +516,16 @@ public sealed partial class MainWindow
                     _ => "## References",
                 };
                 var sb = new StringBuilder();
+                if (activeStyle != CitationStyle.Ieee) sb.AppendLine("<!-- pagebreak -->").AppendLine();
                 sb.AppendLine(heading).AppendLine();
-                for (var i = 0; i < entries.Count; i++)
+                for (var i = 0; i < sortedEntries.Count; i++)
                 {
-                    sb.AppendLine(CitationFormatterService.FormatBibliographyEntry(entries[i], activeStyle, i + 1)).AppendLine();
+                    sb.AppendLine(CitationFormatterService.FormatBibliographyEntry(sortedEntries[i], activeStyle, i + 1)).AppendLine();
                 }
                 var (_, cleanBody) = CitationFormatterService.ExtractBibAndBody(NormalizeCr(DocsEditorBox.Text));
                 var updated = $"{cleanBody.TrimEnd()}\n\n{sb.ToString().TrimEnd()}";
                 updated = CitationFormatterService.InjectBibComment(_docsCitations, updated);
-                ApplyUpdatedDocsMarkup(updated, updated.Length, $"Inserted {entries.Count} reference(s)");
+                ApplyUpdatedDocsMarkup(updated, updated.Length, $"Inserted {sortedEntries.Count} reference(s)");
             }
             else if (res == ContentDialogResult.Secondary)
             {

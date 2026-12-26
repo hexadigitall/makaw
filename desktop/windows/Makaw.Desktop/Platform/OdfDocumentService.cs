@@ -180,13 +180,14 @@ internal static class OdfDocumentService
     private static XDocument BuildOdtContentDocument(string markup, bool isFlatXml)
     {
         var textBody = new XElement(Office + "text");
-        var lines = (markup ?? "").Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        var (_, cleanMarkup) = FolioRichCodec.ExtractLayoutAndBody(markup ?? "");
+        var lines = cleanMarkup.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         var i = 0;
         while (i < lines.Length)
         {
             var line = lines[i];
             var trimmed = line.Trim();
-            if (trimmed.Length == 0) { i++; continue; }
+            if (trimmed.Length == 0 || (trimmed.StartsWith("<!--", StringComparison.Ordinal) && trimmed.EndsWith("-->", StringComparison.Ordinal))) { i++; continue; }
 
             if (trimmed.StartsWith("### ", StringComparison.Ordinal))
             {

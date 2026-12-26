@@ -24,6 +24,7 @@ public sealed partial class MainWindow
     private int _docsProMathCount;
     private int _docsProFootnoteCount;
     private string? _docsProLastPostedMarkup;
+    private string _docsProSelectedText = "";
 
     private bool InDocsStudio => _unified && CanWork && _panel == ShellPanel.Reader && _activeDocTool == ActiveDocTool.DocsStudio;
     private bool DocsProWebActive => _unified && _activeDocTool == ActiveDocTool.DocsStudio && _docsStudioLayout == "Page" && _docsProReady && !_docsProFailed;
@@ -36,6 +37,7 @@ public sealed partial class MainWindow
         Add("DocsNewMla9", () => NewScholarlyDocsDocument(DocScholarlyPreset.Mla9), () => CanWork);
         Add("DocsNewChicago", () => NewScholarlyDocsDocument(DocScholarlyPreset.Chicago), () => CanWork);
         Add("DocsNewIeee", () => NewScholarlyDocsDocument(DocScholarlyPreset.Ieee), () => CanWork);
+        Add("DocsNewUnivCover", () => NewScholarlyDocsDocument(DocScholarlyPreset.UniversityCover), () => CanWork);
 
         Add("DocsFmtUnderline", () => WrapOrExecDocs("underline", "<u>", "</u>", "underlined"), () => _activeDocTool == ActiveDocTool.DocsStudio);
         Add("DocsFmtStrike", () => WrapOrExecDocs("strikeThrough", "~~", "~~", "strikethrough"), () => _activeDocTool == ActiveDocTool.DocsStudio);
@@ -247,6 +249,16 @@ public sealed partial class MainWindow
                 return;
             }
 
+            if (type == "selectionChanged")
+            {
+                var txt = root.TryGetProperty("text", out var sEl) ? sEl.GetString() ?? "" : "";
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_closing) _docsProSelectedText = txt;
+                });
+                return;
+            }
+
             if (type == "command")
             {
                 var cmdName = root.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
@@ -258,6 +270,7 @@ public sealed partial class MainWindow
                     else if (cmdName == "DocsNewDoc") _ = NewBlankDocsStudioDocumentAsync();
                     else if (cmdName == "DocsCloseDocument") _ = CloseActiveDocumentAsync(promptIfDirty: true);
                     else if (cmdName == "DocsFindOpen") ShowDocsFindReplace();
+                    else if (cmdName == "DocAiTransform") Execute("DocAiTransform");
                 });
             }
         }
@@ -279,6 +292,240 @@ public sealed partial class MainWindow
         catch (FormatException) { }
     }
 
+    private string GetActiveDocsSelection() =>
+        DocsProWebActive ? _docsProSelectedText : (DocsEditorBox.SelectedText ?? "");
+
+    private (DocPageLayout Layout, string CleanBody) ParseAiDocsProOutput(
+        string rawOutput,
+        DocScholarlyPreset? requestedPreset,
+        bool enablePageNumbersDefault)
+    {
+        var text = (rawOutput ?? "").Replace("\r\n", "\n").Replace("\r", "\n").Trim();
+        if (text.StartsWith("```", StringComparison.Ordinal))
+        {
+            var firstNl = text.IndexOf('\n');
+            if (firstNl > 0)
+            {
+                text = text.EndsWith("```", StringComparison.Ordinal)
+                    ? text[(firstNl + 1)..^3].Trim()
+                    : text[(firstNl + 1)..].Trim();
+            }
+        }
+
+        string? parsedHeader = null;
+        string? parsedFooter = null;
+        bool? parsedPageNumbers = null;
+        bool? parsedDiffFirstPage = null;
+        DocScholarlyPreset? parsedPreset = requestedPreset;
+
+        var headerM = System.Text.RegularExpressions.Regex.Match(text, @"<!--\s*makaw-header:([^\r\n]*?)-->", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (headerM.Success) parsedHeader = headerM.Groups[1].Value.Trim();
+
+        var footerM = System.Text.RegularExpressions.Regex.Match(text, @"<!--\s*makaw-footer:([^\r\n]*?)-->", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (footerM.Success) parsedFooter = footerM.Groups[1].Value.Trim();
+
+        var pgM = System.Text.RegularExpressions.Regex.Match(text, @"<!--\s*makaw-page-numbers:\s*(true|false)\s*-->", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (pgM.Success && bool.TryParse(pgM.Groups[1].Value, out var pgVal)) parsedPageNumbers = pgVal;
+
+        var dfpM = System.Text.RegularExpressions.Regex.Match(text, @"<!--\s*makaw-different-first-page:\s*(true|false)\s*-->", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (dfpM.Success && bool.TryParse(dfpM.Groups[1].Value, out var dfpVal)) parsedDiffFirstPage = dfpVal;
+
+        if (parsedPreset is null)
+        {
+            var preM = System.Text.RegularExpressions.Regex.Match(text, @"<!--\s*makaw-preset:\s*([A-Za-z0-9]+)\s*-->", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (preM.Success && Enum.TryParse<DocScholarlyPreset>(preM.Groups[1].Value.Trim(), ignoreCase: true, out var pr))
+                parsedPreset = pr;
+        }
+
+        var cleanBody = System.Text.RegularExpressions.Regex.Replace(
+            text,
+            @"^\s*<!--\s*makaw-(?:header|footer|page-numbers|different-first-page|preset):[^\r\n]*?-->\s*",
+            "",
+            System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+        cleanBody = CollapseConsecutiveLlmRepetition(cleanBody);
+
+        var baseLayout = parsedPreset is { } targetPreset && targetPreset != _docsPageLayout.Preset
+            ? DocPageLayout.ForPreset(targetPreset)
+            : _docsPageLayout;
+        var nextLayout = baseLayout with
+        {
+            HeaderText = parsedHeader ?? baseLayout.HeaderText,
+            FooterText = parsedFooter ?? baseLayout.FooterText,
+            ShowPageNumbers = parsedPageNumbers ?? (enablePageNumbersDefault ? true : baseLayout.ShowPageNumbers),
+            DifferentFirstPage = parsedDiffFirstPage ?? baseLayout.DifferentFirstPage,
+        };
+        return (nextLayout, cleanBody);
+    }
+
+    private static string CollapseConsecutiveLlmRepetition(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return body;
+        var lines = body.Replace("\r\n", "\n").Split('\n');
+        var outLines = new List<string>(lines.Length);
+        string? runKey = null;
+        var runNonEmpty = 0;
+        var runBuffer = new List<string>();
+
+        void FlushRun()
+        {
+            if (runBuffer.Count == 0) return;
+            if (runNonEmpty >= 3)
+            {
+                // LLM degeneration loop: keep only the first occurrence (and trailing blank separator if any).
+                outLines.Add(runBuffer[0]);
+                if (runBuffer.Count > 1 && string.IsNullOrWhiteSpace(runBuffer[^1]))
+                    outLines.Add("");
+            }
+            else
+            {
+                outLines.AddRange(runBuffer);
+            }
+            runBuffer.Clear();
+            runKey = null;
+            runNonEmpty = 0;
+        }
+
+        foreach (var line in lines)
+        {
+            var t = line.Trim();
+            if (t.Length == 0)
+            {
+                if (runKey is not null) runBuffer.Add(line);
+                else outLines.Add(line);
+                continue;
+            }
+            var eligible = t.Length >= 16 && !t.StartsWith('|') && !t.StartsWith("```", StringComparison.Ordinal) && t != "---";
+            if (eligible && string.Equals(t, runKey, StringComparison.Ordinal))
+            {
+                runNonEmpty++;
+                runBuffer.Add(line);
+                continue;
+            }
+            FlushRun();
+            if (eligible)
+            {
+                runKey = t;
+                runNonEmpty = 1;
+                runBuffer.Add(line);
+            }
+            else
+            {
+                outLines.Add(line);
+            }
+        }
+        FlushRun();
+        return string.Join("\n", outLines).Trim();
+    }
+
+    private Dictionary<string, string> BuildDocsProImageDataMap()
+    {
+        var imgDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in _docsEmbeddedImages)
+        {
+            if (FolioRichCodec.TryReadImageDimensions(kv.Value, out _, out _, out _, out var mime))
+                imgDict[kv.Key] = $"data:{mime};base64,{Convert.ToBase64String(kv.Value)}";
+        }
+        return imgDict;
+    }
+
+    private void StreamPreviewToDocsProCanvas(string partialRaw, DocScholarlyPreset? requestedPreset)
+    {
+        if (_closing || _activeDocTool != ActiveDocTool.DocsStudio) return;
+        var (nextLayout, cleanBody) = ParseAiDocsProOutput(partialRaw, requestedPreset, enablePageNumbersDefault: true);
+        if (DocsProWebActive)
+        {
+            if (nextLayout != _docsPageLayout)
+            {
+                _docsPageLayout = nextLayout;
+                SyncDocsRibbonPickers();
+                UpdateDocsLayoutStatusLabel();
+            }
+            var layoutObj = JsonSerializer.Deserialize<JsonElement>(FolioRichCodec.SerializeLayoutJson(nextLayout));
+            var imgs = _docsEmbeddedImages.Count > 0 ? BuildDocsProImageDataMap() : null;
+            PostDocsProMessage(new { type = "streamPreview", markup = cleanBody, layout = layoutObj, images = imgs });
+        }
+        else
+        {
+            _docsStudioAssigning = true;
+            DocsEditorBox.Text = cleanBody;
+            _docsStudioAssigning = false;
+            RenderDocsStudioPreview();
+            UpdateDocsStudioStats();
+        }
+    }
+
+    private void ApplyAiGeneratedDocumentToDocsPro(
+        string rawOutput,
+        DocScholarlyPreset? requestedPreset,
+        bool replaceDocument,
+        bool replaceSelection)
+    {
+        var (nextLayout, cleanBody) = ParseAiDocsProOutput(rawOutput, requestedPreset, replaceDocument);
+        if (nextLayout != _docsPageLayout)
+            ApplyDocsPageLayout(nextLayout);
+
+        var curText = DocsEditorBox.Text ?? "";
+        if (curText != _docsUndoSnapshot)
+        {
+            _docsUndo.Push(_docsUndoSnapshot);
+            _docsUndoSnapshot = curText;
+        }
+
+        if (replaceDocument)
+        {
+            if (curText != cleanBody) _docsUndo.Push(curText);
+            _docsStudioAssigning = true;
+            DocsEditorBox.Text = cleanBody;
+            _docsStudioAssigning = false;
+            _docsUndoSnapshot = cleanBody;
+            ReloadDocsCitationsFromMarkup(cleanBody);
+            _docsCitations = FolioAiWorkbookAndDeckService.SyncReferencesIntoCitationsState(cleanBody, _docsCitations);
+            RenderDocsStudioPreview();
+            if (DocsProWebActive) SyncDocToDocsProWebView(force: true);
+            UpdateDocsStudioStats();
+            UpdateDocsProHelpText();
+            RefreshCommands();
+            return;
+        }
+
+        if (DocsProWebActive)
+        {
+            PostDocsProMessage(new
+            {
+                type = "insertMarkup",
+                markup = cleanBody,
+                replaceSelection,
+            });
+            return;
+        }
+
+        if (replaceSelection && DocsEditorBox.SelectionLength > 0)
+        {
+            var start = DocsEditorBox.SelectionStart;
+            var len = DocsEditorBox.SelectionLength;
+            var next = start + len <= curText.Length
+                ? string.Concat(curText.AsSpan(0, start), cleanBody, curText.AsSpan(start + len))
+                : cleanBody;
+            _docsUndo.Push(curText);
+            _docsStudioAssigning = true;
+            DocsEditorBox.Text = next;
+            _docsStudioAssigning = false;
+            _docsUndoSnapshot = next;
+        }
+        else
+        {
+            var next = string.IsNullOrWhiteSpace(curText) ? cleanBody : $"{curText.TrimEnd()}\n\n{cleanBody}";
+            _docsUndo.Push(curText);
+            _docsStudioAssigning = true;
+            DocsEditorBox.Text = next;
+            _docsStudioAssigning = false;
+            _docsUndoSnapshot = next;
+        }
+        RenderDocsStudioPreview();
+        UpdateDocsStudioStats();
+        RefreshCommands();
+    }
+
     private void SyncDocToDocsProWebView(bool force = false)
     {
         if (!_docsProReady || DocsProWebView.CoreWebView2 is null || _activeDocTool != ActiveDocTool.DocsStudio) return;
@@ -286,14 +533,7 @@ public sealed partial class MainWindow
         if (!force && markup == _docsProLastPostedMarkup) return;
         _docsProLastPostedMarkup = markup;
 
-        var imgDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in _docsEmbeddedImages)
-        {
-            if (FolioRichCodec.TryReadImageDimensions(kv.Value, out _, out _, out _, out var mime))
-            {
-                imgDict[kv.Key] = $"data:{mime};base64,{Convert.ToBase64String(kv.Value)}";
-            }
-        }
+        var imgDict = BuildDocsProImageDataMap();
 
         var layoutObj = JsonSerializer.Deserialize<JsonElement>(FolioRichCodec.SerializeLayoutJson(_docsPageLayout));
         PostDocsProMessage(new
@@ -352,6 +592,7 @@ public sealed partial class MainWindow
             DocScholarlyPreset.Mla9 => "MLA 9",
             DocScholarlyPreset.Chicago => "Chicago",
             DocScholarlyPreset.Ieee => "IEEE 2-Col",
+            DocScholarlyPreset.UniversityCover => "University Cover",
             _ => "Docs Pro",
         };
         DocxMode.Text = string.Create(CultureInfo.InvariantCulture,
@@ -455,8 +696,10 @@ public sealed partial class MainWindow
                 "Chicago Manual of Style · Times New Roman 12 pt, 1\" margins & Bibliography"),
             DocScholarlyPreset.Ieee => ("IEEE-Paper.docx", DocxWriter.IeeeStarterTemplate,
                 "IEEE Conference Two-Column · Times New Roman 10 pt, 0.75\" margins, 2 columns"),
+            DocScholarlyPreset.UniversityCover => ("Coursework-CoverSheet.docx", DocxWriter.UniversityCoverStarterTemplate,
+                "University Cover Sheet · Times New Roman 12 pt, uniform coursework cover & References"),
             _ => ("APA7-Manuscript.docx", DocxWriter.Apa7thStarterTemplate,
-                "APA 7th Manuscript · Times New Roman 12 pt, 1\" margins, double spacing & hanging references"),
+                "APA 7th Student Paper · Times New Roman 12 pt, 1\" margins, double spacing & hanging references"),
         };
         DisplayDocsStudio(path: null, title: title, markup: markup, statusNote: note, initialLayout: DocPageLayout.ForPreset(preset));
         ShowMakawToast($"Opened {preset} template");

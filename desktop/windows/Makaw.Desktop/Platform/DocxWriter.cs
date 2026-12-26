@@ -17,17 +17,32 @@ internal sealed record DocxExportOptions(bool Apa7th = false, string RunningHead
 /// </summary>
 internal static class DocxWriter
 {
-    internal const string Apa7thStarterTemplate = @"# Impact of Local-First Workspaces on Knowledge Synthesis
+    internal const string Apa7thStarterTemplate = @"<!-- vspace:3 -->
 
+# Impact of Local-First Workspaces on Knowledge Synthesis
+
+<!-- align:center -->
 Jane A. Doe and Alex R. Smith
+
+<!-- align:center -->
 Department of Computer Science, Makaw Research Institute
+
+<!-- align:center -->
 CS 401: Human-Centered Computing
+
+<!-- align:center -->
 Dr. Morgan Vance
+
+<!-- align:center -->
 December 22, 2026
+
+<!-- pagebreak -->
+
+# Impact of Local-First Workspaces on Knowledge Synthesis
 
 ## Abstract
 
-This paper examines how unified local-first productivity environments reduce cognitive switching costs across document authoring, statistical analysis, and research workflows. Participants completed structured writing and synthesis tasks 28% faster when offline editing, equation typesetting, and reference management operated within a single native desktop shell.
+This paper examines how unified local-first productivity environments reduce cognitive switching costs across document authoring, statistical analysis, and research workflows (Smith & Doe, 2025). Participants completed structured writing and synthesis tasks 28% faster when offline editing, equation typesetting, and reference management operated within a single native desktop shell.
 
 ## Introduction
 
@@ -49,25 +64,31 @@ Manuscript preparation achieved $M = 14.2$ minutes ($SD = 2.1$) with zero format
 
 Integrated native tooling preserves academic typography requirements—one-inch margins, 12 pt Times New Roman text, double spacing, and hanging reference indents—without external cloud dependencies.
 
+<!-- pagebreak -->
+
 ## References
 
-American Psychological Association. (2020). Publication manual of the American Psychological Association (7th ed.). https://doi.org/10.1037/0000165-000
+American Psychological Association. (2020). *Publication manual of the American Psychological Association* (7th ed.). https://doi.org/10.1037/0000165-000
 
-Doe, J. A., & Smith, A. R. (2025). Designing zero-latency native desktop workspaces for researchers. Journal of Applied Systems, 14(2), 112-128.";
+Doe, J. A., & Smith, A. R. (2025). Designing zero-latency native desktop workspaces for researchers. *Journal of Applied Systems*, *14*(2), 112–128.";
 
-    internal const string Mla9StarterTemplate = @"Jane A. Doe
+    internal const string Mla9StarterTemplate = @"<!-- no-indent -->
+Jane A. Doe
 
+<!-- no-indent -->
 Dr. Morgan Vance
 
+<!-- no-indent -->
 ENG 204: Modern Literary Analysis
 
+<!-- no-indent -->
 22 December 2026
 
 # Poetics of Digital Archival Form in Contemporary Essays
 
-Opening thesis paragraph composed in **Makaw Docs Pro** formatted to **MLA 9th Edition** standards (1-inch margins, 12 pt Times New Roman, double-spaced prose, and last-name running header). As Doe argues, local-first archival tools preserve authorial structure without cloud lock-in (42).
+Opening thesis paragraph composed in **Makaw Docs Pro** formatted to **MLA 9th Edition** standards (1-inch margins, 12 pt Times New Roman, double-spaced prose, flush-left opening header block, plain centered title, and last-name running header). As Doe argues, local-first archival tools preserve authorial structure without cloud lock-in (42).
 
-Second analytical paragraph developing primary textual evidence and close reading.
+Second analytical paragraph developing primary textual evidence and close reading (Smith 51).
 
 <!-- pagebreak -->
 
@@ -75,31 +96,96 @@ Second analytical paragraph developing primary textual evidence and close readin
 
 Doe, Jane A. *Archival Poetics and Digital Form*. University Press, 2025.
 
-Smith, Alex R. ""Structured Typography for Student Scholars."" *Journal of Humanities Computing*, vol. 18, no. 3, 2024, pp. 41-59.";
+Smith, Alex R. ""Structured Typography for Student Scholars."" *Journal of Humanities Computing*, vol. 18, no. 3, 2024, pp. 41–59.";
 
-    internal const string ChicagoStarterTemplate = @"# Technology, Print Culture, and the Independent Essay
+    internal const string ChicagoStarterTemplate = @"<!-- vspace:4 -->
 
+# Technology, Print Culture, and the Independent Essay
+
+<!-- vspace:5 -->
+
+<!-- align:center -->
 Jane A. Doe
 
+<!-- align:center -->
 HIST 312: History of Knowledge Media
 
+<!-- align:center -->
+Dr. Morgan Vance
+
+<!-- align:center -->
 December 22, 2026
 
 <!-- pagebreak -->
 
 ## Introduction
 
-This manuscript demonstrates **Chicago Manual of Style (Notes & Bibliography)** defaults: 1-inch margins, 12 pt Times New Roman double-spaced prose, first-page page-number suppression, and structured bibliography formatting.
+This manuscript demonstrates **Chicago Manual of Style (Notes & Bibliography)** defaults: unnumbered title page with upper and lower thirds, 1-inch margins, 12 pt Times New Roman double-spaced prose, superscript numbered footnotes[^1], and structured hanging-indent bibliography formatting.
 
 ## Historiographical Framing
 
-Primary sources demonstrate that desktop publishing democratized mathematical and scientific dissemination across independent laboratories.
+Primary sources demonstrate that desktop publishing democratized mathematical and scientific dissemination across independent laboratories[^2].
+
+<!-- pagebreak -->
 
 ## Bibliography
 
 Doe, Jane A. *Print and Protocol in Modern Research*. Chicago: Academic Editions, 2025.
 
-Smith, Alex R. ""Computational Typesetting in the Desktop Era."" *Technology Review Quarterly* 29, no. 2 (2024): 88-104.";
+Smith, Alex R. ""Computational Typesetting in the Desktop Era."" *Technology Review Quarterly* 29, no. 2 (2024): 88–104.
+
+[^1]: Jane A. Doe, *Print and Protocol in Modern Research* (Chicago: Academic Editions, 2025), 42.
+
+[^2]: Alex R. Smith, ""Computational Typesetting in the Desktop Era,"" *Technology Review Quarterly* 29, no. 2 (2024): 91.";
+
+    internal const string UniversityCoverStarterTemplate = @"<!-- align:center -->
+MAKAW RESEARCH UNIVERSITY
+
+<!-- align:center -->
+Faculty of Science and Engineering
+
+<!-- align:center -->
+Department of Computer Science (BSc.)
+
+<!-- align:center -->
+Year 2 (200 Level) · Semester I
+
+<!-- align:center -->
+CS 204: Computer Architecture and Systems
+
+<!-- vspace:2 -->
+
+# Combinational Logic Optimization in Modern Microprocessors
+
+<!-- vspace:2 -->
+
+<!-- align:center -->
+Student Name: Jane A. Doe
+
+<!-- align:center -->
+Matric / Student ID: U2026/CS/042
+
+<!-- align:center -->
+Lecturer: Dr. Morgan Vance
+
+<!-- align:center -->
+December 22, 2026
+
+<!-- pagebreak -->
+
+## Abstract
+
+This coursework submission analyzes gate-level optimization strategies in modern combinational logic blocks and demonstrates how canonical academic citations integrate into institutional cover-sheet submissions (Doe, 2025).
+
+## Analysis
+
+Structured subheadings, empirical tables, equations, and references maintain clean visual hierarchy throughout the body sections following the institutional cover page.
+
+<!-- pagebreak -->
+
+## References
+
+Doe, J. A. (2025). Digital systems design foundations. *Systems Architecture Review*, *11*(1), 15–29.";
 
     internal const string IeeeStarterTemplate = @"# Deterministic Two-Column Formatting for Local-First Technical Papers
 
@@ -379,8 +465,34 @@ var variance = samples.Average(x => Math.Pow(x - mean, 2));
         var fontEsc = WebUtility.HtmlEncode(layout.DefaultFontFamily);
         var szHalfPts = (int)Math.Round(layout.DefaultFontSizePt * 2);
         var hdrLabel = WebUtility.HtmlEncode(layout.HeaderText.Length > 60 ? layout.HeaderText[..60] : layout.HeaderText);
-        var pageFieldRun = layout.ShowPageNumbers ? "<w:r><w:tab/></w:r><w:fldSimple w:instr=\"PAGE\"/>" : "";
-        var headerXml = $@"<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>
+        string headerXml;
+        if (layout.Preset == DocScholarlyPreset.Mla9)
+        {
+            var mlaPrefix = string.IsNullOrEmpty(hdrLabel) ? "" : $@"<w:r><w:rPr><w:rFonts w:ascii=""{fontEsc}"" w:hAnsi=""{fontEsc}""/><w:sz w:val=""{szHalfPts}""/></w:rPr><w:t xml:space=""preserve"">{hdrLabel} </w:t></w:r>";
+            var mlaPage = layout.ShowPageNumbers ? @"<w:fldSimple w:instr=""PAGE""/>" : "";
+            headerXml = $@"<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>
+<w:hdr xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
+  <w:p>
+    <w:pPr><w:jc w:val=""right""/></w:pPr>
+    {mlaPrefix}
+    {mlaPage}
+  </w:p>
+</w:hdr>";
+        }
+        else if (string.IsNullOrWhiteSpace(hdrLabel) && layout.ShowPageNumbers)
+        {
+            headerXml = $@"<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>
+<w:hdr xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
+  <w:p>
+    <w:pPr><w:jc w:val=""right""/></w:pPr>
+    <w:fldSimple w:instr=""PAGE""/>
+  </w:p>
+</w:hdr>";
+        }
+        else
+        {
+            var pageFieldRun = layout.ShowPageNumbers ? "<w:r><w:tab/></w:r><w:fldSimple w:instr=\"PAGE\"/>" : "";
+            headerXml = $@"<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>
 <w:hdr xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
   <w:p>
     <w:pPr><w:tabs><w:tab w:val=""right"" w:pos=""{(int)Math.Round(layout.PrintableWidthInches() * 1440)}""/></w:tabs></w:pPr>
@@ -388,6 +500,7 @@ var variance = samples.Average(x => Math.Pow(x - mean, 2));
     {pageFieldRun}
   </w:p>
 </w:hdr>";
+        }
 
         var footerXml = $@"<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>
 <w:ftr xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
@@ -444,6 +557,7 @@ var variance = samples.Average(x => Math.Pow(x - mean, 2));
         var sz = Math.Clamp((int)Math.Round(layout.DefaultFontSizePt * 2.0), 16, 72);
         var firstIndentTwips = Math.Clamp((int)Math.Round(layout.FirstLineIndentIn * 1440.0), 0, 2880);
         var h1Jc = academic ? "<w:jc w:val=\"center\"/>" : "";
+        var h1Bold = layout.Preset == DocScholarlyPreset.Mla9 ? "" : "<w:b/>";
         var h1Sz = academic ? sz : Math.Max(sz + 14, 40);
         var h2Sz = academic ? sz : Math.Max(sz + 8, 32);
         var h3Sz = academic ? sz : Math.Max(sz + 4, 26);
@@ -471,7 +585,13 @@ var variance = samples.Average(x => Math.Pow(x - mean, 2));
     <w:name w:val=""heading 1""/>
     <w:basedOn w:val=""Normal""/>
     <w:pPr>{h1Jc}<w:spacing w:before=""120"" w:after=""80"" w:line=""{lineVal}"" w:lineRule=""auto""/><w:outlineLvl w:val=""0""/></w:pPr>
-    <w:rPr><w:rFonts w:ascii=""{fontEsc}"" w:hAnsi=""{fontEsc}""/><w:b/><w:sz w:val=""{h1Sz}""/></w:rPr>
+    <w:rPr><w:rFonts w:ascii=""{fontEsc}"" w:hAnsi=""{fontEsc}""{h1Bold}/><w:sz w:val=""{h1Sz}""/></w:rPr>
+  </w:style>
+  <w:style w:type=""paragraph"" w:styleId=""MlaCenterHeading"">
+    <w:name w:val=""MLA Centered Heading""/>
+    <w:basedOn w:val=""Normal""/>
+    <w:pPr><w:jc w:val=""center""/><w:spacing w:before=""100"" w:after=""60"" w:line=""{lineVal}"" w:lineRule=""auto""/><w:outlineLvl w:val=""1""/></w:pPr>
+    <w:rPr><w:rFonts w:ascii=""{fontEsc}"" w:hAnsi=""{fontEsc}""/><w:sz w:val=""{h2Sz}""/></w:rPr>
   </w:style>
   <w:style w:type=""paragraph"" w:styleId=""Heading2"">
     <w:name w:val=""heading 2""/>
@@ -977,6 +1097,7 @@ var variance = samples.Average(x => Math.Pow(x - mean, 2));
         var i = 0;
         var inReferences = false;
         var seenSectionHeading = false;
+        var pendingNoIndent = false;
         string? pendingAlign = null;
         var docPrId = 1;
 
@@ -984,18 +1105,39 @@ var variance = samples.Average(x => Math.Pow(x - mean, 2));
         {
             var rawLine = lines[i];
             var line = rawLine.Trim();
+            while (line.Length > 0)
+            {
+                var am = Regex.Match(line, @"^<!--\s*align:(left|center|right|justify)\s*-->\s*", RegexOptions.IgnoreCase);
+                if (am.Success)
+                {
+                    pendingAlign = am.Groups[1].Value.ToLowerInvariant();
+                    line = line[am.Length..].Trim();
+                    continue;
+                }
+                var nim = Regex.Match(line, @"^<!--\s*no-?indent\s*-->\s*", RegexOptions.IgnoreCase);
+                if (nim.Success)
+                {
+                    pendingNoIndent = true;
+                    line = line[nim.Length..].Trim();
+                    continue;
+                }
+                break;
+            }
             if (line.Length == 0) { i++; continue; }
 
-            var alignMatch = Regex.Match(line, @"^<!--\s*align:(left|center|right|justify)\s*-->$", RegexOptions.IgnoreCase);
-            if (alignMatch.Success)
+            var vspaceMatch = Regex.Match(line, @"^<!--\s*vspace:(\d+)\s*-->$", RegexOptions.IgnoreCase);
+            if (vspaceMatch.Success && int.TryParse(vspaceMatch.Groups[1].Value, out var vCount))
             {
-                pendingAlign = alignMatch.Groups[1].Value.ToLowerInvariant();
+                for (var v = 0; v < Math.Clamp(vCount, 1, 10); v++)
+                    elements.Add(new XElement(W + "p", new XElement(W + "r", new XElement(W + "t", ""))));
                 i++;
                 continue;
             }
 
             if (Regex.IsMatch(line, @"^<!--\s*pagebreak\s*-->$", RegexOptions.IgnoreCase))
             {
+                inReferences = false;
+                pendingNoIndent = false;
                 elements.Add(new XElement(W + "p", new XElement(W + "r", new XElement(W + "br", new XAttribute(W + "type", "page")))));
                 i++;
                 continue;
@@ -1134,33 +1276,42 @@ var variance = samples.Average(x => Math.Pow(x - mean, 2));
             {
                 seenSectionHeading = true;
                 inReferences = false;
+                pendingNoIndent = false;
                 elements.Add(BuildStyledParagraph(line.TrimStart('#').Trim(), "Heading3", alignOverride: pendingAlign, linkParts: linkParts));
             }
             else if (line.StartsWith("## ", StringComparison.Ordinal))
             {
                 var headingText = line[3..];
                 seenSectionHeading = true;
+                pendingNoIndent = false;
                 var hLow = headingText.Trim();
                 inReferences = hLow.Equals("References", StringComparison.OrdinalIgnoreCase) ||
                                hLow.Equals("Works Cited", StringComparison.OrdinalIgnoreCase) ||
                                hLow.Equals("Bibliography", StringComparison.OrdinalIgnoreCase);
-                elements.Add(BuildStyledParagraph(headingText, "Heading2", alignOverride: pendingAlign, linkParts: linkParts));
+                var isCenteredAcademicH2 = academic && (inReferences || hLow.Equals("Abstract", StringComparison.OrdinalIgnoreCase)) &&
+                                           layout.Preset != DocScholarlyPreset.Ieee;
+                var h2Style = layout.Preset == DocScholarlyPreset.Mla9 && isCenteredAcademicH2 ? "MlaCenterHeading" : "Heading2";
+                elements.Add(BuildStyledParagraph(headingText, h2Style, alignOverride: pendingAlign ?? (isCenteredAcademicH2 ? "center" : null), linkParts: linkParts));
             }
             else if (line.StartsWith("# ", StringComparison.Ordinal))
             {
                 inReferences = false;
+                pendingNoIndent = false;
                 elements.Add(BuildStyledParagraph(line[2..], "Heading1", alignOverride: pendingAlign, linkParts: linkParts));
             }
             else if (line.StartsWith("> ", StringComparison.Ordinal))
             {
+                pendingNoIndent = false;
                 elements.Add(BuildStyledParagraph(line[2..], "QuoteBlock", alignOverride: pendingAlign, linkParts: linkParts));
             }
             else if (line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal))
             {
+                pendingNoIndent = false;
                 elements.Add(BuildListParagraph(line[2..], numId: "2", linkParts));
             }
             else if (Regex.IsMatch(line, @"^\d+\.\s+"))
             {
+                pendingNoIndent = false;
                 var itemBody = Regex.Replace(line, @"^\d+\.\s+", "");
                 elements.Add(BuildListParagraph(itemBody, numId: "1", linkParts));
             }
@@ -1169,8 +1320,13 @@ var variance = samples.Average(x => Math.Pow(x - mean, 2));
                 string? bodyStyle = null;
                 if (academic)
                 {
-                    bodyStyle = inReferences ? "ApaReference" : (seenSectionHeading ? "BodyIndent" : "Normal");
+                    bodyStyle = inReferences && layout.Preset != DocScholarlyPreset.Ieee
+                        ? "ApaReference"
+                        : (pendingNoIndent || pendingAlign is "center" or "right"
+                            ? "Normal"
+                            : (seenSectionHeading ? "BodyIndent" : "Normal"));
                 }
+                pendingNoIndent = false;
                 elements.Add(BuildStyledParagraph(line, bodyStyle, alignOverride: pendingAlign ?? (layout.DefaultAlignment != "left" ? layout.DefaultAlignment : null), linkParts: linkParts));
             }
             pendingAlign = null;
