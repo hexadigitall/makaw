@@ -19,23 +19,20 @@ import '../../../music/data/services/music_player_service.dart';
 import '../../../terminal/data/workstation_companion_service.dart';
 import '../../data/services/video_player_service.dart';
 import '../../application/lan_peer_discovery.dart';
-import '../../data/services/image_viewer_service.dart';
 import '../../data/services/media_thumbnail_service.dart';
 
-enum MediaCategory { all, music, video, photos, needsAttention }
+enum MediaCategory { all, music, video, needsAttention }
 
-/// Unified Media Library Screen.
+/// Unified Media Library Screen ("Lounge").
 ///
-/// Implements PRD Section 4 & Milestone M3:
-/// "Media Hub > Music + Video + Gallery + Sniffer + Lyrics + Subtitles -> One Library
-/// One Library (Music | Video | Photos), one player system."
+/// Owns Echo (Music) and Cinema (Video) and their shared library/player
+/// surfaces. Photos are NOT part of Lounge — the gallery, photo viewer and
+/// editor live exclusively in the Iris tool (`MakawBrand.gallery`).
 class MediaLibraryPage extends StatefulWidget {
   final MusicPlayerService musicService;
   final VideoPlayerService videoService;
-  final ImageViewerService imageService;
   final void Function(SongInfo song, List<SongInfo> queue) onPlaySong;
   final void Function(VideoFileInfo video) onPlayVideo;
-  final void Function(ImageFileInfo image) onOpenImage;
   final VoidCallback onHome;
   final VoidCallback? onOpenMusicPlayer;
   final VoidCallback? onOpenVideoPlayer;
@@ -48,10 +45,8 @@ class MediaLibraryPage extends StatefulWidget {
     super.key,
     required this.musicService,
     required this.videoService,
-    required this.imageService,
     required this.onPlaySong,
     required this.onPlayVideo,
-    required this.onOpenImage,
     required this.onHome,
     this.onOpenMusicPlayer,
     this.onOpenVideoPlayer,
@@ -111,15 +106,12 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         return [
           ..._filteredVideos.take(8).map((v) => v.filePath),
           ..._filteredSongs.take(6).map((s) => s.filePath),
-          ..._filteredImages.take(10).map((i) => i.filePath),
         ];
       case MediaCategory.music:
       case MediaCategory.needsAttention:
         return _filteredSongs.map((s) => s.filePath).toList();
       case MediaCategory.video:
         return _filteredVideos.map((v) => v.filePath).toList();
-      case MediaCategory.photos:
-        return _filteredImages.map((i) => i.filePath).toList();
     }
   }
 
@@ -155,7 +147,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     await Future.wait([
       widget.musicService.scanAllSongs(force: true),
       widget.videoService.scanAllVideos(force: true),
-      widget.imageService.scanAllImages(force: true),
     ]);
     return TrashUndoOutcome(
       restored.summaryMessage,
@@ -165,7 +156,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
 
   static const _accent = Color(0xFFF87171); // Media Red / Coral
   Color get _surface => MakawColors.of(context).surface;
-  Color get _surfaceHigh => MakawColors.of(context).surfaceHigh;
 
   @override
   void initState() {
@@ -176,18 +166,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       if (!mounted) return;
       widget.musicService.scanAllSongs(force: false);
       widget.videoService.scanAllVideos(force: false);
-      // Photos scan silently when access was already granted (no dialog on
-      // open); first-run grants still happen via the explicit Refresh path.
-      unawaited(() async {
-        try {
-          final available = Platform.isAndroid
-              ? await AndroidMediaAccess.grantedOnly({MediaAccessKind.photos})
-              : const {MediaAccessKind.photos};
-          if (available.contains(MediaAccessKind.photos)) {
-            await widget.imageService.scanAllImages(force: false);
-          }
-        } catch (_) {}
-      }());
     });
   }
 
@@ -208,8 +186,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     final requested = switch (_selectedCategory) {
       MediaCategory.music => {MediaAccessKind.music},
       MediaCategory.video => {MediaAccessKind.video},
-      MediaCategory.photos => {MediaAccessKind.photos},
-      _ => MediaAccessKind.values.toSet(),
+      _ => {MediaAccessKind.music, MediaAccessKind.video},
     };
     try {
       final available = Platform.isAndroid
@@ -224,7 +201,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       await Future.wait<void>([
         if (available.contains(MediaAccessKind.music)) widget.musicService.scanAllSongs(force: true),
         if (available.contains(MediaAccessKind.video)) widget.videoService.scanAllVideos(force: true),
-        if (available.contains(MediaAccessKind.photos)) widget.imageService.scanAllImages(force: true),
       ]);
     } catch (_) {
       if (mounted) {
@@ -289,14 +265,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     if (_searchQuery.isEmpty) return all;
     final q = _searchQuery.toLowerCase();
     return all.where((v) => v.fileName.toLowerCase().contains(q)).toList();
-  }
-
-  List<ImageFileInfo> get _filteredImages {
-    if (_selectedCategory == MediaCategory.needsAttention) return const [];
-    final all = widget.imageService.allImages;
-    if (_searchQuery.isEmpty) return all;
-    final q = _searchQuery.toLowerCase();
-    return all.where((img) => img.fileName.toLowerCase().contains(q)).toList();
   }
 
   @override
@@ -554,7 +522,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
     await Future.wait([
       widget.musicService.scanAllSongs(force: true),
       widget.videoService.scanAllVideos(force: true),
-      widget.imageService.scanAllImages(force: true),
     ]);
     if (!mounted) return;
     if (choice == 'trash') {
@@ -835,7 +802,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                     controller: _searchController,
                     style: TextStyle(color: c.textPrimary, fontSize: 14),
                     decoration: InputDecoration(
-                      hintText: 'Search Echo, Cinema, or Iris...',
+                      hintText: 'Search Echo or Cinema...',
                       hintStyle: TextStyle(color: c.textSubtle, fontSize: 14),
                       border: InputBorder.none,
                       isDense: true,
@@ -867,9 +834,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                 const SizedBox(width: 8),
                 _buildCategoryPill(MakawBrand.video, MediaCategory.video, Icons.play_circle_outline_rounded,
                     semanticLabel: MakawBrand.videoLabel),
-                const SizedBox(width: 8),
-                _buildCategoryPill(MakawBrand.gallery, MediaCategory.photos, Icons.photo_library_outlined,
-                    semanticLabel: MakawBrand.photosLabel),
                 const SizedBox(width: 8),
                 _buildCategoryPill('Needs Attention', MediaCategory.needsAttention, Icons.flag_outlined),
               ],
@@ -942,9 +906,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       case MediaCategory.video:
         content = _buildVideoGrid(isDesktop);
         break;
-      case MediaCategory.photos:
-        content = _buildPhotoGrid(isDesktop);
-        break;
       case MediaCategory.needsAttention:
         content = _buildNeedsAttentionList();
         break;
@@ -956,7 +917,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         await Future.wait([
           widget.musicService.scanAllSongs(force: true),
           widget.videoService.scanAllVideos(force: true),
-          widget.imageService.scanAllImages(),
         ]);
       },
       child: content,
@@ -966,9 +926,8 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   Widget _buildAllUnified(bool isDesktop) {
     final songs = _filteredSongs;
     final videos = _filteredVideos;
-    final images = _filteredImages;
 
-    if (songs.isEmpty && videos.isEmpty && images.isEmpty) {
+    if (songs.isEmpty && videos.isEmpty) {
       return _buildEmptyState('No media found', 'Scan your device or download media to get started.');
     }
 
@@ -1003,20 +962,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           ),
           const SizedBox(height: 8),
           ...songs.take(6).map((s) => _buildSongTile(s, songs)),
-          const SizedBox(height: 24),
-        ],
-        if (images.isNotEmpty) ...[
-          _buildSectionHeader('${MakawBrand.gallery} (${images.length})', () => _setCategory(MediaCategory.photos)),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 110,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: images.length.clamp(0, 10),
-              separatorBuilder: (_, __) => const SizedBox(width: 10),
-              itemBuilder: (ctx, i) => _buildPhotoCard(images[i]),
-            ),
-          ),
         ],
       ],
     );
@@ -1455,73 +1400,6 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                 style: TextStyle(color: isCurrent ? _accent : MakawColors.of(context).textPrimary, fontSize: 12, fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500),
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPhotoGrid(bool isDesktop) {
-    final images = _filteredImages;
-    if (images.isEmpty) {
-      return _buildEmptyState('No photos found', 'No photo files detected in storage.');
-    }
-    final cols = isDesktop ? 6 : 3;
-    return GridView.builder(
-      padding: const EdgeInsets.all(16),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: cols,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-      ),
-      itemCount: images.length,
-      itemBuilder: (ctx, i) => _buildPhotoCard(images[i]),
-    );
-  }
-
-  Widget _buildPhotoCard(ImageFileInfo image) {
-    final selected = _selectedPaths.contains(image.filePath);
-    return InkWell(
-      onLongPress: () => _toggleSelectPath(image.filePath),
-      onTap: () => _selectMode ? _toggleSelectPath(image.filePath) : widget.onOpenImage(image),
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        width: 100,
-        height: 100,
-        decoration: BoxDecoration(
-          color: _surfaceHigh,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? const Color(0xFF38BDF8) : Colors.transparent,
-            width: selected ? 2.2 : 0,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image(
-              image: ResizeImage(
-                FileImage(File(image.filePath)),
-                width: 220,
-                height: 220,
-              ),
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => const Center(
-                child: Icon(Icons.image_rounded, color: Colors.white24, size: 32),
-              ),
-            ),
-            if (_selectMode)
-              Positioned(
-                top: 4,
-                right: 4,
-                child: Icon(
-                  selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                  color: selected ? const Color(0xFF38BDF8) : Colors.white70,
-                  size: 20,
-                ),
-              ),
           ],
         ),
       ),

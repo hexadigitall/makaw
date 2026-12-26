@@ -110,7 +110,7 @@ class HomeQuickActionsStore {
       icon: Icons.video_collection_outlined,
       darkColor: Color(0xFFFB7185),
       lightColor: Color(0xFFE11D48),
-      description: 'Unified Echo (Music), Cinema (Video) & Iris (Photos)',
+      description: 'Open Echo (Music) & Cinema (Video)',
     ),
     HomeQuickActionId.iris: HomeQuickActionSpec(
       id: HomeQuickActionId.iris,

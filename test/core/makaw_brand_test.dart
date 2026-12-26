@@ -162,7 +162,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Lounge header and category pills expose Echo, Cinema and Iris',
+  testWidgets('Lounge header and category pills expose Echo and Cinema only — Iris lives in its own tool',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(360, 780);
@@ -178,10 +178,8 @@ void main() {
         home: MediaLibraryPage(
           musicService: MusicPlayerService(),
           videoService: VideoPlayerService(),
-          imageService: ImageViewerService(),
           onPlaySong: (_, __) {},
           onPlayVideo: (_) {},
-          onOpenImage: (_) {},
           onHome: () {},
         ),
       ),
@@ -193,10 +191,11 @@ void main() {
     expect(find.text('Media Library'), findsOneWidget);
     expect(find.text('Echo'), findsOneWidget);
     expect(find.text('Cinema'), findsOneWidget);
-    expect(find.text('Iris'), findsOneWidget);
     expect(find.byTooltip('Echo (Music)'), findsOneWidget);
     expect(find.byTooltip('Cinema (Video)'), findsOneWidget);
-    expect(find.byTooltip('Iris (Photos)'), findsOneWidget);
+    // Photos were removed from Lounge — Iris is the gallery/photo tool.
+    expect(find.text('Iris'), findsNothing);
+    expect(find.byTooltip('Iris (Photos)'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

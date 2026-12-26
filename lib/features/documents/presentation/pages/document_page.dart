@@ -444,7 +444,9 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
   // ── Create (`+` FAB) ───────────────────────────────────────────────────────
 
   Widget _buildCreateFab() {
-    final maxMenuHeight = MediaQuery.of(context).size.height * 0.62;
+    // 10 create entries (incl. Document/Slides/Sheet) need most of the
+    // screen; 0.62 clipped the last entries behind the FAB.
+    final maxMenuHeight = MediaQuery.of(context).size.height * 0.82;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -2147,11 +2149,29 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
     );
   }
 
+  /// Scan entry points that are user-initiated must request folder access
+  /// first: [DocumentService.scanAllDocuments] intentionally never opens a
+  /// permission screen (launch/lifecycle scans stay silent), so calling it
+  /// directly from "Scan Library" left a reinstall at 0 documents with no
+  /// feedback and no recovery.
+  Future<void> _scanLibraryWithAccess() async {
+    if (!await _service.requestFolderScanAccess()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Folder scanning is off. Allow all-files access, or open an individual document.'),
+        ));
+      }
+      return;
+    }
+    await _service.scanAllDocuments();
+  }
+
   Future<void> _handlePullRefresh() async {
     if (_isPullRefreshing) return;
     setState(() => _isPullRefreshing = true);
     try {
-      await _service.scanAllDocuments();
+      await _scanLibraryWithAccess();
     } finally {
       if (mounted) setState(() => _isPullRefreshing = false);
     }
@@ -2181,7 +2201,7 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
                 const CircularProgressIndicator(strokeWidth: 2, color: _kAccent)
               else
                 OutlinedButton.icon(
-                  onPressed: _service.scanAllDocuments,
+                  onPressed: _scanLibraryWithAccess,
                   icon: const Icon(Icons.refresh_rounded, size: 18),
                   label: const Text('Scan Library'),
                 ),

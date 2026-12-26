@@ -176,10 +176,8 @@ void main() {
           MediaLibraryPage(
             musicService: musicSvc,
             videoService: videoSvc,
-            imageService: imageSvc,
             onPlaySong: (_, __) {},
             onPlayVideo: (_) {},
-            onOpenImage: (_) {},
             onHome: () {},
           ),
         ),

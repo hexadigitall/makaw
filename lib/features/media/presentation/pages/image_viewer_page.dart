@@ -1,8 +1,11 @@
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
+import '../../../../core/platform/android_media_access.dart';
+import '../../../../core/utils/stable_path_id.dart';
 import '../../data/services/image_viewer_service.dart';
 import 'iris_editor_page.dart';
 import '../../../documents/data/services/file_action_service.dart';
@@ -15,8 +18,22 @@ import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../../core/ui/makaw_toast.dart';
 import '../../../../core/ui/selection_action_bar.dart';
 
+/// Iris — the gallery and photo tool (`MakawBrand.gallery`).
+///
+/// Owns everything photo-related: device photo gallery (grouped by date,
+/// folders, favourites, trash), full-screen viewer (zoom, share, copy/move,
+/// delete, details), and entry into [IrisEditorPage] (crop, adjust, filters,
+/// background removal, OCR). Lounge no longer contains any photo features.
+///
+/// Opened from Home (Apps tile or quick action), the file viewer, or with an
+/// [initialImagePath] to land directly on one photo (e.g. from Files/Home
+/// recent). Scanning requests photo access when needed; a silent scan runs
+/// when access was already granted.
 class ImageViewerWidget extends ConsumerStatefulWidget {
-  const ImageViewerWidget({super.key});
+  /// Optional photo to open straight in the full-screen viewer.
+  final String? initialImagePath;
+
+  const ImageViewerWidget({super.key, this.initialImagePath});
 
   @override
   ConsumerState<ImageViewerWidget> createState() => _ImageViewerWidgetState();
@@ -27,6 +44,8 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   String? _selectedFolder;
   ImageFileInfo? _viewerImage;
   bool _selectMode = false;
+  bool _standaloneViewer = false;
+  int _viewerEpoch = 0;
   final Set<int> _selectedIds = {};
   final _kAccent = const Color(0xFF818CF8);
   MakawColors get _c => MakawColors.of(context);
@@ -42,9 +61,90 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
     super.initState();
     _boundService = ref.read(imageViewerServiceProvider) ?? ImageViewerService();
     _service.addListener(_onServiceChanged);
-    if (_service.allImages.isEmpty && !_service.isScanning) {
-      // scan disabled — see main.dart
+    final initial = widget.initialImagePath;
+    if (initial != null && initial.isNotEmpty) {
+      final file = File(initial);
+      _viewerImage = ImageFileInfo(
+        id: stablePathId(initial),
+        filePath: initial,
+        fileName: p.basename(initial),
+        folder: p.basename(p.dirname(initial)),
+        dateTime: file.existsSync() ? file.statSync().modified : null,
+        fileSize: file.existsSync() ? file.lengthSync() : 0,
+      );
+      _page = 'viewer';
+      _standaloneViewer = true;
     }
+    // Silent scan when photo access was already granted — but never behind
+    // a single-photo viewer (the user asked for one photo, not a library
+    // scan), and never force-rescan merely because the catalog is empty
+    // (that would rescan on every open when there simply are no photos).
+    // The empty state and the refresh action run the explicit permission
+    // request instead.
+    if (!_standaloneViewer) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _silentScan());
+    }
+  }
+
+  Future<void> _silentScan() async {
+    final svc = _service;
+    if (svc.isScanning || !mounted) return;
+    try {
+      if (Platform.isAndroid) {
+        final available =
+            await AndroidMediaAccess.grantedOnly({MediaAccessKind.photos});
+        if (available.contains(MediaAccessKind.photos)) {
+          await svc.scanAllImages(force: svc.isCatalogDirty);
+        }
+      } else {
+        await svc.scanAllImages(force: svc.isCatalogDirty);
+      }
+    } catch (_) {}
+  }
+
+  /// Explicit refresh: asks for photo access (if needed) then scans.
+  Future<void> _requestPhotosAccessAndScan() async {
+    final svc = _service;
+    if (svc.isScanning) return;
+    try {
+      if (Platform.isAndroid) {
+        final available =
+            await AndroidMediaAccess.request({MediaAccessKind.photos});
+        if (!available.contains(MediaAccessKind.photos)) {
+          if (mounted) {
+            MakawToast.warning(
+              context,
+              'Photo access is needed to show images. Enable it in Android app settings.',
+            );
+          }
+          return;
+        }
+      }
+      await svc.scanAllImages(force: true);
+    } catch (e) {
+      if (mounted) MakawToast.error(context, 'Photo scan failed: $e');
+    }
+  }
+
+  Future<void> _pickAndEditPhoto() async {
+    try {
+      final res = await FilePicker.platform.pickFiles(type: FileType.image);
+      final path = res?.files.isNotEmpty == true ? res!.files.first.path : null;
+      if (path == null || path.isEmpty || !mounted) return;
+      await _openEditorPath(path);
+    } catch (e) {
+      if (mounted) MakawToast.error(context, 'Could not open the photo picker: $e');
+    }
+  }
+
+  Future<void> _openEditorPath(String path) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => IrisEditorPage(filePath: path)),
+    );
+    await _reloadImagesAfterMutation();
+    // Refresh the viewer image in case the editor overwrote this path in
+    // place (FileImage is cached by path).
+    if (mounted) setState(() => _viewerEpoch++);
   }
 
   void _onServiceChanged() {
@@ -86,7 +186,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(title, style: TextStyle(color: _c.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
-                Text('Makaw Photos', style: TextStyle(color: _c.textMuted, fontSize: 10.5, fontWeight: FontWeight.w500)),
+                Text('Gallery · Photos & Editor', style: TextStyle(color: _c.textMuted, fontSize: 10.5, fontWeight: FontWeight.w500)),
               ],
             ),
       leading: IconButton(
@@ -105,6 +205,16 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
         },
       ),
       actions: [
+        IconButton(
+          icon: Icon(Icons.add_photo_alternate_outlined, color: _c.textPrimary),
+          tooltip: 'Open a photo in Iris Editor',
+          onPressed: _pickAndEditPhoto,
+        ),
+        IconButton(
+          icon: Icon(Icons.refresh_rounded, color: _c.textPrimary),
+          tooltip: 'Scan photos',
+          onPressed: _requestPhotosAccessAndScan,
+        ),
         if (isPhotos || isFolders)
           PopupMenuButton<String>(
             icon: Icon(Icons.more_vert, color: _c.textPrimary),
@@ -112,8 +222,10 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
               if (v == 'select') setState(() => _selectMode = !_selectMode);
               else if (v == 'trash') _openTrashPage();
               else if (v == 'favorites') setState(() => _page = 'favorites');
+              else if (v == 'edit') _pickAndEditPhoto();
             },
             itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: ListTile(leading: Icon(Icons.auto_fix_high_rounded), title: Text('Edit a photo…'))),
               PopupMenuItem(value: 'select', child: ListTile(leading: Icon(Icons.checklist), title: Text('Select items'))),
               PopupMenuItem(value: 'trash', child: ListTile(leading: Icon(Icons.delete_outline), title: Text('Trash'))),
               PopupMenuItem(value: 'favorites', child: ListTile(leading: Icon(Icons.star_border), title: Text('Favourites'))),
@@ -134,10 +246,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   }
 
   Future<void> _openEditor(ImageFileInfo img) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => IrisEditorPage(filePath: img.filePath)),
-    );
-    await _reloadImagesAfterMutation();
+    await _openEditorPath(img.filePath);
   }
 
   void _openTrashPage() {
@@ -354,8 +463,22 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
               children: [
                 Icon(Icons.photo_library, color: _kMuted, size: 48),
                 const SizedBox(height: 12),
-                Text(_service.isScanning ? 'Scanning...' : 'No images found',
+                Text(_service.isScanning ? 'Scanning...' : 'No photos found',
                     style: TextStyle(color: _kMuted)),
+                if (!_service.isScanning) ...[
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _requestPhotosAccessAndScan,
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: const Text('Scan for photos'),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton.icon(
+                    onPressed: _pickAndEditPhoto,
+                    icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                    label: const Text('Open a photo in Editor'),
+                  ),
+                ],
               ],
             ),
           ),
@@ -547,7 +670,13 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
             backgroundColor: Colors.black87,
             leading: IconButton(
               icon: const Icon(Icons.arrow_back, color: Colors.white),
-              onPressed: () => setState(() => _page = 'photos'),
+              onPressed: () {
+                if (_standaloneViewer) {
+                  Navigator.of(context).maybePop();
+                } else {
+                  setState(() => _page = 'photos');
+                }
+              },
             ),
             title: Text(img.fileName, style: const TextStyle(color: Colors.white, fontSize: 14), overflow: TextOverflow.ellipsis),
             actions: [
@@ -560,7 +689,9 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
           body: Center(
             child: InteractiveViewer(
               minScale: 1.0, maxScale: 5.0,
-              child: Image.file(File(img.filePath), fit: BoxFit.contain,
+              child: Image.file(File(img.filePath),
+                  key: ValueKey('${img.filePath}#$_viewerEpoch'),
+                  fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white54, size: 64)),
             ),
           ),

@@ -42,8 +42,6 @@ class ImageViewerService extends ChangeNotifier {
   }
   Future<void>? _activeScan;
 
-  final List<String> _imgExts = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif'];
-
   Future<void> reconcileIfDirty({List<String>? scanRootsOverride}) async {
     if (!_catalogDirty) return;
     await scanAllImages(force: true, scanRootsOverride: scanRootsOverride);
@@ -94,11 +92,24 @@ class ImageViewerService extends ChangeNotifier {
     if (!hadCached || force) {
       notifyListeners();
     }
-    final found = <ImageFileInfo>{};
-    final seenPaths = <String>{};
     final dirs = scanRootsOverride ?? debugScanRootsOverride ?? PlatformPaths.imageScanRoots();
-    for (final dirPath in dirs) {
-      await _scanDir(dirPath, found, seenPaths, depth: 0);
+    // Scan in a background isolate (like DocumentService): enumerating and
+    // stating thousands of files on the UI isolate is what made photo
+    // scans feel like a hang on device.
+    final foundMaps = await compute(_scanImagesInBackground, dirs);
+    final found = <ImageFileInfo>{};
+    for (final m in foundMaps) {
+      final path = m['filePath'] as String;
+      found.add(ImageFileInfo(
+        id: stablePathId(path),
+        filePath: path,
+        fileName: m['fileName'] as String,
+        folder: m['folder'] as String,
+        dateTime: m['dateTime'] != null
+            ? DateTime.tryParse(m['dateTime'] as String)
+            : null,
+        fileSize: (m['fileSize'] as num?)?.toInt() ?? 0,
+      ));
     }
     _allImages = found.toList();
     _organize();
@@ -106,31 +117,6 @@ class ImageViewerService extends ChangeNotifier {
     _hasCompletedScan = true;
     _isScanning = false;
     notifyListeners();
-  }
-
-  Future<void> _scanDir(String path, Set<ImageFileInfo> found, Set<String> seenPaths, {required int depth}) async {
-    if (depth > 5) return;
-    try {
-      final dir = Directory(path);
-      if (!await dir.exists()) return;
-      await for (final entity in dir.list(recursive: false, followLinks: false)) {
-        if (entity is Directory) {
-          await _scanDir(entity.path, found, seenPaths, depth: depth + 1);
-        } else if (entity is File && _imgExts.any((e) => entity.path.toLowerCase().endsWith(e)) && seenPaths.add(entity.path)) {
-          try {
-            final stat = entity.statSync();
-            found.add(ImageFileInfo(
-              id: stablePathId(entity.path),
-              filePath: entity.path,
-              fileName: entity.uri.pathSegments.last,
-              folder: entity.parent.uri.pathSegments.last,
-              dateTime: stat.modified,
-              fileSize: stat.size,
-            ));
-          } catch (_) { }
-        }
-      }
-    } catch (_) {}
   }
 
   /// Remaps persisted favorite ids from the legacy path-hashCode scheme
@@ -246,4 +232,58 @@ class ImageViewerService extends ChangeNotifier {
     _trash.removeWhere((e) => e['id'] == id);
     _saveTrash();
   }
+}
+
+const _imageExtsInBackground = <String>{
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.gif',
+  '.webp',
+  '.bmp',
+  '.heic',
+  '.heif',
+};
+
+/// Background-isolate photo scan. Returns plain maps so no Flutter types
+/// cross the isolate boundary; the caller rebuilds [ImageFileInfo]s.
+List<Map<String, dynamic>> _scanImagesInBackground(List<String> dirs) {
+  final found = <Map<String, dynamic>>[];
+  final seenPaths = <String>{};
+  for (final dirPath in dirs) {
+    _scanImageDirInBackground(dirPath, found, seenPaths, 0);
+  }
+  return found;
+}
+
+void _scanImageDirInBackground(
+  String path,
+  List<Map<String, dynamic>> found,
+  Set<String> seenPaths,
+  int depth,
+) {
+  if (depth > 5) return;
+  try {
+    final dir = Directory(path);
+    if (!dir.existsSync()) return;
+    for (final entity in dir.listSync(recursive: false, followLinks: false)) {
+      if (entity is Directory) {
+        _scanImageDirInBackground(entity.path, found, seenPaths, depth + 1);
+      } else if (entity is File &&
+          _imageExtsInBackground
+              .any((e) => entity.path.toLowerCase().endsWith(e)) &&
+          seenPaths.add(entity.path)) {
+        try {
+          final stat = entity.statSync();
+          found.add({
+            'filePath': entity.path,
+            'fileName': entity.uri.pathSegments.last,
+            'folder': entity.parent.uri.pathSegments.last,
+            'dateTime': stat.modified.toIso8601String(),
+            'fileSize': stat.size,
+          });
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
 }

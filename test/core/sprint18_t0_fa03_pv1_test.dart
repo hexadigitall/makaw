@@ -121,7 +121,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Makaw Photos'), findsOneWidget);
+      expect(find.text('Gallery · Photos & Editor'), findsOneWidget);
       expect(find.text('Auto'), findsNothing);
       expect(find.text('Save copy'), findsNothing);
       expect(tester.takeException(), isNull);

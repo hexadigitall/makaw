@@ -226,10 +226,8 @@ void main() {
                       pageBuilder: (_, __, ___) => MediaLibraryPage(
                         musicService: musicSvc,
                         videoService: videoSvc,
-                        imageService: imageSvc,
                         onPlaySong: (_, __) {},
                         onPlayVideo: (_) {},
-                        onOpenImage: (_) {},
                         onHome: () => Navigator.of(ctx).pop(),
                       ),
                       transitionsBuilder: (_, anim, __, child) => SlideTransition(
@@ -277,10 +275,8 @@ void main() {
           home: MediaLibraryPage(
             musicService: MusicPlayerService(),
             videoService: VideoPlayerService(),
-            imageService: ImageViewerService(),
             onPlaySong: (_, __) {},
             onPlayVideo: (_) {},
-            onOpenImage: (_) {},
             onHome: () {},
           ),
         ),

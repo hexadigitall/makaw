@@ -80,8 +80,6 @@ import 'features/music/presentation/pages/music_player_page.dart';
 import 'features/portal/domain/home_clear_state.dart';
 import 'features/music/presentation/widgets/music_visualizer_bars.dart';
 import 'features/media/presentation/pages/image_viewer_page.dart';
-import 'features/media/presentation/pages/iris_editor_page.dart';
-import 'features/media/presentation/pages/iris_home_page.dart';
 import 'features/media/data/services/media_thumbnail_service.dart';
 import 'features/music/data/services/music_player_service.dart';
 import 'features/music/data/services/echo_discover/youtube_invidious_provider.dart';
@@ -1354,7 +1352,7 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
           onOpenFileWithPrivacy: (path, {bool isPrivate = false}) => _openFile(path, isPrivate: isPrivate),
         ));
       case 'media': return _buildMediaLibraryPage();
-      case 'iris': return _buildIrisHomePage();
+      case 'iris': return _buildImagePage();
       case 'player':
         final pendingFolder = _pendingVideoFolderId;
         _pendingVideoFolderId = null;
@@ -1660,7 +1658,8 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
         _imageService.loadFavorites();
         _imageService.loadTrash();
         ref.read(imageViewerServiceProvider.notifier).state = _imageService;
-        // _imageService.scanAllImages(); // disabled — hangs on this device
+        // No startup photo scan: Iris scans on demand when opened (and
+        // MediaStoreObserver reconciles after external changes).
         _videoService.loadFavorites();
         _videoService.loadPlaylists();
         _videoService.loadResumePositions();
@@ -4889,7 +4888,6 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
       child: MediaLibraryPage(
         musicService: _musicService,
         videoService: _videoService,
-        imageService: _imageService,
         initialCategory: initCategory,
         onOpenMusicPlayer: () => _switchToView('music'),
         onOpenVideoPlayer: () => _switchToView('player'),
@@ -4903,7 +4901,6 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
           _switchToView('music');
         },
         onPlayVideo: (video) => _openFile(video.filePath),
-        onOpenImage: (image) => _openFile(image.filePath),
         onHome: () {
           if (mounted && Navigator.of(context).canPop()) {
             Navigator.of(context).pop();
@@ -4911,18 +4908,6 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
             _goToMakawHome();
           }
         },
-      ),
-    );
-  }
-
-  Widget _buildIrisHomePage() {
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) Navigator.of(context).pop();
-      },
-      child: IrisHomePage(
-        onBrowseLounge: () => _switchToView('media'),
       ),
     );
   }
@@ -8137,12 +8122,15 @@ TappableIcon(
       _playAudioFileFromIntent(filePath, fromHome: !privateFile && fromHome);
       return;
     }
-    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].contains(ext)) {
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'heif'].contains(ext)) {
+      // All image-related surfaces live in the Iris tool: opening a photo
+      // lands in Iris's full-screen viewer (zoom, edit, share, delete).
       if (seedParent) {
-        _pendingMediaCategory = MediaCategory.photos;
-        _seedParentToolUnderViewer('media');
+        _seedParentToolUnderViewer('iris');
       }
-      Navigator.of(context).push(_fastToolRoute(_buildImageViewer(filePath, goBack)));
+      Navigator.of(context).push(
+        _fastToolRoute(ImageViewerWidget(initialImagePath: filePath)),
+      );
       return;
     }
     if (['zip', 'rar', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z'].contains(ext)) {
@@ -8257,50 +8245,6 @@ TappableIcon(
     } else {
       OpenFilex.open(filePath);
     }
-  }
-
-  int _imageEditEpoch = 0;
-
-  Widget _buildImageViewer(String filePath, VoidCallback onBack) {
-    final name = filePath.split('\\').last.split('/').last;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        title: Text(name, style: TextStyle(fontSize: 14)),
-        backgroundColor: Colors.black87,
-        leading: IconButton(icon: Icon(Icons.arrow_back, color: Colors.white), onPressed: onBack),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.edit_outlined, color: Colors.white),
-            tooltip: 'Edit photo',
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => IrisEditorPage(filePath: filePath),
-                ),
-              );
-              if (mounted) setState(() => _imageEditEpoch++);
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.share_rounded, color: Colors.white),
-            tooltip: 'Share',
-            onPressed: () => Share.shareXFiles([XFile(filePath)]),
-          ),
-        ],
-      ),
-      body: InteractiveViewer(
-        minScale: 0.5,
-        maxScale: 5.0,
-        child: Center(
-          child: Image.file(
-            File(filePath),
-            key: ValueKey('$filePath-$_imageEditEpoch'),
-            fit: BoxFit.contain,
-          ),
-        ),
-      ),
-    );
   }
 
   List<Map<String, dynamic>> _openTabsForSuggestions() => [

@@ -6,7 +6,6 @@ import 'package:image/image.dart' as img;
 import 'package:makaw/features/media/data/services/iris_image_edit_service.dart';
 import 'package:makaw/features/media/data/services/iris_ocr_service.dart';
 import 'package:makaw/features/media/presentation/pages/iris_editor_page.dart';
-import 'package:makaw/features/media/presentation/pages/iris_home_page.dart';
 
 img.Image _solid(int w, int h, int r, int g, int b, [int a = 255]) {
   final im = img.Image(width: w, height: h, numChannels: 4);
@@ -319,26 +318,6 @@ void main() {
       final p = _px(decoded, 0, 0);
       // Original fixture is (200, 60, 60): red dominance restored.
       expect(p.r, greaterThan(p.g + 80));
-      expect(tester.takeException(), isNull);
-    });
-  });
-
-  group('IrisHomePage', () {
-    testWidgets('standalone Iris home shows identity, CTA and tools',
-        (tester) async {
-      tester.view.physicalSize = const Size(1080, 2600);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: IrisHomePage(onBrowseLounge: null),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Iris Photo Editor'), findsOneWidget);
-      expect(find.text('Open a photo'), findsOneWidget);
-      expect(find.text('Adjust'), findsOneWidget);
-      expect(find.text('Extract text (OCR)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
