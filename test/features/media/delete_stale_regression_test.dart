@@ -18,8 +18,15 @@ void main() {
   Directory makeSongDir(List<String> names) {
     final dir = Directory.systemTemp.createTempSync('makaw_del_stale_');
     for (final name in names) {
-      File('${dir.path}${Platform.pathSeparator}$name')
-          .writeAsBytesSync(List.filled(2048, 7));
+      final bytes = List<int>.filled(2048, 7);
+      if (name.toLowerCase().endsWith('.jpg')) {
+        // Real JPEG magic so the image scan's signature filter keeps it.
+        bytes[0] = 0xFF;
+        bytes[1] = 0xD8;
+        bytes[2] = 0xFF;
+        bytes[3] = 0xE0;
+      }
+      File('${dir.path}${Platform.pathSeparator}$name').writeAsBytesSync(bytes);
     }
     return dir;
   }

@@ -96,7 +96,17 @@ class ImageViewerService extends ChangeNotifier {
     // Scan in a background isolate (like DocumentService): enumerating and
     // stating thousands of files on the UI isolate is what made photo
     // scans feel like a hang on device.
-    final foundMaps = await compute(_scanImagesInBackground, dirs);
+    List<Map<String, dynamic>> foundMaps;
+    try {
+      foundMaps = await compute(_scanImagesInBackground, dirs);
+    } catch (_) {
+      // A failed isolate scan must never wedge _isScanning on: the gallery
+      // would spin on "Scanning…" forever (the pull-refresh circle of
+      // hell). Keep whatever catalog we already had.
+      _isScanning = false;
+      notifyListeners();
+      return;
+    }
     final found = <ImageFileInfo>{};
     for (final m in foundMaps) {
       final path = m['filePath'] as String;
@@ -276,7 +286,7 @@ DateTime? parsePhotoDateFromFilename(String name) {
   }
   final dashed = RegExp(r'(\d{4})-(\d{2})-(\d{2})').firstMatch(name);
   if (dashed != null) {
-    return _safeDate(
+    final d = _safeDate(
       int.parse(dashed.group(1)!),
       int.parse(dashed.group(2)!),
       int.parse(dashed.group(3)!),
@@ -284,8 +294,73 @@ DateTime? parsePhotoDateFromFilename(String name) {
       0,
       0,
     );
+    if (d != null) return d;
+  }
+  // Epoch-millis / epoch-seconds stems (Telegram/WhatsApp download names
+  // like `1728199217945.jpg`): the whole stem is the timestamp.
+  final stem = name.contains('.')
+      ? name.substring(0, name.lastIndexOf('.'))
+      : name;
+  if (RegExp(r'^\d{13}$').hasMatch(stem)) {
+    final ms = int.tryParse(stem);
+    if (ms != null) {
+      final d = DateTime.fromMillisecondsSinceEpoch(ms);
+      if (d.year >= 2010) return d;
+    }
+  }
+  if (RegExp(r'^\d{10}$').hasMatch(stem)) {
+    final s = int.tryParse(stem);
+    if (s != null) {
+      final d = DateTime.fromMillisecondsSinceEpoch(s * 1000);
+      if (d.year >= 2010) return d;
+    }
+  }
+  // Date-only compact stamps (WhatsApp `IMG-20240907-WA0000.jpg`).
+  final dateOnly = RegExp(r'(\d{4})(\d{2})(\d{2})').firstMatch(name);
+  if (dateOnly != null) {
+    return _safeDate(
+      int.parse(dateOnly.group(1)!),
+      int.parse(dateOnly.group(2)!),
+      int.parse(dateOnly.group(3)!),
+      0,
+      0,
+      0,
+    );
   }
   return null;
+}
+
+/// True when [head] (first ~12 bytes of a file) carries a recognized image
+/// signature. Used at scan time to drop truncated/mislabeled files that
+/// would otherwise render as permanent broken thumbnails ("duds").
+bool hasKnownImageMagic(List<int> head) {
+  if (head.length >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF) {
+    return true; // JPEG
+  }
+  if (head.length >= 8 &&
+      head[0] == 0x89 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47) {
+    return true; // PNG
+  }
+  if (head.length >= 6 &&
+      head[0] == 0x47 && head[1] == 0x49 && head[2] == 0x46 && head[3] == 0x38) {
+    return true; // GIF8
+  }
+  if (head.length >= 12 &&
+      head[0] == 0x52 && head[1] == 0x49 && head[2] == 0x46 && head[3] == 0x46 &&
+      head[8] == 0x57 && head[9] == 0x45 && head[10] == 0x42 && head[11] == 0x50) {
+    return true; // RIFF....WEBP
+  }
+  if (head.length >= 12 &&
+      head[4] == 0x66 && head[5] == 0x74 && head[6] == 0x79 && head[7] == 0x70) {
+    // ftyp box: HEIC/HEIF/AVIF brands.
+    final brand = String.fromCharCodes(head.sublist(8, 12));
+    return ['heic', 'heix', 'hevc', 'mif1', 'msf1', 'avif', 'avis']
+        .contains(brand);
+  }
+  if (head.length >= 2 && head[0] == 0x42 && head[1] == 0x4D) {
+    return true; // BMP
+  }
+  return false;
 }
 
 DateTime? _safeDate(int y, int mo, int d, int h, int mi, int s) {
@@ -318,9 +393,16 @@ DateTime resolvePhotoDate({
 
 String _resolvePhotoDateIso(File file, DateTime modified) {
   final now = DateTime.now();
+  // Filename timestamps first (cheap, covers camera/WhatsApp/epoch names
+  // — the vast majority); EXIF parsing only runs when the name carries no
+  // date, which keeps large-library scans fast instead of reading a
+  // quarter-megabyte from every JPEG.
+  final filenameDate =
+      parsePhotoDateFromFilename(file.uri.pathSegments.last);
   DateTime? exif;
   final lower = file.path.toLowerCase();
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+  if (filenameDate == null &&
+      (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))) {
     try {
       final raf = file.openSync();
       final head = raf.readSync(262144);
@@ -330,11 +412,23 @@ String _resolvePhotoDateIso(File file, DateTime modified) {
   }
   final resolved = resolvePhotoDate(
     exifDate: exif,
-    filenameDate: parsePhotoDateFromFilename(file.uri.pathSegments.last),
+    filenameDate: filenameDate,
     modified: modified,
     now: now,
   );
   return resolved.toIso8601String();
+}
+
+/// Reads the first [count] bytes of [file] (empty on any error).
+List<int> _readHeadBytes(File file, int count) {
+  try {
+    final raf = file.openSync();
+    final bytes = raf.readSync(count);
+    raf.closeSync();
+    return bytes;
+  } catch (_) {
+    return const [];
+  }
 }
 
 /// Minimal JPEG EXIF reader for `DateTimeOriginal` (tag 0x9003). Returns
@@ -455,6 +549,7 @@ void _scanImageDirInBackground(
         try {
           final stat = entity.statSync();
           if (stat.size == 0) continue;
+          if (!hasKnownImageMagic(_readHeadBytes(entity, 12))) continue;
           found.add({
             'filePath': entity.path,
             'fileName': entity.uri.pathSegments.last,

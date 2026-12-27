@@ -428,7 +428,13 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
         Expanded(
           child: _page == 'photos'
               ? RefreshIndicator(
-                  onRefresh: () => _service.scanAllImages(),
+                  // If a scan is already running, dismiss the spinner
+                  // immediately and let it finish in the background —
+                  // chaining onto it made pull-to-refresh spin for the
+                  // whole (potentially long) library scan.
+                  onRefresh: () => _service.isScanning
+                      ? Future.value()
+                      : _service.scanAllImages(force: true),
                   color: const Color(0xFF818CF8),
                   child: _buildPhotosPage(),
                 )
@@ -657,7 +663,25 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
                 filterQuality: FilterQuality.low,
-                errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Color(0xFF666680)),
+                errorBuilder: (_, __, ___) => Container(
+                  color: _kCard,
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.broken_image, color: Color(0xFF666680), size: 22),
+                      const SizedBox(height: 4),
+                      Text(
+                        img.fileName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Color(0xFF8A8AA3), fontSize: 9),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
             if (_selectMode)

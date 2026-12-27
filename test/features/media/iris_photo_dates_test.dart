@@ -25,6 +25,44 @@ void main() {
       expect(parsePhotoDateFromFilename('IMG_20261340_999999.jpg'), isNull);
       expect(parsePhotoDateFromFilename('random-name.jpg'), isNull);
     });
+
+    test('parses date-only WhatsApp names', () {
+      expect(
+        parsePhotoDateFromFilename('IMG-20240907-WA0000.jpg'),
+        DateTime(2024, 9, 7),
+      );
+      expect(
+        parsePhotoDateFromFilename('IMG-20240927-WA0003.jpg'),
+        DateTime(2024, 9, 27),
+      );
+    });
+
+    test('parses epoch-millis and epoch-seconds stems', () {
+      final ms = DateTime.fromMillisecondsSinceEpoch(1728199217945);
+      expect(parsePhotoDateFromFilename('1728199217945.jpg'), ms);
+      final s = DateTime.fromMillisecondsSinceEpoch(1728199217 * 1000);
+      expect(parsePhotoDateFromFilename('1728199217.jpg'), s);
+    });
+
+    test('hasKnownImageMagic accepts real signatures only', () {
+      expect(hasKnownImageMagic([0xFF, 0xD8, 0xFF, 0xE0]), isTrue);
+      expect(
+        hasKnownImageMagic([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+        isTrue,
+      );
+      expect(
+        hasKnownImageMagic(
+            [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
+        isTrue,
+      );
+      expect(
+        hasKnownImageMagic(
+            [0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]),
+        isTrue,
+      ); // ftypheic
+      expect(hasKnownImageMagic([1, 2, 3, 4]), isFalse);
+      expect(hasKnownImageMagic([]), isFalse);
+    });
   });
 
   group('resolvePhotoDate', () {
