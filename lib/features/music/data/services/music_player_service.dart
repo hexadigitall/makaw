@@ -11,6 +11,7 @@ import '../../../../core/platform/platform_paths.dart';
 import '../../../../core/services/media_notification_service.dart';
 import '../../../../core/utils/natural_sort.dart';
 import '../../../../core/utils/stable_path_id.dart';
+import '../../../../core/utils/media_filename_heuristics.dart';
 import '../../../media/application/media_freshness_tracker.dart';
 import '../../application/audio_tag_editor_service.dart';
 import '../../application/music_smart_mixes.dart';
@@ -697,7 +698,8 @@ class MusicPlayerService extends ChangeNotifier {
   static const _metadataChannel = MethodChannel('com.hexadigitall.makaw/metadata');
 
   String _cleanTitle(String raw) {
-    final name = raw.split('.').first.trim();
+    final leaf = raw.split(Platform.pathSeparator).last;
+    final name = MediaFilenameHeuristics.stripExtension(leaf).trim();
     return name.replaceAll(RegExp(r'^[\d\s\-\_\.]+'), '').trim();
   }
 

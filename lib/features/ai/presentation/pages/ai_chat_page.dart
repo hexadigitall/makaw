@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/platform/session_paths.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
+import '../../data/services/ai_chat_service.dart';
 import '../../data/services/ai_pdf_exporter.dart';
 import '../../data/services/ai_provider_registry.dart';
 import '../widgets/ai_markdown_view.dart';
@@ -230,6 +231,8 @@ class _AiChatPageState extends State<AiChatPage> {
   bool _autoScrolling = false;
 
   String _activeModel = 'gemini-3.8-flash';
+  String _servedBy = '';
+  String _drawerQuery = '';
   static const List<String> _candidateModels = [
     'gemini-3.8-flash',
     'gemini-3.5-flash',
@@ -911,10 +914,41 @@ class _AiChatPageState extends State<AiChatPage> {
     if (queryText.isEmpty && _pendingAttachments.isEmpty) return;
     if (_loading) return;
 
-    if (!_ensureSession()) {
-      _showToast('Set your Gemini API key first');
+    // Resolve the unified provider registry: any keyed cloud provider or
+    // a local endpoint can serve the chat (auto-failover order mirrors
+    // Windows). Only when nothing is configured do we open Settings.
+    AiProviderConfig? providerConfig;
+    AiProviderEntry? primaryEntry;
+    try {
+      providerConfig = await AiProviderRegistry(FlutterSecureAiProviderStore())
+          .load(
+        legacyGeminiLoader: () async =>
+            (apiKey: _key, model: _activeModel),
+      );
+      final active = providerConfig.active;
+      if (active != null &&
+          (active.apiKey.trim().isNotEmpty ||
+              AiProviderRegistry.isLocalEndpoint(active.baseUrl))) {
+        primaryEntry = active;
+      } else if (_key.isNotEmpty) {
+        primaryEntry = AiProviderEntry(
+          id: 'gemini',
+          name: 'Google Gemini',
+          kind: AiProviderKinds.gemini,
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          apiKey: _key,
+          model: _activeModel,
+        );
+      }
+    } catch (_) {}
+    if (primaryEntry == null) {
+      _showToast('Set an AI provider key first');
       await _openSettings();
       return;
+    }
+    if (primaryEntry.kind == AiProviderKinds.gemini &&
+        primaryEntry.apiKey.trim().isNotEmpty) {
+      _key = AiChatPage.cleanApiKey(primaryEntry.apiKey);
     }
 
     _msgCtrl.clear();
@@ -989,80 +1023,143 @@ class _AiChatPageState extends State<AiChatPage> {
     promptBuffer.write(userMsg.text);
     final finalPrompt = promptBuffer.toString();
 
-    final orderedModels = <String>[
-      _activeModel,
-      ..._candidateModels.where((m) => m != _activeModel),
-    ];
+    // Auto-failover across the registry (Windows parity): primary →
+    // keyed cloud primaries → fallback models → custom proxies → local.
+    // Gemini candidates stream through the native SDK (with the page's
+    // extra model ladder appended); everything else completes through
+    // AiChatService. Binary attachments ride the Gemini path.
+    final candidates = AiProviderRegistry.buildFailoverCandidates(
+      providerConfig!,
+      primaryEntry,
+    );
+    final geminiExtra = _candidateModels
+        .where((m) => !candidates.any((c) =>
+            c.$1.kind == AiProviderKinds.gemini && c.$2 == m))
+        .toList();
+    final geminiPrimaryForExtras = candidates.firstWhere(
+      (c) => c.$1.kind == AiProviderKinds.gemini,
+      orElse: () => (
+        AiProviderEntry(
+          id: 'gemini',
+          name: 'Google Gemini',
+          kind: AiProviderKinds.gemini,
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          apiKey: _key,
+          model: _activeModel,
+        ),
+        _activeModel,
+      ),
+    ).$1;
+
+    // History for non-Gemini transports: prior turns (windowed like the
+    // Gemini session) + the current prompt bundle as the final user turn.
+    final priorTurns = session.messages
+        .where((m) => m.text.isNotEmpty && !m.isError && !identical(m, userMsg))
+        .skip(session.messages.length > 16 ? session.messages.length - 16 : 0)
+        .map((m) => AiTransportMessage(
+              m.role == 'model' ? 'assistant' : 'user',
+              m.text,
+            ))
+        .toList();
+    final chatService = AiChatService();
+
     final buffer = StringBuffer();
     Object? lastError;
+    var served = false;
 
-    for (int attempt = 0; attempt < orderedModels.length; attempt++) {
-      final candidate = orderedModels[attempt];
+    Future<void> tryGemini(String model) async {
+      final errStr = (lastError ?? '').toString().toLowerCase();
+      final isSocketDrop = errStr.contains('handshake') ||
+          errStr.contains('socket') ||
+          errStr.contains('connection terminated');
+      if (!_ensureSession(model: model, resetHttpClient: isSocketDrop)) {
+        throw StateError('Gemini session unavailable');
+      }
+      if (binaryParts.isNotEmpty) {
+        final content = Content.multi([
+          TextPart(finalPrompt),
+          ...binaryParts,
+        ]);
+        final resp = await _model!
+            .generateContent([content])
+            .timeout(const Duration(seconds: 40));
+        if (resp.text != null && resp.text!.isNotEmpty) {
+          buffer.write(resp.text);
+          modelMsg.text = buffer.toString();
+          if (mounted) setState(() {});
+          served = true;
+        }
+        return;
+      }
+      final stream = _chat!
+          .sendMessageStream(Content.text(finalPrompt))
+          .timeout(const Duration(seconds: 40));
+      buffer.clear();
+      await for (final chunk in stream) {
+        final piece = chunk.text;
+        if (piece == null || piece.isEmpty) continue;
+        buffer.write(piece);
+        modelMsg.text = buffer.toString();
+        if (mounted) {
+          setState(() {});
+          _scrollToEnd();
+        }
+      }
+      if (buffer.isNotEmpty) {
+        lastError = null;
+        served = true;
+      }
+    }
+
+    for (var attempt = 0; attempt < candidates.length && !served; attempt++) {
+      final (entry, model) = candidates[attempt];
       try {
         if (attempt > 0) {
-          final errStr = (lastError ?? '').toString().toLowerCase();
-          final isSocketDrop = errStr.contains('handshake') ||
-              errStr.contains('socket') ||
-              errStr.contains('connection terminated');
-          _ensureSession(model: candidate, resetHttpClient: isSocketDrop);
           await Future.delayed(const Duration(milliseconds: 220));
         }
-
-        if (binaryParts.isNotEmpty) {
-          final content = Content.multi([
-            TextPart(finalPrompt),
-            ...binaryParts,
-          ]);
-          final resp = await _model!.generateContent([content]).timeout(const Duration(seconds: 40));
-          if (resp.text != null && resp.text!.isNotEmpty) {
-            buffer.write(resp.text);
-            modelMsg.text = buffer.toString();
-            if (mounted) setState(() {});
-            break;
+        if (entry.kind == AiProviderKinds.gemini) {
+          if (entry.apiKey.trim().isNotEmpty) {
+            _key = AiChatPage.cleanApiKey(entry.apiKey);
           }
+          await tryGemini(model);
+          if (served) _servedBy = '${entry.name} · $model';
         } else {
-          final stream = _chat!
-              .sendMessageStream(Content.text(finalPrompt))
-              .timeout(const Duration(seconds: 40));
-
-          buffer.clear();
-          await for (final chunk in stream) {
-            final piece = chunk.text;
-            if (piece == null || piece.isEmpty) continue;
-            buffer.write(piece);
-            modelMsg.text = buffer.toString();
-            if (mounted) {
-              setState(() {});
-              _scrollToEnd();
-            }
-          }
-          if (buffer.isNotEmpty) {
-            lastError = null;
-            break;
-          }
+          final text = await chatService.complete(
+            entry: entry,
+            model: model,
+            messages: [
+              ...priorTurns,
+              AiTransportMessage('user', finalPrompt),
+            ],
+          );
+          buffer.write(text);
+          modelMsg.text = buffer.toString();
+          _servedBy = '${entry.name} · $model';
+          served = true;
+          if (mounted) setState(() {});
         }
       } catch (e) {
         lastError = e;
-        final errStr = e.toString().toLowerCase();
-        if (errStr.contains('api_key_invalid') || errStr.contains('api key not valid')) {
-          break;
+        buffer.clear();
+        if (mounted) {
+          modelMsg.text = '';
+          setState(() {});
         }
         continue;
       }
     }
 
-    // Fallback standard generateContent using current healthy _model (never a hardcoded stale model)
-    if (buffer.isEmpty && lastError != null && _model != null && binaryParts.isEmpty && !lastError.toString().toLowerCase().contains('api_key_invalid')) {
+    // Extra Gemini model ladder (page-tuned order) if registry candidates
+    // were all non-Gemini or exhausted.
+    for (final model in geminiExtra) {
+      if (served) break;
       try {
-        _ensureSession(resetHttpClient: true);
-        final resp = await _model!.generateContent([Content.text(finalPrompt)]).timeout(const Duration(seconds: 40));
-        if (resp.text != null && resp.text!.isNotEmpty) {
-          buffer.write(resp.text);
-          modelMsg.text = buffer.toString();
-          lastError = null;
-        }
-      } catch (fallbackErr) {
-        lastError = fallbackErr;
+        await tryGemini(model);
+        if (served) _servedBy = '${geminiPrimaryForExtras.name} · $model';
+      } catch (e) {
+        lastError = e;
+        buffer.clear();
+        if (mounted) modelMsg.text = '';
       }
     }
 
@@ -1216,7 +1313,7 @@ class _AiChatPageState extends State<AiChatPage> {
 
       if (format == 'pdf') {
         final pdfBytes = AiPdfExporter.buildPdfBytes(
-          title: 'Makaw AI Assistant Response',
+          title: 'Makaw Makaw AI Response',
           model: _activeModel,
           markdownText: msg.text,
         );
@@ -1224,7 +1321,7 @@ class _AiChatPageState extends State<AiChatPage> {
       } else {
         String content = '';
         if (format == 'md') {
-          content = '''# Makaw AI Assistant Response
+          content = '''# Makaw Makaw AI Response
 Model: $_activeModel
 Date: ${DateTime.now().toLocal()}
 
@@ -1248,7 +1345,7 @@ ${msg.text}
           );
         } else if (format == 'json') {
           content = const JsonEncoder.withIndent('  ').convert({
-            'generator': 'Makaw AI Assistant',
+            'generator': 'Makaw Makaw AI',
             'model': _activeModel,
             'timestamp': DateTime.now().toIso8601String(),
             'response': msg.text,
@@ -1517,17 +1614,17 @@ ${msg.text}
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
               child: Row(
                 children: [
                   const Icon(Icons.chat_bubble_outline_rounded, color: _accent, size: 22),
                   const SizedBox(width: 8),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Chat History',
+                      'Chats (${_sessions.length})',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                     ),
                   ),
                   IconButton(
@@ -1535,17 +1632,61 @@ ${msg.text}
                     tooltip: 'New Chat',
                     onPressed: _createNewChat,
                   ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    tooltip: 'Close chats',
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
                 ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: TextField(
+                decoration: InputDecoration(
+                  hintText: 'Search chats',
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  isDense: true,
+                  filled: true,
+                  fillColor: _accent.withValues(alpha: 0.08),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+                onChanged: (v) => setState(() => _drawerQuery = v),
               ),
             ),
             const Divider(),
             Expanded(
-              child: _sessions.isEmpty
-                  ? const Center(child: Text('No previous chats'))
-                  : ListView.builder(
-                      itemCount: _sessions.length,
+              child: Builder(builder: (ctx) {
+                final visible = _drawerQuery.trim().isEmpty
+                    ? _sessions
+                    : _sessions
+                        .where((s) => s.title
+                            .toLowerCase()
+                            .contains(_drawerQuery.trim().toLowerCase()))
+                        .toList();
+                if (visible.isEmpty) {
+                  return Center(
+                    child: Text(
+                      _sessions.isEmpty
+                          ? 'No chats yet — start one below'
+                          : 'No chats match “$_drawerQuery”',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.6),
+                      ),
+                    ),
+                  );
+                }
+                return ListView.builder(
+                      itemCount: visible.length,
                       itemBuilder: (ctx, i) {
-                        final s = _sessions[i];
+                        final s = visible[i];
                         final isSelected = s.id == _currentSessionId;
                         return ListTile(
                           dense: true,
@@ -1593,7 +1734,8 @@ ${msg.text}
                           onTap: () => _switchChat(s.id),
                         );
                       },
-                    ),
+                    );
+              }),
             ),
             Padding(
               padding: const EdgeInsets.all(16),
@@ -1666,15 +1808,10 @@ ${msg.text}
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: Theme.of(context).colorScheme.surface,
-        leading: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 28),
-              tooltip: 'Close (Swipe down)',
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-          ],
+        leading: IconButton(
+          icon: const Icon(Icons.menu_rounded),
+          tooltip: 'Chats',
+          onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
         title: InkWell(
           onTap: () => _renameChat(_currentSession),
@@ -1685,7 +1822,7 @@ ${msg.text}
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('AI Assistant', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  const Text('Makaw AI', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
@@ -1700,7 +1837,7 @@ ${msg.text}
                 ],
               ),
               Text(
-                _activeModel,
+                _servedBy.isNotEmpty ? _servedBy : _activeModel,
                 style: TextStyle(
                   fontSize: 11,
                   color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
@@ -1712,19 +1849,42 @@ ${msg.text}
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.close_rounded),
+            tooltip: 'Close Makaw AI',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+          IconButton(
             icon: const Icon(Icons.add_comment_outlined),
             tooltip: 'New Chat',
             onPressed: _createNewChat,
           ),
-          IconButton(
-            icon: const Icon(Icons.history_rounded),
-            tooltip: 'Chat History',
-            onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-          ),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: 'AI Settings',
-            onPressed: _openSettings,
+          PopupMenuButton<String>(
+            tooltip: 'Makaw AI tools',
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (value) {
+              switch (value) {
+                case 'chats':
+                  _scaffoldKey.currentState?.openDrawer();
+                case 'rename':
+                  _renameChat(_currentSession);
+                case 'settings':
+                  _openSettings();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'chats',
+                child: Text('All chats'),
+              ),
+              PopupMenuItem(
+                value: 'rename',
+                child: Text('Rename this chat'),
+              ),
+              PopupMenuItem(
+                value: 'settings',
+                child: Text('Providers & keys'),
+              ),
+            ],
           ),
         ],
       ),

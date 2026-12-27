@@ -323,13 +323,15 @@ class VideoTitleParser {
     if (stripMovieTokens) {
       s = s.replaceAll(_movieTokenRegex, ' ');
     }
-    s = s.replaceAll(RegExp(r'[._]+'), ' ');
+    s = MediaFilenameHeuristics.separatorsToSpaces(s);
     s = s.replaceAll(RegExp(r'[\s\-]+$'), '');
     s = s.replaceAll(RegExp(r'^[\s\-]+'), '');
     s = s.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
     if (s.isNotEmpty && s == s.toLowerCase()) {
       s = _toTitleCase(s);
     }
+    s = MediaFilenameHeuristics.stripAppendedSiteName(s);
+    s = MediaFilenameHeuristics.restoreContractions(s);
     return s;
   }
 

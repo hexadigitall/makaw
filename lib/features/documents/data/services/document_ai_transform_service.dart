@@ -135,7 +135,7 @@ class DocumentAiTransformService {
     final config = await _loadConfig();
     if (config.apiKey.trim().isEmpty) {
       throw StateError(
-          'Add a Gemini API key in Settings → AI Assistant first.');
+          'Add a Gemini API key in Settings → Makaw AI first.');
     }
     final models = <String>[
       if (config.model.trim().isNotEmpty) config.model.trim(),
@@ -170,7 +170,7 @@ class DocumentAiTransformService {
         }
         if (res.statusCode == 401 || res.statusCode == 403) {
           throw StateError(
-              'Gemini API key rejected (HTTP ${res.statusCode}). Check Settings → AI Assistant.');
+              'Gemini API key rejected (HTTP ${res.statusCode}). Check Settings → Makaw AI.');
         }
         lastErr = 'HTTP ${res.statusCode}';
         if (res.statusCode != 404 &&
@@ -232,7 +232,7 @@ class DocumentAiTransformService {
     final model = entry.model.trim();
     if (model.isEmpty) {
       throw StateError(
-          'Set a model for ${entry.name} in Settings → AI Assistant first.');
+          'Set a model for ${entry.name} in Settings → Makaw AI first.');
     }
     final uri = AiProviderRegistry.resolveChatUri(entry);
     final headers = <String, String>{
@@ -276,7 +276,7 @@ class DocumentAiTransformService {
       }
       if (res.statusCode == 401 || res.statusCode == 403) {
         throw StateError(
-            '${entry.name} rejected the API key (HTTP ${res.statusCode}). Check Settings → AI Assistant.');
+            '${entry.name} rejected the API key (HTTP ${res.statusCode}). Check Settings → Makaw AI.');
       }
       throw StateError('HTTP ${res.statusCode} from ${entry.name}.');
     } finally {

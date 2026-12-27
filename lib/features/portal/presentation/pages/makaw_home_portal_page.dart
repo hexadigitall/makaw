@@ -115,7 +115,7 @@ class MakawHomePortalPage extends StatelessWidget {
         const SizedBox(width: 8),
         _TopBarAction(
           icon: Icons.auto_awesome,
-          tooltip: 'AI Assistant',
+          tooltip: 'Makaw AI',
           gradient: true,
           onTap: onOpenAiAssistant,
         ),

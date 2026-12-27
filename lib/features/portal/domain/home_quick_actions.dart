@@ -134,7 +134,7 @@ class HomeQuickActionsStore {
       icon: Icons.auto_awesome,
       darkColor: Color(0xFF60A5FA),
       lightColor: Color(0xFF2563EB),
-      description: 'Ask Makaw AI Assistant',
+      description: 'Ask Makaw Makaw AI',
     ),
     HomeQuickActionId.downloads: HomeQuickActionSpec(
       id: HomeQuickActionId.downloads,

@@ -8060,7 +8060,9 @@ TappableIcon(
       } else {
         final song = SongInfo(
           id: path.hashCode,
-          title: path.split(Platform.pathSeparator).last.split('.').first,
+          title: MediaFilenameHeuristics.stripExtension(
+            path.split(Platform.pathSeparator).last,
+          ),
           artist: '',
           album: '',
           filePath: path,

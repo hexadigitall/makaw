@@ -73,10 +73,18 @@ class AiProviderEntry {
 }
 
 class AiProviderConfig {
-  AiProviderConfig({required this.providers, this.activeId = ''});
+  AiProviderConfig({
+    required this.providers,
+    this.activeId = '',
+    this.autoSwitch = true,
+  });
 
   List<AiProviderEntry> providers;
   String activeId;
+
+  /// When true, chat sends fail over across providers/models (mirrors
+  /// Windows `AiProviderConfig.AutoSwitch`).
+  bool autoSwitch;
 
   AiProviderEntry? get active {
     for (final p in providers) {
@@ -100,6 +108,7 @@ class AiProviderConfig {
   Map<String, dynamic> toJson() => {
         'providers': providers.map((p) => p.toJson()).toList(),
         'activeId': activeId,
+        'autoSwitch': autoSwitch,
       };
 
   factory AiProviderConfig.fromJson(Map<String, dynamic> json) {
@@ -113,6 +122,7 @@ class AiProviderConfig {
     return AiProviderConfig(
       providers: providers,
       activeId: json['activeId']?.toString() ?? '',
+      autoSwitch: json['autoSwitch'] != false,
     );
   }
 }
@@ -159,14 +169,116 @@ class AiProviderRegistry {
 
   static AiProviderConfig defaults() => AiProviderConfig(
         activeId: 'ollama-local',
+        autoSwitch: true,
         providers: [
           AiProviderEntry(id: 'ollama-local', name: 'Ollama (local, free)', kind: AiProviderKinds.ollama, baseUrl: 'http://localhost:11434', model: 'llama3.2'),
           AiProviderEntry(id: 'lmstudio-local', name: 'LM Studio (local, free)', kind: AiProviderKinds.openAiCompatible, baseUrl: 'http://localhost:1234/v1'),
-          AiProviderEntry(id: 'gemini', name: 'Google Gemini (free tier key)', kind: AiProviderKinds.gemini, baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash'),
-          AiProviderEntry(id: 'groq', name: 'Groq (free tier key)', kind: AiProviderKinds.openAiCompatible, baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile'),
+          AiProviderEntry(id: 'gemini', name: 'Google Gemini (free tier key)', kind: AiProviderKinds.gemini, baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-3.5-flash-lite'),
+          AiProviderEntry(id: 'groq', name: 'Groq (free tier key)', kind: AiProviderKinds.openAiCompatible, baseUrl: 'https://api.groq.com/openai/v1', model: 'qwen/qwen3.8-27b'),
+          AiProviderEntry(id: 'ollama-cloud', name: 'Ollama Cloud (API key)', kind: AiProviderKinds.ollama, baseUrl: 'https://ollama.com', model: 'deepseek-v4.1-flash'),
           AiProviderEntry(id: 'openrouter', name: 'OpenRouter (free models key)', kind: AiProviderKinds.openAiCompatible, baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/free'),
+          AiProviderEntry(id: 'agentrouter', name: 'AgentRouter (custom proxy key)', kind: AiProviderKinds.openAiCompatible, baseUrl: 'https://agentrouter.org/v1', model: 'gpt-4o-mini'),
         ],
       );
+
+  /// Free-model fallback ladder per provider family (mirrors Windows
+  /// `AiChatService.FallbackModelsFor`).
+  static List<String> fallbackModelsFor(AiProviderEntry entry) {
+    final url = entry.baseUrl;
+    if (entry.kind == AiProviderKinds.gemini ||
+        url.contains('generativelanguage.googleapis.com')) {
+      return const [
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
+        'gemini-flash-lite-latest',
+        'gemini-3.6-flash',
+        'gemini-3.7-flash',
+      ];
+    }
+    if (url.contains('api.groq.com')) {
+      return const ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+    }
+    if (url.contains('ollama.com')) {
+      return const ['deepseek-v4.1-flash', 'gpt-oss:20b', 'gemma4:31b', 'glm-5.3-flash'];
+    }
+    if (url.contains('openrouter.ai')) {
+      return const ['openrouter/free'];
+    }
+    return const [];
+  }
+
+  static bool isLocalEndpoint(String baseUrl) {
+    final uri = Uri.tryParse(baseUrl.trim());
+    if (uri == null || !uri.hasScheme) return false;
+    return uri.isScheme('http') &&
+        (uri.host == 'localhost' ||
+            uri.host == '127.0.0.1' ||
+            uri.host == '::1' ||
+            uri.host.isEmpty);
+  }
+
+  /// Ordered failover candidates (mirrors Windows
+  /// `AiChatService.BuildFailoverCandidates` rounds 1–5): primary →
+  /// primary models of fast keyed cloud providers → fallback models →
+  /// custom proxies (e.g. AgentRouter) → local offline providers.
+  static List<(AiProviderEntry provider, String model)>
+      buildFailoverCandidates(AiProviderConfig config, AiProviderEntry primary) {
+    final result = <(AiProviderEntry, String)>[];
+    final seen = <String>{};
+    void tryAdd(AiProviderEntry p, String? model) {
+      final m = (model == null || model.trim().isEmpty)
+          ? 'llama3.2'
+          : model.trim();
+      if (seen.add('${p.id}::$m')) result.add((p, m));
+    }
+
+    tryAdd(primary, primary.model);
+    if (!config.autoSwitch) return result;
+
+    bool usable(AiProviderEntry p) =>
+        p.enabled &&
+        !isLocalEndpoint(p.baseUrl) &&
+        p.apiKey.trim().isNotEmpty;
+    final remoteOthers = config.providers
+        .where((p) => p.id != primary.id && usable(p))
+        .toList();
+    final knownFast = remoteOthers
+        .where((p) => fallbackModelsFor(p).isNotEmpty)
+        .toList();
+    final custom = remoteOthers
+        .where((p) => fallbackModelsFor(p).isEmpty)
+        .toList();
+
+    String resolveModel(AiProviderEntry p) => p.model.trim().isNotEmpty
+        ? p.model.trim()
+        : (fallbackModelsFor(p).isNotEmpty
+            ? fallbackModelsFor(p).first
+            : 'llama3.2');
+
+    for (final other in knownFast) {
+      tryAdd(other, resolveModel(other));
+    }
+    for (final fb in fallbackModelsFor(primary)) {
+      tryAdd(primary, fb);
+    }
+    for (final other in knownFast) {
+      for (final fb in fallbackModelsFor(other)) {
+        tryAdd(other, fb);
+      }
+    }
+    for (final other in custom) {
+      tryAdd(other, resolveModel(other));
+    }
+    if (!isLocalEndpoint(primary.baseUrl)) {
+      for (final local in config.providers.where((p) =>
+          p.enabled &&
+          p.id != primary.id &&
+          isLocalEndpoint(p.baseUrl))) {
+        tryAdd(local, local.model);
+      }
+    }
+    return result;
+  }
 
   /// Imports legacy plaintext Gemini prefs into the seeded Gemini entry.
   /// Activates Gemini when a legacy key exists (previous behaviour was

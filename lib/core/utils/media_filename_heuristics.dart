@@ -387,6 +387,252 @@ class MediaFilenameHeuristics {
     return _ensureExt(safeBase, bestExt);
   }
 
+  /// Sites that append their name to release filenames
+  /// (`...nkiri.com.mkv`, `[NKIRI]`, `-NKIRI`, `www.nkiri.com`).
+  static const Set<String> _knownSiteTokens = {
+    'nkiri', 'thenkiri', 'downloadwella', 'fzmovies', 'netnaija',
+    'thenetnaija', 'naijaprey', 'awafim', 'toxicwap', 'o2tvseries',
+    'sabishare', 'wildshare', '9jarocks', '9javilla', 'aimovies',
+    'wakamovies', 'hubmovies', 'naijavibes', 'fynebox', 'xtraplay',
+  };
+
+  static const Set<String> _tldTokens = {
+    'com', 'net', 'org', 'tv', 'ink', 'cc', 'io', 'xyz', 'site', 'online',
+    'live',
+  };
+
+  static bool _isSiteLike(String inner) {
+    final toks = inner
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .split(' ')
+        .where((t) => t.isNotEmpty && t != 'www' && !_tldTokens.contains(t))
+        .toList();
+    if (toks.isEmpty) return false;
+    return toks.every(_knownSiteTokens.contains);
+  }
+
+  /// Strips an appended site name from a filename stem in any of its
+  /// common forms — bracketed (`[NKIRI]`, `(nkiri.com)`), dashed
+  /// (`-NKIRI`), bare trailing token, or trailing domain
+  /// (`nkiri com`, `www nkiri com`) — plus a leading bracketed/tagged
+  /// site prefix. The actual title/release tokens are preserved.
+  static String stripAppendedSiteName(String stem) {
+    var s = stem.trim();
+    var guard = 0;
+    var changed = true;
+    while (changed && guard++ < 4 && s.isNotEmpty) {
+      changed = false;
+      // Trailing bracketed group: [..] (..) {..}
+      final bracket = RegExp(r'[\s\-_]*[\[\(\{]\s*([^\]\)\}]+)\s*[\]\)\}]\s*$')
+          .firstMatch(s);
+      if (bracket != null && _isSiteLike(bracket.group(1)!)) {
+        s = s.substring(0, bracket.start).trim();
+        changed = true;
+        continue;
+      }
+      // Leading bracketed group.
+      final leadBracket =
+          RegExp(r'^\s*[\[\(\{]\s*([^\]\)\}]+)\s*[\]\)\}][\s\-_]*')
+              .firstMatch(s);
+      if (leadBracket != null && _isSiteLike(leadBracket.group(1)!)) {
+        s = s.substring(leadBracket.end).trim();
+        changed = true;
+        continue;
+      }
+      final tokens = s
+          .split(RegExp(r'[\s._-]+'))
+          .where((t) => t.isNotEmpty)
+          .toList();
+      if (tokens.length >= 2) {
+        final last = tokens.last.toLowerCase();
+        final prev = tokens[tokens.length - 2].toLowerCase();
+        // Trailing known site, optionally with TLD: "… NKIRI" / "… nkiri com".
+        if (_knownSiteTokens.contains(last) && tokens.length >= 3) {
+          tokens.removeLast();
+          s = tokens.join(' ');
+          changed = true;
+          continue;
+        }
+        if (_tldTokens.contains(last) &&
+            tokens.length >= 4 &&
+            _knownSiteTokens.contains(prev)) {
+          tokens.removeLast();
+          tokens.removeLast();
+          if (tokens.isNotEmpty &&
+              tokens.last.toLowerCase() == 'www') {
+            tokens.removeLast();
+          }
+          s = tokens.join(' ');
+          changed = true;
+          continue;
+        }
+        // Generic trailing domain ("… someblog com"): strip only when at
+        // least two genuine title tokens remain. Stopwords are excluded so
+        // titles legitimately ending in those words survive.
+        const stopwords = {
+          'the', 'a', 'an', 'and', 'of', 'to', 'in', 'on', 'at', 'by',
+          'for', 'with', 'from', 'movie', 'film', 'video', 'hd', 'sd',
+        };
+        if (_tldTokens.contains(last) &&
+            tokens.length >= 4 &&
+            !stopwords.contains(prev)) {
+          tokens.removeLast();
+          tokens.removeLast();
+          if (tokens.isNotEmpty && tokens.last.toLowerCase() == 'www') {
+            tokens.removeLast();
+          }
+          if (tokens.length >= 2) {
+            s = tokens.join(' ');
+            changed = true;
+            continue;
+          }
+        }
+      }
+      // Leading bare site tag: "NKIRI - Title" / "www nkiri com Title".
+      final leadMatch = RegExp(
+        r'^(?:www[\s\-_]+)?([a-z0-9]+)(?:[\s\-_]+(?:com|net|org|tv|ink|cc|io))?[\s\-_:]+',
+        caseSensitive: false,
+      ).firstMatch(s);
+      if (leadMatch != null &&
+          _knownSiteTokens.contains(leadMatch.group(1)!.toLowerCase())) {
+        final rest = s.substring(leadMatch.end).trim();
+        if (rest.length >= 3) {
+          s = rest;
+          changed = true;
+        }
+      }
+    }
+    return s.replaceAll(RegExp(r'[\s\-_]+$'), '').trim();
+  }
+
+  /// Restores apostrophes in contractions that portal-site filenames
+  /// spell without them (`Dont` → `Don't`, `Im` → `I'm`, `Id` → `I'd`).
+  /// Guards keep real words/abbreviations intact: all-caps `ID` stays
+  /// `ID` (identity), noun uses after articles (“The Id”, “The Ill”)
+  /// stay, and possessive `its` is only restored before article/verb
+  /// cues. I-contractions always take a capital I.
+  static String restoreContractions(String input) {
+    const unambiguous = {
+      'dont': "don't",
+      'cant': "can't",
+      'wont': "won't",
+      'isnt': "isn't",
+      'arent': "aren't",
+      'didnt': "didn't",
+      'doesnt': "doesn't",
+      'havent': "haven't",
+      'hasnt': "hasn't",
+      'hadnt': "hadn't",
+      'couldnt': "couldn't",
+      'shouldnt': "shouldn't",
+      'wouldnt': "wouldn't",
+      'wasnt': "wasn't",
+      'werent': "weren't",
+      'youre': "you're",
+      'youve': "you've",
+      'youll': "you'll",
+      'theyre': "they're",
+      'theyve': "they've",
+      'theyll': "they'll",
+      'weve': "we've",
+      'hes': "he's",
+      'shes': "she's",
+      'thats': "that's",
+      'whats': "what's",
+      'lets': "let's",
+      'heres': "here's",
+      'theres': "there's",
+      'aint': "ain't",
+    };
+    final tokens = input.split(' ');
+    String coreOf(String tok) =>
+        tok.replaceAll(RegExp(r"^[^\w']+|[^\w']+$"), '').toLowerCase();
+    for (var i = 0; i < tokens.length; i++) {
+      final raw = tokens[i];
+      if (raw.isEmpty) continue;
+      final m = RegExp(r"^([^\w']*)([\w']+)([^\w']*)$").firstMatch(raw);
+      if (m == null) continue;
+      final core = m.group(2)!;
+      if (core.contains("'")) continue;
+      final lower = core.toLowerCase();
+      final allCaps = core.length > 1 && core == core.toUpperCase();
+      String? repl;
+      if (unambiguous.containsKey(lower)) {
+        repl = unambiguous[lower];
+      } else if (lower == 'im') {
+        repl = "I'm";
+      } else if (lower == 'ive') {
+        repl = "I've";
+      } else if (lower == 'id') {
+        final prev = i > 0 ? coreOf(tokens[i - 1]) : '';
+        if (!allCaps && prev != 'the' && prev != 'a' && prev != 'an') {
+          repl = "I'd";
+        }
+      } else if (lower == 'ill') {
+        final prev = i > 0 ? coreOf(tokens[i - 1]) : '';
+        if (!allCaps && prev != 'the' && prev != 'a' && prev != 'an') {
+          repl = "I'll";
+        }
+      } else if (lower == 'its') {
+        final next = i + 1 < tokens.length ? coreOf(tokens[i + 1]) : '';
+        const cues = {
+          'a', 'an', 'the', 'not', 'never', 'always', 'time', 'over',
+          'done', 'raining', 'so', 'very',
+        };
+        if (cues.contains(next)) repl = "it's";
+      }
+      if (repl == null) continue;
+      // Single-token titles carry no context for ambiguous forms.
+      if (tokens.where((t) => t.isNotEmpty).length == 1 &&
+          (lower == 'id' || lower == 'ill' || lower == 'its')) {
+        continue;
+      }
+      String cased;
+      if (allCaps) {
+        cased = repl.toUpperCase();
+      } else if (core.isNotEmpty && core[0] == core[0].toUpperCase() &&
+          repl.isNotEmpty &&
+          repl[0] != 'I') {
+        cased = repl[0].toUpperCase() + repl.substring(1);
+      } else {
+        cased = repl;
+      }
+      tokens[i] = '${m.group(1)!}$cased${m.group(3)!}';
+    }
+    return tokens.join(' ');
+  }
+
+  /// Converts release-name separators to spaces: dots and underscores
+  /// always; hyphens when the name is slug-style (2+ hyphens, or a hyphen
+  /// touching a numeric/codec/site token). A single hyphen between two
+  /// alphabetic words (“Spider-Man”, “Twenty-One”) is preserved.
+  static String separatorsToSpaces(String stem) {
+    var s = stem.replaceAll(RegExp(r'[._]+'), ' ');
+    final hyphenCount = '-'.allMatches(s).length;
+    if (hyphenCount >= 2) {
+      s = s.replaceAll(RegExp(r'\s*-\s*'), ' ');
+    } else if (hyphenCount == 1) {
+      final at = s.indexOf('-');
+      final before = s.substring(0, at).trim().split(' ').last;
+      final after = s.substring(at + 1).trim().split(' ').first;
+      bool tokenish(String t) {
+        final l = t.toLowerCase();
+        return RegExp(r'^\d').hasMatch(l) ||
+            _knownSiteTokens.contains(l) ||
+            const {
+              '1080p', '720p', '2160p', '480p', 'x264', 'x265', 'h264',
+              'h265', 'hevc', 'hd', 'webrip', 'bluray', 'aac',
+            }.contains(l);
+      }
+
+      if (tokenish(before) || tokenish(after)) {
+        s = s.replaceAll('-', ' ');
+      }
+    }
+    return s.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+  }
+
   static String sanitizeDownloadFilename(String raw) {
     var s = raw.split(RegExp(r'[\\/]')).last;
     s = s.replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), ' ');

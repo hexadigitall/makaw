@@ -52,6 +52,62 @@ void main() {
       expect(r.filename.toLowerCase(), contains('but you'));
     });
 
+    test('underscore-separated names render with spaces like dotted ones', () {
+      final r = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'Above_and_beyond_2024_NKIRI.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('UNDERSCORE RESOLVED: ${r.filename}');
+      expect(r.filename, 'Above and beyond 2024.mkv');
+
+      final c = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'Im_Glad_Id_Didnt_Say_It.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('UNDERSCORE-CONTRACTION RESOLVED: ${c.filename}');
+      expect(c.filename, contains("I'm Glad I'd Didn't Say It"));
+    });
+
+    test('hyphen-slug names render with spaces and strip the site', () {
+      final r = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'Above-and-beyond-2024-NKIRI.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('HYPHEN RESOLVED: ${r.filename}');
+      expect(r.filename, 'Above and beyond 2024.mkv');
+
+      final c = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'Im-Glad-Id-Didnt-Say-It.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('HYPHEN-CONTRACTION RESOLVED: ${c.filename}');
+      expect(c.filename, contains("I'm Glad I'd Didn't Say It"));
+    });
+
+    test('single intra-word hyphen titles are preserved', () {
+      final r = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'Spider-Man.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('SPIDER-MAN RESOLVED: ${r.filename}');
+      expect(r.filename, 'Spider-Man.mkv');
+    });
+
     test('Content-Disposition dotted name renders full with spaces', () {
       final r = DownloadNamingResolver.resolve(
         url: 'https://cdn.example.com/d/abc123',
@@ -62,7 +118,65 @@ void main() {
       );
       // ignore: avoid_print
       print('CD RESOLVED: ${r.filename} | title: ${r.displayTitle}');
-      expect(r.filename, 'How to Rob a Bank 2026 nkiri com.mkv');
+      // Appended site name ("nkiri com") is stripped; the title remains.
+      expect(r.filename, 'How to Rob a Bank 2026.mkv');
+    });
+
+    test('appended site tags in brackets/dashes are stripped', () {
+      for (final name in [
+        'Above.and.beyond.2024 [NKIRI].mkv',
+        'Above.and.beyond.2024 (nkiri.com).mkv',
+        'Above.and.beyond.2024-NKIRI.mkv',
+        'Above.and.beyond.2024 www.nkiri.com.mkv',
+        'Above.and.beyond.2024.someblog.xyz.mkv',
+      ]) {
+        final r = DownloadNamingResolver.resolve(
+          url: 'https://cdn.example.com/d/abc123',
+          suggestedFilename: name,
+          contentType: 'video/x-matroska',
+          headBytes: ebmlHead,
+        );
+        // ignore: avoid_print
+        print('SITE $name -> ${r.filename}');
+        expect(r.filename.toLowerCase(), contains('above and beyond'));
+        expect(r.filename.toLowerCase(), isNot(contains('nkiri')));
+        expect(r.filename.toLowerCase(), isNot(contains('someblog')));
+      }
+    });
+
+    test('contractions spelled without apostrophes are restored', () {
+      final r = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'Im.Glad.Id.Didnt.Say.It.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('CONTRACTION RESOLVED: ${r.filename}');
+      expect(r.filename, contains("I'm Glad I'd Didn't Say It"));
+    });
+
+    test('ID abbreviation and noun Id are preserved', () {
+      final id = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'The.ID.Files.2024.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('ID RESOLVED: ${id.filename}');
+      expect(id.filename, contains('ID'));
+      expect(id.filename, isNot(contains("I'd")));
+
+      final theId = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'The.Id.2024.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('THE-ID RESOLVED: ${theId.filename}');
+      expect(theId.filename, contains('The Id'));
     });
   });
 }

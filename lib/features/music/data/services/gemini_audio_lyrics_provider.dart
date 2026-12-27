@@ -77,7 +77,7 @@ class GeminiAudioLyricsProvider implements LyricsTranscriptionProvider {
     final apiKey = AiChatPage.cleanApiKey(cfg.apiKey);
     if (apiKey.isEmpty) {
       throw const AiLyricsException(
-        'No Gemini API key configured. Add one in Settings -> Media & AI -> AI Assistant.',
+        'No Gemini API key configured. Add one in Settings -> Media & AI -> Makaw AI.',
         isAuthError: true,
       );
     }
@@ -166,7 +166,7 @@ class GeminiAudioLyricsProvider implements LyricsTranscriptionProvider {
 
         if (res.statusCode == 401 || res.statusCode == 403) {
           throw const AiLyricsException(
-            'Gemini API key rejected (HTTP auth error). Check Settings -> Media & AI -> AI Assistant.',
+            'Gemini API key rejected (HTTP auth error). Check Settings -> Media & AI -> Makaw AI.',
             isAuthError: true,
           );
         }

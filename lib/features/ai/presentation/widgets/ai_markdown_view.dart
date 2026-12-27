@@ -674,7 +674,7 @@ class AiMarkdownView extends StatelessWidget {
     buffer.writeln('th { background: #1e293b; color: #ffffff; }');
     buffer.writeln('.header { border-bottom: 1px solid #334155; padding-bottom: 14px; margin-bottom: 24px; color: #94a3b8; font-size: 13px; }');
     buffer.writeln('</style></head><body>');
-    buffer.writeln('<div class="header"><strong>Makaw AI Assistant</strong> • Model: $model • ${DateTime.now().toLocal()}</div>');
+    buffer.writeln('<div class="header"><strong>Makaw Makaw AI</strong> • Model: $model • ${DateTime.now().toLocal()}</div>');
 
     final lines = md.split('\n');
     int i = 0;
@@ -784,7 +784,7 @@ class AiMarkdownView extends StatelessWidget {
     buffer.writeln('th, td { border: 1pt solid #cbd5e1; padding: 6pt 10pt; font-size: 10pt; }');
     buffer.writeln('th { background-color: #f1f5f9; font-weight: bold; }');
     buffer.writeln('</style></head><body>');
-    buffer.writeln('<div class="meta"><strong>Makaw AI Assistant Document</strong> | Model: $model | Date: ${DateTime.now().toLocal()}</div>');
+    buffer.writeln('<div class="meta"><strong>Makaw Makaw AI Document</strong> | Model: $model | Date: ${DateTime.now().toLocal()}</div>');
 
     final lines = md.split('\n');
     int i = 0;

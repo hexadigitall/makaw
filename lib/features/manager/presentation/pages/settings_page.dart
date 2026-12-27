@@ -363,7 +363,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               _tile(
                 colors,
                 icon: Icons.auto_awesome_outlined,
-                title: 'AI Assistant',
+                title: 'Makaw AI',
                 subtitle: 'Gemini API key & default model',
                 onTap: widget.onOpenAiSettings,
               ),

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import '../../../../core/utils/media_filename_heuristics.dart';
+
 class SongInfo {
   final int id;
   final String title;
@@ -36,7 +38,11 @@ class SongInfo {
       filePath.startsWith('yt-resolve:');
 
   String get displayTitle =>
-      title.isNotEmpty ? title : filePath.split(Platform.pathSeparator).last.split('.').first;
+      title.isNotEmpty
+          ? title
+          : MediaFilenameHeuristics.stripExtension(
+              filePath.split(Platform.pathSeparator).last,
+            );
   String get displayArtist =>
       artist.isNotEmpty && artist != '<unknown>' ? artist : 'Unknown Artist';
   String get displayAlbum {

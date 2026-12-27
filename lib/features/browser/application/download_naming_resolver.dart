@@ -351,6 +351,11 @@ class DownloadNamingResolver {
     // Sites use periods as word separators (How.to.Rob.a.Bank.2026...):
     // render the full name readably with spaces instead of periods.
     stem = _dotsToSpaces(stem);
+    // Drop an appended site name in any form ([NKIRI], -NKIRI,
+    // "nkiri com", "www nkiri com") and restore missing apostrophes
+    // in contractions (Dont -> Don't, Im -> I'm, Id -> I'd).
+    stem = MediaFilenameHeuristics.stripAppendedSiteName(stem);
+    stem = MediaFilenameHeuristics.restoreContractions(stem);
     stem = MediaFilenameHeuristics.sanitizeDownloadFilename(stem);
     if (stem.isEmpty) {
       stem = _typedDefaultStems[verifiedExt] ?? 'download';
@@ -370,7 +375,11 @@ class DownloadNamingResolver {
     }
 
     final displaySource = chosen.displayHint?.isNotEmpty == true
-        ? _dotsToSpaces(chosen.displayHint!)
+        ? MediaFilenameHeuristics.restoreContractions(
+            MediaFilenameHeuristics.stripAppendedSiteName(
+              _dotsToSpaces(chosen.displayHint!),
+            ),
+          )
         : MediaFilenameHeuristics.stripExtension(safeFilename);
 
     return DownloadNamingResult(
@@ -586,15 +595,17 @@ class DownloadNamingResolver {
     return stem;
   }
 
-  /// Converts period word-separators in a stem to spaces:
-  /// `How.to.Rob.a.Bank.2026` -> `How to Rob a Bank 2026`.
+  /// Converts period/underscore word-separators in a stem to spaces:
+  /// `How.to.Rob.a.Bank.2026` -> `How to Rob a Bank 2026`, and likewise
+  /// `Above_and_beyond_2024` -> `Above and beyond 2024` (sites that use
+  /// underscores instead of dots get the same readable rendering).
+  /// Slug-style hyphens are handled by [MediaFilenameHeuristics.separatorsToSpaces]
+  /// rules (single intra-word hyphens like “Spider-Man” are preserved).
   static String _dotsToSpaces(String stem) {
-    if (!stem.contains('.')) return stem;
-    return stem
-        .split('.')
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .join(' ');
+    if (!stem.contains('.') && !stem.contains('_') && !stem.contains('-')) {
+      return stem;
+    }
+    return MediaFilenameHeuristics.separatorsToSpaces(stem);
   }
 
   static String? _extractExt(String? raw) {
