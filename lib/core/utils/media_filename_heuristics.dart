@@ -419,6 +419,67 @@ class MediaFilenameHeuristics {
   /// site prefix. The actual title/release tokens are preserved.
   static String stripAppendedSiteName(String stem) {
     var s = stem.trim();
+    // Mid-name site tags first: bracketed groups anywhere in the stem
+    // (`The.Legend.Of.Ochi.(NKIRI.COM).2025…`), trailing
+    // "DOWNLOADED FROM <site>" phrases, and bare site-token sequences
+    // between title words. E.g. after dot-separator rendering:
+    // "The Legend Of Ochi (NKIRI COM) 2025 WEBRip DOWNLOADED FROM NKIRI COM"
+    // -> "The Legend Of Ochi 2025 WEBRip".
+    s = s.replaceAllMapped(
+      RegExp(r'[\(\[]\s*([^\]\)\}]*)\s*[\)\]]|\{\s*([^\}]*)\s*\}'),
+      (m) {
+        final inner = m.group(1) ?? m.group(2) ?? '';
+        return _isSiteLike(inner) ? ' ' : m.group(0)!;
+      },
+    );
+    s = s.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+    String bareTok(String t) =>
+        t.toLowerCase().replaceAll(RegExp(r'^[^\w]+|[^\w]+$'), '');
+    var toks =
+        s.split(' ').where((t) => t.isNotEmpty).toList(growable: true);
+    // Trailing "downloaded/download from <site>[ tld]" phrase.
+    var cutAt = -1;
+    for (var i = 0; i < toks.length; i++) {
+      if (bareTok(toks[i]) != 'from') continue;
+      if (i + 1 >= toks.length) break;
+      if (!_knownSiteTokens.contains(bareTok(toks[i + 1]))) continue;
+      final rest = toks.skip(i + 1).map(bareTok).toList();
+      if (rest.length == 1 ||
+          (rest.length == 2 && _tldTokens.contains(rest[1]))) {
+        cutAt = i;
+        if (cutAt > 0 &&
+            (bareTok(toks[cutAt - 1]) == 'downloaded' ||
+                bareTok(toks[cutAt - 1]) == 'download')) {
+          cutAt--;
+        }
+        break;
+      }
+    }
+    if (cutAt >= 0 && cutAt < toks.length) {
+      toks = toks.sublist(0, cutAt);
+    }
+    // Bare site-token sequences anywhere (with optional www/tld).
+    final kept = <String>[];
+    for (var i = 0; i < toks.length;) {
+      if (_knownSiteTokens.contains(bareTok(toks[i]))) {
+        if (kept.isNotEmpty && bareTok(kept.last) == 'www') {
+          kept.removeLast();
+        }
+        i++;
+        if (i < toks.length && _tldTokens.contains(bareTok(toks[i]))) {
+          i++;
+        }
+        continue;
+      }
+      kept.add(toks[i]);
+      i++;
+    }
+    if (kept.isNotEmpty) toks = kept;
+    while (toks.isNotEmpty &&
+        const {'downloaded', 'download', 'from'}.contains(bareTok(toks.last))) {
+      toks.removeLast();
+    }
+    if (toks.isNotEmpty) s = toks.join(' ');
     var guard = 0;
     var changed = true;
     while (changed && guard++ < 4 && s.isNotEmpty) {
@@ -503,7 +564,16 @@ class MediaFilenameHeuristics {
         }
       }
     }
-    return s.replaceAll(RegExp(r'[\s\-_]+$'), '').trim();
+    s = s.replaceAll(RegExp(r'[\s\-_]+$'), '').trim();
+    // Dangling verbs left behind when a trailing site phrase was cut by
+    // the loop above ("… WEBRip DOWNLOADED FROM" with nothing after).
+    final tail = s.split(' ').where((t) => t.isNotEmpty).toList();
+    while (tail.isNotEmpty &&
+        const {'downloaded', 'download', 'from'}
+            .contains(tail.last.toLowerCase())) {
+      tail.removeLast();
+    }
+    return tail.join(' ');
   }
 
   /// Restores apostrophes in contractions that portal-site filenames

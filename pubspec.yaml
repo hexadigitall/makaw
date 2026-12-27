@@ -1,6 +1,6 @@
 name: makaw
 description: Makaw â€” Full-featured hybrid browser, code studio & creative platform
-version: 1.0.39+2140
+version: 1.0.40+2141
 publish_to: 'none'
 
 environment:

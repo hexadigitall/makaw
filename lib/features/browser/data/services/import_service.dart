@@ -195,35 +195,49 @@ class ImportService {
     }
     final headers = table.first.map((s) => s.trim().toLowerCase()).toList();
 
-    final urlIdx = headers.indexWhere(
-      (h) =>
-          h == 'url' ||
-          h == 'site' ||
-          h == 'hostname' ||
-          h == 'origin' ||
-          h == 'website' ||
-          h == 'login_uri' ||
-          h == 'httpRealm',
-    );
-    final resolvedUrlIdx = urlIdx >= 0
-        ? urlIdx
-        : headers.indexWhere((h) => h.contains('url') || h.contains('uri'));
+    // Column resolution is exact-match first, contains-match second, and
+    // the username fallback must never land on a URL-ish column. (The
+    // Windows 3.15.0 importer once mapped Chrome's `name`/hostname column
+    // into Username, corrupting most of the vault; Android's previous
+    // `contains('login')` fallback had the same failure mode via
+    // Bitwarden's `login_uri` column.)
+    int findColumn(List<String> exact, List<String> containsTokens,
+        {List<String> excludeTokens = const []}) {
+      for (final name in exact) {
+        final i = headers.indexOf(name);
+        if (i >= 0) return i;
+      }
+      for (var i = 0; i < headers.length; i++) {
+        final h = headers[i];
+        if (excludeTokens.any(h.contains)) continue;
+        if (containsTokens.any(h.contains)) return i;
+      }
+      return -1;
+    }
 
-    final usernameIdx = headers.indexWhere(
-      (h) =>
-          h == 'username' ||
-          h == 'user' ||
-          h == 'login_username' ||
-          h == 'email' ||
-          h.contains('user') ||
-          h.contains('login'),
+    final resolvedUrlIdx = findColumn(
+      const ['url', 'site', 'hostname', 'origin', 'website', 'login_uri', 'uri', 'httprealm'],
+      const ['url', 'uri'],
     );
-    final passwordIdx = headers.indexWhere(
-      (h) =>
-          h == 'password' ||
-          h == 'pass' ||
-          h == 'login_password' ||
-          h.contains('pass'),
+
+    final usernameIdx = findColumn(
+      const [
+        'username',
+        'user_name',
+        'login_username',
+        'user',
+        'userid',
+        'user_id',
+        'email',
+        'login',
+      ],
+      const ['user'],
+      excludeTokens: const ['url', 'uri', 'host', 'site', 'origin'],
+    );
+    final passwordIdx = findColumn(
+      const ['password', 'passwd', 'login_password', 'pass'],
+      const ['pass'],
+      excludeTokens: const ['passkey'],
     );
 
     if (resolvedUrlIdx < 0 || usernameIdx < 0 || passwordIdx < 0) {
@@ -266,6 +280,17 @@ class ImportService {
       final domain = parsedHost.isNotEmpty
           ? parsedHost.replaceFirst('www.', '')
           : url;
+      // Corruption guard (Windows 3.15.0 incident): a username that is
+      // the URL/host itself, or an http(s) URL, is a mis-mapped column —
+      // never import it as a credential.
+      if (PasswordService.isCorruptUsername(
+        username,
+        url: url,
+        domain: domain,
+      )) {
+        skippedInvalid++;
+        continue;
+      }
       validRows.add((
         url: url,
         domain: domain,

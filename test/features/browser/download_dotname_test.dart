@@ -96,6 +96,21 @@ void main() {
       expect(c.filename, contains("I'm Glad I'd Didn't Say It"));
     });
 
+    test('mid-name bracketed site + downloaded-from tail are stripped', () {
+      final r = DownloadNamingResolver.resolve(
+        url: 'https://thenkiri.net/d/abc123',
+        suggestedFilename:
+            'The.Legend.Of.Ochi.(NKIRI.COM).2025.WEBRip.DOWNLOADED.FROM.NKIRI.COM.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('OCHI RESOLVED: ${r.filename}');
+      expect(r.filename, 'The Legend Of Ochi 2025 WEBRip.mkv');
+      expect(r.filename.toLowerCase(), isNot(contains('nkiri')));
+      expect(r.filename.toLowerCase(), isNot(contains('downloaded')));
+    });
+
     test('single intra-word hyphen titles are preserved', () {
       final r = DownloadNamingResolver.resolve(
         url: 'https://cdn.example.com/d/abc123',

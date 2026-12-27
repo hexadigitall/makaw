@@ -458,6 +458,30 @@ class PasswordService {
     });
   }
 
+  /// True when [username] is a hostname/URL mistakenly stored as a
+  /// username (the Windows 3.15.0 CSV-import corruption: Chrome's `name`
+  /// column — the site hostname — landed in Username). Real usernames are
+  /// emails or handles, never the site's own host or an `http(s)://` URL.
+  static bool isCorruptUsername(
+    String username, {
+    String? url,
+    String? domain,
+  }) {
+    final u = username.trim().toLowerCase();
+    if (u.isEmpty) return false;
+    if (u.startsWith('http://') || u.startsWith('https://')) return true;
+    final urlHost = url == null
+        ? null
+        : PasswordFillPolicy.normalizeStoredHost(url);
+    if (urlHost != null && u == urlHost) return true;
+    final dom = domain == null
+        ? null
+        : PasswordFillPolicy.normalizeStoredHost(domain);
+    if (dom != null && u == dom) return true;
+    if (url != null && u == url.trim().toLowerCase()) return true;
+    return false;
+  }
+
   /// Imports a parsed batch inside a single serialized queue step with
   /// duplicate detection (case-insensitive domain + username) and per-row
   /// fault tolerance so one write failure never aborts valid neighbors.
@@ -478,6 +502,23 @@ class PasswordService {
       for (final row in rows) {
         final domKey = row.domain.trim().toLowerCase();
         final userKey = row.username.trim().toLowerCase();
+        // Vault cleanup (Windows 3.15.0 incident): a clean incoming row
+        // replaces/deletes any corrupt sibling on the same domain whose
+        // "username" is the hostname/URL itself, so autofill can never
+        // submit the hostname as the username again.
+        if (!isCorruptUsername(row.username, url: row.url, domain: row.domain)) {
+          final corruptSiblings = _cache
+              .where(
+                (e) =>
+                    e.domain.trim().toLowerCase() == domKey &&
+                    isCorruptUsername(e.username, url: e.url, domain: e.domain),
+              )
+              .toList();
+          for (final bad in corruptSiblings) {
+            await _storage.delete(key: '$keyPrefix${bad.id}');
+            _cache.remove(bad);
+          }
+        }
         final idx = _cache.indexWhere(
           (e) =>
               e.domain.trim().toLowerCase() == domKey &&

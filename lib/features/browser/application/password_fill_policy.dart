@@ -292,11 +292,29 @@ class PasswordFillPolicy {
   }
   function hintsOf(el) {
     try {
-      return ((el.getAttribute('autocomplete') || '') + ' ' +
-        (el.getAttribute('name') || '') + ' ' +
-        (el.getAttribute('id') || '') + ' ' +
-        (el.getAttribute('placeholder') || '') + ' ' +
-        (el.getAttribute('aria-label') || '')).toLowerCase();
+      var parts = [
+        el.getAttribute('autocomplete') || '',
+        el.getAttribute('name') || '',
+        el.getAttribute('id') || '',
+        el.getAttribute('placeholder') || '',
+        el.getAttribute('aria-label') || ''
+      ];
+      try {
+        if (el.labels) {
+          for (var i = 0; i < el.labels.length; i++) parts.push(el.labels[i].textContent || '');
+        }
+      } catch (_) {}
+      try {
+        var labelledBy = el.getAttribute('aria-labelledby');
+        if (labelledBy && el.ownerDocument) {
+          var ids = labelledBy.split(/\s+/);
+          for (var i = 0; i < ids.length; i++) {
+            var node = el.ownerDocument.getElementById(ids[i]);
+            if (node) parts.push(node.textContent || '');
+          }
+        }
+      } catch (_) {}
+      return parts.join(' ').toLowerCase();
     } catch (_) { return ''; }
   }
   function typeOf(el) {
@@ -372,7 +390,17 @@ class PasswordFillPolicy {
   }
   function scheduleAttachAll() {
     if (attachTimer) return;
-    attachTimer = setTimeout(function () { attachTimer = null; attachAll(); }, 250);
+    attachTimer = setTimeout(function () {
+      attachTimer = null;
+      attachAll();
+      // SPA late autofocus: a field focused before we attached (or by a
+      // post-render effect) never fires focusin for us — re-check the
+      // active element whenever the DOM mutates.
+      try {
+        var kind = kindFor(document.activeElement);
+        if (kind) notify(kind);
+      } catch (_) {}
+    }, 250);
   }
   attachAll();
   try {
@@ -525,13 +553,32 @@ function __makawAutocompleteTokens(el) {
 }
 function __makawHints(el) {
   try {
-    return [
+    var parts = [
       el.getAttribute && el.getAttribute('name'),
       el.getAttribute && el.getAttribute('id'),
       el.getAttribute && el.getAttribute('placeholder'),
       el.getAttribute && el.getAttribute('aria-label'),
       el.getAttribute && el.getAttribute('autocomplete')
-    ].join(' ').toLowerCase();
+    ];
+    // MUI/React fields often identify themselves only via their visible
+    // <label> ("Email Address") or aria-labelledby target — include that
+    // text so scoring can recognize username/email fields.
+    try {
+      if (el.labels) {
+        for (var i = 0; i < el.labels.length; i++) parts.push(el.labels[i].textContent || '');
+      }
+    } catch (_) {}
+    try {
+      var labelledBy = el.getAttribute && el.getAttribute('aria-labelledby');
+      if (labelledBy && el.ownerDocument) {
+        var ids = labelledBy.split(/\s+/);
+        for (var i = 0; i < ids.length; i++) {
+          var node = el.ownerDocument.getElementById(ids[i]);
+          if (node) parts.push(node.textContent || '');
+        }
+      }
+    } catch (_) {}
+    return parts.join(' ').toLowerCase();
   } catch (_) { return ''; }
 }
 function __makawIsVisible(el) {
@@ -694,6 +741,9 @@ function __makawAssignValue(el, val) {
       __makawDispatch(el, val);
       return true;
     }
+    // Focus first: MUI/React floating labels, touched/validation state
+    // and controlled-input trackers key off focus+input sequences.
+    try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (_) {} }
     var view = __makawViewOf(el);
     var proto = null;
     try { proto = tag === 'textarea' ? view.HTMLTextAreaElement.prototype : view.HTMLInputElement.prototype; } catch (_) {}
