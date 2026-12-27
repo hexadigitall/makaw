@@ -316,7 +316,20 @@ class AiProviderRegistry {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
           final parsed = AiProviderConfig.fromJson(decoded);
-          if (parsed.providers.isNotEmpty) return parsed;
+          if (parsed.providers.isNotEmpty) {
+            // Upgrade path: seed any newer default providers (e.g.
+            // Ollama Cloud, AgentRouter) into existing installs without
+            // touching user keys/models already stored.
+            var merged = false;
+            for (final d in defaults().providers) {
+              if (!parsed.providers.any((p) => p.id == d.id)) {
+                parsed.providers.add(d);
+                merged = true;
+              }
+            }
+            if (merged) await save(parsed);
+            return parsed;
+          }
         }
       }
     } catch (_) {}

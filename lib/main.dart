@@ -10271,6 +10271,7 @@ TappableIcon(
       }
     }
     String selectedProviderId = activeEntry?.id ?? '';
+    var autoSwitchEnabled = providerCfg?.autoSwitch ?? true;
     final baseUrlCtrl = TextEditingController(text: activeEntry?.baseUrl ?? '');
     AiProviderEntry? entryById(String id) {
       for (final p in providers) {
@@ -10291,7 +10292,7 @@ TappableIcon(
           final isStandard = trimmed.startsWith('AIzaSy');
           return AlertDialog(
             backgroundColor: cs.surface,
-            title: Text('AI Settings', style: TextStyle(color: onSurface)),
+            title: Text('Makaw AI providers', style: TextStyle(color: onSurface)),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -10352,12 +10353,22 @@ TappableIcon(
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Gemini powers AI Chat. Ollama / LM Studio / Groq / OpenRouter power Folio AI transforms (Summarize, Humanize, Proofread…) in Jot. Local providers need no key — for a PC-hosted Ollama use your PC LAN address, e.g. http://192.168.1.20:11434.',
+                    'Makaw AI chats through the active provider and automatically switches to the next available free model when one fails (Groq, Gemini, Ollama Cloud, OpenRouter, AgentRouter, then local Ollama/LM Studio). Local providers need no key — for a PC-hosted Ollama use your PC LAN address, e.g. http://192.168.1.20:11434.',
                     style: TextStyle(color: muted, fontSize: 12),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Auto-switch providers', style: TextStyle(color: onSurface)),
+                    subtitle: Text(
+                      'On failure, try the next provider/model automatically',
+                      style: TextStyle(color: muted, fontSize: 12),
+                    ),
+                    value: autoSwitchEnabled,
+                    onChanged: (v) => setDialogState(() => autoSwitchEnabled = v),
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Enter your Gemini API key from Google AI Studio (aistudio.google.com).',
+                    'API key for the selected provider (stored only on this device, encrypted).',
                     style: TextStyle(color: muted, fontSize: 13),
                   ),
                   const SizedBox(height: 12),
@@ -10367,7 +10378,7 @@ TappableIcon(
                     obscureText: obscure,
                     onChanged: (_) => setDialogState(() {}),
                     decoration: InputDecoration(
-                      labelText: 'Gemini API Key',
+                      labelText: 'API Key',
                       labelStyle: TextStyle(color: muted),
                       border: OutlineInputBorder(borderSide: borderSide),
                       enabledBorder: OutlineInputBorder(borderSide: borderSide),
@@ -10464,12 +10475,21 @@ TappableIcon(
                   final effectiveModel =
                       chosenModel.isNotEmpty ? chosenModel : 'gemini-3.8-flash';
                   final prefs = await SharedPreferences.getInstance();
-                  if (key.isNotEmpty) {
-                    await prefs.setString('gemini_api_key', key);
-                    _aiApiKey = key;
+                  final selectedEntryForPrefs = entryById(selectedProviderId);
+                  final isGeminiSelection =
+                      selectedEntryForPrefs?.kind == AiProviderKinds.gemini ||
+                          selectedEntryForPrefs == null;
+                  // Legacy Gemini prefs only track the Gemini provider;
+                  // writing another provider's key there would corrupt
+                  // the Gemini chat path.
+                  if (isGeminiSelection) {
+                    if (key.isNotEmpty) {
+                      await prefs.setString('gemini_api_key', key);
+                      _aiApiKey = key;
+                    }
+                    await prefs.setString('gemini_model', effectiveModel);
+                    _aiModel = effectiveModel;
                   }
-                  await prefs.setString('gemini_model', effectiveModel);
-                  _aiModel = effectiveModel;
                   // Persist the full provider selection (all kinds, incl.
                   // keyless local providers) and make it active.
                   try {
@@ -10486,6 +10506,7 @@ TappableIcon(
                           apiKey: key,
                           model: effectiveModel,
                         );
+                        cfg.autoSwitch = autoSwitchEnabled;
                         cfg.activeId = entry.id;
                         await AiProviderRegistry(FlutterSecureAiProviderStore())
                             .save(cfg);

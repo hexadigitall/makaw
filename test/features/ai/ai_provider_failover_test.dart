@@ -1,5 +1,16 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:makaw/features/ai/data/services/ai_provider_registry.dart';
+
+class _MemoryStore implements AiProviderSecureStore {
+  String? value;
+  _MemoryStore(this.value);
+  @override
+  Future<String?> read() async => value;
+  @override
+  Future<void> write(String v) async => value = v;
+}
 
 AiProviderEntry entry(
   String id, {
@@ -99,6 +110,42 @@ void main() {
           AiProviderRegistry.buildFailoverCandidates(cfg, primary);
       expect(candidates.length, 1);
       expect(candidates.single.$2, 'm1');
+    });
+
+    test('load merges new defaults into existing installs, keeps keys',
+        () async {
+      final oldCfg = AiProviderConfig(
+        activeId: 'groq',
+        providers: [
+          entry('groq', model: 'llama-3.3-70b-versatile', apiKey: 'gsk_keep'),
+          entry('gemini',
+              kind: AiProviderKinds.gemini,
+              baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+              model: 'gemini-2.5-flash',
+              apiKey: 'gemini_keep'),
+        ],
+      );
+      final store = _MemoryStore(jsonEncode(oldCfg.toJson()));
+      final loaded = await AiProviderRegistry(store).load();
+      final ids = loaded.providers.map((p) => p.id).toList();
+      expect(ids, containsAll(['ollama-cloud', 'agentrouter']));
+      expect(
+        loaded.providers.firstWhere((p) => p.id == 'groq').apiKey,
+        'gsk_keep',
+      );
+      expect(
+        loaded.providers.firstWhere((p) => p.id == 'gemini').apiKey,
+        'gemini_keep',
+      );
+      expect(loaded.activeId, 'groq');
+      expect(loaded.autoSwitch, isTrue);
+      // Merged config was persisted.
+      final again =
+          AiProviderConfig.fromJson(jsonDecode(store.value!) as Map<String, dynamic>);
+      expect(
+        again.providers.map((p) => p.id),
+        containsAll(['ollama-cloud', 'agentrouter']),
+      );
     });
 
     test('keyless cloud providers are skipped as failover targets', () {
