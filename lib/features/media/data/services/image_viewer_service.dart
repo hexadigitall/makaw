@@ -256,6 +256,185 @@ List<Map<String, dynamic>> _scanImagesInBackground(List<String> dirs) {
   return found;
 }
 
+/// Parses a taken-date from common camera/share filename patterns
+/// (`IMG_20261223_165858.jpg`, `Screenshot_2026-12-05-…`). Returns null
+/// when no plausible timestamp is embedded in the name.
+DateTime? parsePhotoDateFromFilename(String name) {
+  final compact =
+      RegExp(r'(\d{4})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})')
+          .firstMatch(name);
+  if (compact != null) {
+    final d = _safeDate(
+      int.parse(compact.group(1)!),
+      int.parse(compact.group(2)!),
+      int.parse(compact.group(3)!),
+      int.parse(compact.group(4)!),
+      int.parse(compact.group(5)!),
+      int.parse(compact.group(6)!),
+    );
+    if (d != null) return d;
+  }
+  final dashed = RegExp(r'(\d{4})-(\d{2})-(\d{2})').firstMatch(name);
+  if (dashed != null) {
+    return _safeDate(
+      int.parse(dashed.group(1)!),
+      int.parse(dashed.group(2)!),
+      int.parse(dashed.group(3)!),
+      0,
+      0,
+      0,
+    );
+  }
+  return null;
+}
+
+DateTime? _safeDate(int y, int mo, int d, int h, int mi, int s) {
+  if (y < 2010 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 60) {
+    return null;
+  }
+  final dt = DateTime(y, mo, d, h, mi, s);
+  if (dt.month != mo || dt.day != d) return null;
+  return dt;
+}
+
+/// Chooses the grouping date for a photo: EXIF taken-date first, then the
+/// filename timestamp, then the file mtime — rejecting future-dated
+/// candidates (sender clocks/setters ahead by months/years) and clamping
+/// a future mtime to [now] so phantom future groups never appear.
+DateTime resolvePhotoDate({
+  DateTime? exifDate,
+  DateTime? filenameDate,
+  required DateTime modified,
+  required DateTime now,
+}) {
+  final horizon = now.add(const Duration(days: 2));
+  bool plausible(DateTime? d) =>
+      d != null && !d.isBefore(DateTime(2010)) && !d.isAfter(horizon);
+  if (plausible(exifDate)) return exifDate!;
+  if (plausible(filenameDate)) return filenameDate!;
+  if (plausible(modified)) return modified;
+  return now;
+}
+
+String _resolvePhotoDateIso(File file, DateTime modified) {
+  final now = DateTime.now();
+  DateTime? exif;
+  final lower = file.path.toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+    try {
+      final raf = file.openSync();
+      final head = raf.readSync(262144);
+      raf.closeSync();
+      exif = parseExifDateTimeOriginal(head);
+    } catch (_) {}
+  }
+  final resolved = resolvePhotoDate(
+    exifDate: exif,
+    filenameDate: parsePhotoDateFromFilename(file.uri.pathSegments.last),
+    modified: modified,
+    now: now,
+  );
+  return resolved.toIso8601String();
+}
+
+/// Minimal JPEG EXIF reader for `DateTimeOriginal` (tag 0x9003). Returns
+/// null for non-JPEG/truncated/malformed input — never throws.
+DateTime? parseExifDateTimeOriginal(List<int> bytes) {
+  try {
+    if (bytes.length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return null;
+    var offset = 2;
+    while (offset + 4 <= bytes.length) {
+      if (bytes[offset] != 0xFF) return null;
+      final marker = bytes[offset + 1];
+      if (marker == 0xDA) return null; // SOS: image data starts.
+      final len = (bytes[offset + 2] << 8) | bytes[offset + 3];
+      if (len < 2 || offset + 2 + len > bytes.length) return null;
+      if (marker == 0xE1) {
+        // APP1: "Exif\0\0" then TIFF header.
+        final segStart = offset + 4;
+        if (len >= 10 &&
+            bytes[segStart] == 0x45 && // E
+            bytes[segStart + 1] == 0x78 && // x
+            bytes[segStart + 2] == 0x69 && // i
+            bytes[segStart + 3] == 0x66) { // f
+          return _parseTiffDate(bytes, segStart + 6);
+        }
+      }
+      offset += 2 + len;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+DateTime? _parseTiffDate(List<int> bytes, int tiffStart) {
+  if (tiffStart + 8 > bytes.length) return null;
+  final littleEndian =
+      bytes[tiffStart] == 0x49 && bytes[tiffStart + 1] == 0x49;
+  if (!littleEndian &&
+      !(bytes[tiffStart] == 0x4D && bytes[tiffStart + 1] == 0x4D)) {
+    return null;
+  }
+  int read16(int at) => littleEndian
+      ? bytes[at] | (bytes[at + 1] << 8)
+      : (bytes[at] << 8) | bytes[at + 1];
+  int read32(int at) => littleEndian
+      ? bytes[at] |
+          (bytes[at + 1] << 8) |
+          (bytes[at + 2] << 16) |
+          (bytes[at + 3] << 24)
+      : (bytes[at] << 24) |
+          (bytes[at + 1] << 16) |
+          (bytes[at + 2] << 8) |
+          bytes[at + 3];
+  if (tiffStart + 8 > bytes.length || read16(tiffStart + 2) != 42) return null;
+  final ifd0Offset = read32(tiffStart + 4);
+
+  int? exifIfdOffset;
+  final ifd0Base = tiffStart + ifd0Offset;
+  if (ifd0Base + 2 <= bytes.length) {
+    final count = read16(ifd0Base);
+    for (var i = 0; i < count; i++) {
+      final entry = ifd0Base + 2 + i * 12;
+      if (entry + 12 > bytes.length) break;
+      if (read16(entry) == 0x8769) {
+        exifIfdOffset = read32(entry + 8);
+        break;
+      }
+    }
+  }
+  if (exifIfdOffset == null) return null;
+  final exifBase = tiffStart + exifIfdOffset;
+  if (exifBase + 2 > bytes.length) return null;
+  final count = read16(exifBase);
+  for (var i = 0; i < count; i++) {
+    final entry = exifBase + 2 + i * 12;
+    if (entry + 12 > bytes.length) break;
+    if (read16(entry) != 0x9003) continue;
+    final countChars = read32(entry + 4);
+    final valueOffset =
+        countChars <= 4 ? entry + 8 : tiffStart + read32(entry + 8);
+    if (valueOffset + countChars > bytes.length || countChars < 19) {
+      return null;
+    }
+    final raw = String.fromCharCodes(
+        bytes.sublist(valueOffset, valueOffset + countChars));
+    final m = RegExp(r'(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})')
+        .firstMatch(raw.trim());
+    if (m == null) return null;
+    return _safeDate(
+      int.parse(m.group(1)!),
+      int.parse(m.group(2)!),
+      int.parse(m.group(3)!),
+      int.parse(m.group(4)!),
+      int.parse(m.group(5)!),
+      int.parse(m.group(6)!),
+    );
+  }
+  return null;
+}
+
 void _scanImageDirInBackground(
   String path,
   List<Map<String, dynamic>> found,
@@ -275,11 +454,12 @@ void _scanImageDirInBackground(
           seenPaths.add(entity.path)) {
         try {
           final stat = entity.statSync();
+          if (stat.size == 0) continue;
           found.add({
             'filePath': entity.path,
             'fileName': entity.uri.pathSegments.last,
             'folder': entity.parent.uri.pathSegments.last,
-            'dateTime': stat.modified.toIso8601String(),
+            'dateTime': _resolvePhotoDateIso(entity, stat.modified),
             'fileSize': stat.size,
           });
         } catch (_) {}

@@ -203,6 +203,11 @@ class PlatformPaths {
         '/storage/emulated/0/Pictures',
         '/storage/emulated/0/Screenshots',
         '/storage/emulated/0/Download',
+        // Received-photo folders: without these the newest WhatsApp /
+        // Telegram images never appear in Iris at all.
+        '/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images',
+        '/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Images',
+        '/storage/emulated/0/Telegram/Telegram Images',
       ];
     }
     if (!isDesktop) return [];

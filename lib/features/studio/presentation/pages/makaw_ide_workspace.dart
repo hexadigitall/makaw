@@ -146,6 +146,7 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
   // Mobile glass explorer body: file list or Find in Files search.
   bool _mobileExplorerSearch = false;
   final GlobalKey<ProjectTreeViewState> _treeKey = GlobalKey<ProjectTreeViewState>();
+  final GlobalKey<ProjectTreeViewState> _mobileTreeKey = GlobalKey<ProjectTreeViewState>();
   final GlobalKey<SourceControlPanelState> _sourceControlKey = GlobalKey<SourceControlPanelState>();
 
   // Active side-by-side diff mounted in the editor canvas (Git).
@@ -808,33 +809,34 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
       ),
       child: Row(
         children: [
+          // Hamburger owns the far-left slot (VS Code mobile pattern):
+          // it opens the Explorer drawer on mobile and toggles the
+          // Explorer panel on desktop. Exiting Anvil lives at the far
+          // right as an explicit Close button instead of a stray back
+          // arrow competing with the menu for the leading slot.
           IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-            tooltip: 'Back',
-            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.menu_rounded, color: Colors.white),
+            tooltip: isDesktop ? 'Toggle Explorer' : 'Project files',
+            onPressed: isDesktop
+                ? _toggleSidebar
+                : () => _scaffoldKey.currentState?.openDrawer(),
           ),
-          if (!isDesktop)
-            IconButton(
-              icon: const Icon(Icons.menu, color: Colors.white),
-              tooltip: 'Project files',
-              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-            ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
-              children: const [
-                Text(
+              children: [
+                const Text(
                   MakawBrand.studio,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
                 ),
                 Text(
-                  'Studio',
+                  _project.name.isNotEmpty ? _project.name : 'Studio',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white54, fontSize: 10.5, fontWeight: FontWeight.w500),
+                  style: const TextStyle(color: Colors.white54, fontSize: 10.5, fontWeight: FontWeight.w500),
                 ),
               ],
             ),
@@ -853,6 +855,11 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                   : null,
             ),
           ],
+          IconButton(
+            icon: const Icon(Icons.close_rounded, color: Colors.white),
+            tooltip: 'Close Anvil',
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
           if (isDesktop)
             Row(
               mainAxisSize: MainAxisSize.min,
@@ -2255,16 +2262,27 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Expanded(
-                  child: Text(
-                    _mobileExplorerSearch ? 'SEARCH IN FILES' : 'EXPLORER',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _mobileExplorerSearch ? 'SEARCH IN FILES' : 'EXPLORER',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        _project.name.isNotEmpty ? _project.name : _project.directory.path,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                    ],
                   ),
                 ),
                 IconButton(
@@ -2275,23 +2293,46 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                   ),
                   onPressed: () => setState(() => _mobileExplorerSearch = !_mobileExplorerSearch),
                 ),
-                IconButton(
-                  tooltip: 'Open project folder',
-                  icon: const Icon(Icons.folder_open_outlined, color: Colors.white70),
-                  onPressed: () {
-                    _scaffoldKey.currentState?.closeDrawer();
-                    _openFolderFromPicker();
+                PopupMenuButton<String>(
+                  tooltip: 'Explorer actions',
+                  icon: const Icon(Icons.more_vert, color: Colors.white70),
+                  color: const Color(0xFF1E293B),
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'new_file':
+                        _handleCrudAction('new_file', null);
+                      case 'new_folder':
+                        _handleCrudAction('new_folder', null);
+                      case 'refresh':
+                        _mobileTreeKey.currentState?.refresh();
+                      case 'open_folder':
+                        _scaffoldKey.currentState?.closeDrawer();
+                        _openFolderFromPicker();
+                    }
                   },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'new_file',
+                      child: Text('New File', style: TextStyle(color: Colors.white)),
+                    ),
+                    PopupMenuItem(
+                      value: 'new_folder',
+                      child: Text('New Folder', style: TextStyle(color: Colors.white)),
+                    ),
+                    PopupMenuItem(
+                      value: 'refresh',
+                      child: Text('Refresh', style: TextStyle(color: Colors.white)),
+                    ),
+                    PopupMenuItem(
+                      value: 'open_folder',
+                      child: Text('Open Project Folder…', style: TextStyle(color: Colors.white)),
+                    ),
+                  ],
                 ),
                 IconButton(
-                  tooltip: 'New file',
-                  icon: const Icon(Icons.note_add_outlined, color: Colors.white70),
-                  onPressed: () => _handleCrudAction('new_file', null),
-                ),
-                IconButton(
-                  tooltip: 'New folder',
-                  icon: const Icon(Icons.create_new_folder_outlined, color: Colors.white70),
-                  onPressed: () => _handleCrudAction('new_folder', null),
+                  tooltip: 'Close Explorer',
+                  icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                  onPressed: () => _scaffoldKey.currentState?.closeDrawer(),
                 ),
               ],
             ),
@@ -2305,36 +2346,15 @@ class _MakawIdeWorkspaceState extends State<MakawIdeWorkspace> {
                       _scaffoldKey.currentState?.closeDrawer();
                     },
                   )
-                : _projectFiles.isEmpty
-                ? const Center(
-                    child: Text('No files yet', style: TextStyle(color: Colors.white38, fontSize: 13)),
-                  )
-                : ListView.builder(
-                    itemCount: _projectFiles.length,
-                    itemBuilder: (context, index) {
-                      final file = _projectFiles[index];
-                      final name = file.path.split(Platform.pathSeparator).last;
-                      final isSelected = _activeFile?.path == file.path;
-
-                      return InkWell(
-                        onTap: () {
-                          _openFileInTab(file);
-                          _scaffoldKey.currentState?.closeDrawer();
-                        },
-                        onLongPress: () => _handleCrudAction('delete', file),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                          color: isSelected ? const Color(0xFF3B82F6).withOpacity(0.2) : Colors.transparent,
-                          child: Row(
-                            children: [
-                              Icon(_getFileIcon(name), size: 14, color: isSelected ? const Color(0xFF60A5FA) : Colors.white70),
-                              const SizedBox(width: 8),
-                              Expanded(child: Text(name, style: TextStyle(color: isSelected ? Colors.white : Colors.white70, fontSize: 13))),
-                            ],
-                          ),
-                        ),
-                      );
+                : ProjectTreeView(
+                    key: _mobileTreeKey,
+                    root: _project.directory,
+                    selectedPath: _activeFile?.path ?? '',
+                    onOpenFile: (file) {
+                      _openFileInTab(file);
+                      _scaffoldKey.currentState?.closeDrawer();
                     },
+                    onChanged: _refreshAfterFsChanged,
                   ),
           ),
         ],

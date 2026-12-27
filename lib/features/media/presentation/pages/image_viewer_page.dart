@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../../core/platform/android_media_access.dart';
 import '../../../../core/utils/stable_path_id.dart';
@@ -46,6 +47,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
   bool _selectMode = false;
   bool _standaloneViewer = false;
   int _viewerEpoch = 0;
+  String _filter = 'all';
   final Set<int> _selectedIds = {};
   final _kAccent = const Color(0xFF818CF8);
   MakawColors get _c => MakawColors.of(context);
@@ -422,6 +424,7 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
             ],
           ),
         ),
+        if (_page == 'photos') _buildFilterChips(),
         Expanded(
           child: _page == 'photos'
               ? RefreshIndicator(
@@ -448,6 +451,46 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
         child: Text(label, style: TextStyle(color: active ? Colors.black : _c.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
       ),
     );
+  }
+
+  Widget _buildFilterChips() {
+    const filters = [
+      ('all', 'All photos'),
+      ('favorites', 'Favourites'),
+      ('camera', 'Camera'),
+      ('screenshots', 'Screenshots'),
+      ('whatsapp', 'WhatsApp'),
+      ('downloads', 'Downloads'),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Row(
+        children: [
+          for (final (key, label) in filters) ...[
+            ChoiceChip(
+              label: Text(label),
+              selected: _filter == key,
+              onSelected: (_) => setState(() => _filter = key),
+            ),
+            const SizedBox(width: 8),
+          ],
+        ],
+      ),
+    );
+  }
+
+  bool _matchesFilter(ImageFileInfo img) {
+    final path = img.filePath.toLowerCase();
+    final folder = img.folder.toLowerCase();
+    return switch (_filter) {
+      'favorites' => _service.isFavorite(img.id),
+      'camera' => path.contains('/dcim/camera') || folder == 'camera',
+      'screenshots' => path.contains('screenshot'),
+      'whatsapp' => path.contains('whatsapp'),
+      'downloads' => folder == 'download' || path.contains('/download/'),
+      _ => true,
+    };
   }
 
   // ─── Photos Page ──────────────────────────────────────────────────────────
@@ -485,17 +528,52 @@ class _ImageViewerWidgetState extends ConsumerState<ImageViewerWidget> {
         ),
       );
     }
+    // Apply the source filter, then group chronologically. The service
+    // list is newest-first, so insertion order gives correctly ordered
+    // year/month groups (alphabetical month sorting put September
+    // before October — the old grouping bug).
+    final filtered = _service.allImages.where(_matchesFilter).toList();
+    if (filtered.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.photo_library_outlined, color: _kMuted, size: 48),
+              const SizedBox(height: 12),
+              Text('No photos match this filter',
+                  style: TextStyle(color: _kMuted)),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => setState(() => _filter = 'all'),
+                child: const Text('Show all photos'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    // Dart's default map preserves insertion order.
+    final grouped = <String, Map<String, List<ImageFileInfo>>>{};
+    for (final img in filtered) {
+      final d = img.dateTime ?? DateTime.now();
+      final year = DateFormat('yyyy').format(d);
+      final month = DateFormat('MMMM yyyy').format(d);
+      grouped
+          .putIfAbsent(year, () => {})
+          .putIfAbsent(month, () => [])
+          .add(img);
+    }
     // Lazy sliver grids: each month is a SliverGrid so only visible
     // thumbnails are built/decoded. The previous shrinkWrap GridView
     // inside a ListView eagerly built every thumbnail in a month —
     // thousands of simultaneous decodes on large libraries (freeze,
     // broken tiles, OOM on lower-RAM devices).
-    final byDate = _service.byDate;
-    final years = byDate.keys.toList()..sort((a, b) => b.compareTo(a));
     final slivers = <Widget>[];
-    for (final year in years) {
-      final months = byDate[year]!;
-      final monthKeys = months.keys.toList()..sort((a, b) => b.compareTo(a));
+    for (final year in grouped.keys) {
+      final months = grouped[year]!;
+      final monthKeys = months.keys.toList();
       slivers.add(SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
