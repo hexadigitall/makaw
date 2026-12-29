@@ -170,7 +170,7 @@ void main() {
         'PDF & API ARCHITECTURE',
         isHeading: true,
       );
-      expect(spokenHeading, 'PDF & API Architecture');
+      expect(spokenHeading, 'PDF and API Architecture');
 
       final spokenUrl = SpeechProsodyNormalizer.normalizeForSpeech(
         'Visit https://github.com/feyisetan/makaw/releases for updates.',
@@ -183,6 +183,29 @@ void main() {
       expect(sentences.length, 2);
       expect(sentences.first, contains('Dr. Smith tested Makaw v1.0.25'));
       expect(sentences.last, 'Next sentence starts here!');
+    });
+
+    test('expands currency, percent, titles, ordinals and ellipsis for speech', () {
+      final spoken = SpeechProsodyNormalizer.normalizeForSpeech(
+        'Dr. Smith paid \$1,234.50 — that is 45% of the \$9 budget & saved 2+3 hours on the 21st attempt... finally.',
+      );
+      expect(spoken, contains('Doctor Smith paid 1,234.50 dollars'));
+      expect(spoken, contains('45 percent'));
+      expect(spoken, contains('9 dollars'));
+      expect(spoken, contains('and saved'));
+      expect(spoken, contains('2 plus 3'));
+      expect(spoken, contains('twenty-first attempt'));
+      expect(spoken, isNot(contains('...')));
+      expect(spoken, isNot(contains('\$')));
+    });
+
+    test('verbatim mode leaves symbols untouched', () {
+      final spoken = SpeechProsodyNormalizer.normalizeForSpeech(
+        'Paid \$5 & 10% off',
+        mode: NarrationMode.verbatim,
+      );
+      expect(spoken, contains('\$5'));
+      expect(spoken, contains('&'));
     });
 
     test('toSpeechChunks assigns longer pauses after headings and paragraphs than mid-block splits', () {

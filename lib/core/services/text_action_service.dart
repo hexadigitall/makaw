@@ -210,7 +210,14 @@ class TextActionService {
           _activePlan = nextPlan;
           _structuredChunks = structured;
           _currentText = nextPlan.fullTranscript;
-          _chunks = [for (final c in structured) c.text];
+          _chunks = [
+            for (final c in structured)
+              SpeechProsodyNormalizer.normalizeForSpeech(
+                c.text,
+                isHeading: c.isHeading,
+                mode: nextPlan.mode,
+              ),
+          ];
           _chunkIndex = 0;
           _notifySpeechChanged();
           await _speakCurrentChunk(token);
@@ -438,7 +445,14 @@ class TextActionService {
     _onLoadNextPage = onLoadNextPage;
     _structuredChunks = structured;
     _currentText = effectivePlan.fullTranscript;
-    _chunks = [for (final c in structured) c.text];
+    _chunks = [
+      for (final c in structured)
+        SpeechProsodyNormalizer.normalizeForSpeech(
+          c.text,
+          isHeading: c.isHeading,
+          mode: effectivePlan.mode,
+        ),
+    ];
     _chunkIndex = 0;
     _isSpeaking = true;
     _isPaused = false;
@@ -1013,13 +1027,79 @@ Future<void> _presentListenUi(BuildContext context) async {
   );
 }
 
-class _MakawListenOverlayHost extends StatelessWidget {
+/// Floating Listen host: expanded card by default; minimize collapses it
+/// to a small translucent pill (play/pause + progress) that can be dragged
+/// anywhere, fades to half opacity when idle, and expands back on tap —
+/// so narration never blocks the reader underneath it.
+class _MakawListenOverlayHost extends StatefulWidget {
   final VoidCallback onStop;
   const _MakawListenOverlayHost({required this.onStop});
 
   @override
+  State<_MakawListenOverlayHost> createState() => _MakawListenOverlayHostState();
+}
+
+class _MakawListenOverlayHostState extends State<_MakawListenOverlayHost> {
+  bool _minimized = false;
+  bool _dimmed = false;
+  Offset _drag = Offset.zero;
+  Timer? _idleTimer;
+
+  void _poke() {
+    if (!mounted) return;
+    setState(() => _dimmed = false);
+    _idleTimer?.cancel();
+    _idleTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _dimmed = true);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _idleTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _dimmed = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _idleTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
+    if (_minimized) {
+      return Positioned(
+        right: 14,
+        bottom: mq.padding.bottom + 14,
+        child: Transform.translate(
+          offset: _drag,
+          child: Listener(
+            onPointerDown: (_) => _poke(),
+            child: GestureDetector(
+              onTap: () => setState(() => _minimized = false),
+              onPanUpdate: (d) {
+                _poke();
+                setState(() {
+                  _drag = Offset(
+                    (_drag.dx - d.delta.dx).clamp(-260.0, 40.0),
+                    (_drag.dy - d.delta.dy).clamp(-420.0, 60.0),
+                  );
+                });
+              },
+              child: AnimatedOpacity(
+                opacity: _dimmed ? 0.42 : 1.0,
+                duration: const Duration(milliseconds: 250),
+                child: _buildMiniPill(),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Positioned(
       left: 14,
       right: 14,
@@ -1029,17 +1109,101 @@ class _MakawListenOverlayHost extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 480),
           child: Material(
             color: Colors.transparent,
-            child: _MakawListenCardBody(onClose: onStop),
+            child: Listener(
+              onPointerDown: (_) => _poke(),
+              child: _MakawListenCardBody(
+                onClose: widget.onStop,
+                onMinimize: () => setState(() => _minimized = true),
+              ),
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildMiniPill() {
+    return ValueListenableBuilder<int>(
+      valueListenable: TextActionService.speechVersion,
+      builder: (_, __, ___) {
+        final paused = TextActionService.isPaused;
+        final total = TextActionService.totalChunks;
+        final idx = TextActionService.currentChunkIndex;
+        final progress =
+            total > 0 ? ((idx + 1) / total).clamp(0.0, 1.0) : 0.0;
+        final preview = TextActionService.currentChunkText;
+        return Container(
+          constraints: const BoxConstraints(maxWidth: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xE6141928),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(
+                color: const Color(0xFFA78BFA).withValues(alpha: 0.55)),
+            boxShadow: const [
+              BoxShadow(color: Colors.black54, blurRadius: 14, offset: Offset(0, 6))
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 38,
+                height: 38,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CircularProgressIndicator(
+                      value: progress > 0 ? progress : null,
+                      strokeWidth: 3,
+                      backgroundColor: Colors.white12,
+                      color: const Color(0xFFA78BFA),
+                    ),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      icon: Icon(
+                        paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      tooltip: paused ? 'Resume' : 'Pause',
+                      onPressed: () {
+                        _poke();
+                        if (paused) {
+                          TextActionService.resumeSpeaking();
+                        } else {
+                          TextActionService.pauseSpeaking();
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  preview.isNotEmpty ? preview : 'Listening…',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                ),
+              ),
+              const SizedBox(width: 4),
+              const Icon(Icons.open_in_full_rounded,
+                  color: Colors.white38, size: 14),
+            ],
+          ),
+        );
+      },
     );
   }
 }
 
 class _MakawListenCardBody extends StatelessWidget {
   final VoidCallback onClose;
-  const _MakawListenCardBody({required this.onClose});
+  final VoidCallback? onMinimize;
+  const _MakawListenCardBody({required this.onClose, this.onMinimize});
 
   static const _speeds = [0.8, 1.0, 1.25, 1.5, 1.8];
 
@@ -1154,6 +1318,15 @@ class _MakawListenCardBody extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (onMinimize != null)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.minimize_rounded,
+                            color: Colors.white54, size: 18),
+                        tooltip:
+                            'Minimize (floating controls stay available)',
+                        onPressed: onMinimize,
+                      ),
                     InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: () {

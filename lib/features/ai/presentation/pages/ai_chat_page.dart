@@ -15,7 +15,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/platform/session_paths.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
+import '../../../documents/data/services/document_creation_service.dart';
+import '../../../documents/data/services/office_document_writers.dart';
+import '../../../documents/domain/document_creation_policy.dart';
+import '../../../documents/presentation/pages/docs_pro_editor_page.dart';
+import '../../../documents/presentation/pages/jot_note_editor_page.dart';
+import '../../../documents/presentation/pages/slides_editor_page.dart';
+import '../../../viewer/presentation/pages/sheet_editor_page.dart';
 import '../../data/services/ai_chat_service.dart';
+import '../../data/services/ai_content_relevance.dart';
 import '../../data/services/ai_pdf_exporter.dart';
 import '../../data/services/ai_provider_registry.dart';
 import '../widgets/ai_markdown_view.dart';
@@ -233,6 +241,7 @@ class _AiChatPageState extends State<AiChatPage> {
   String _activeModel = 'gemini-3.8-flash';
   String _servedBy = '';
   String _drawerQuery = '';
+  AiAssistantMode _aiMode = AiAssistantMode.auto;
   static const List<String> _candidateModels = [
     'gemini-3.8-flash',
     'gemini-3.5-flash',
@@ -271,6 +280,12 @@ class _AiChatPageState extends State<AiChatPage> {
     }
     _scrollCtrl.addListener(_onScrollChanged);
     _initTts();
+    SharedPreferences.getInstance().then((prefs) {
+      final saved = prefs.getString('makaw_ai_mode');
+      if (saved != null && mounted) {
+        setState(() => _aiMode = AiAssistantModeX.fromTag(saved));
+      }
+    });
     _loadSessions().then((_) {
       _ensureSession();
       _scrollToEnd(force: true);
@@ -1021,7 +1036,8 @@ class _AiChatPageState extends State<AiChatPage> {
       }
     }
     promptBuffer.write(userMsg.text);
-    final finalPrompt = promptBuffer.toString();
+    final finalPrompt =
+        '${promptBuffer.toString()}${AiContentRelevanceService.buildModeInstruction(_aiMode)}';
 
     // Auto-failover across the registry (Windows parity): primary →
     // keyed cloud primaries → fallback models → custom proxies → local.
@@ -1231,8 +1247,16 @@ class _AiChatPageState extends State<AiChatPage> {
               const Padding(
                 padding: EdgeInsets.only(left: 8, bottom: 12),
                 child: Text(
-                  'Export & Convert Response',
+                  'Export & Send Response',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(8, 4, 8, 2),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('DOCUMENT',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.6)),
                 ),
               ),
               ListTile(
@@ -1246,11 +1270,11 @@ class _AiChatPageState extends State<AiChatPage> {
               ),
               ListTile(
                 leading: const Icon(Icons.description_rounded, color: Colors.indigoAccent),
-                title: const Text('Export as Word Document (.doc)'),
-                subtitle: const Text('Preserves bold, italics, tables, and styling in Word / Docs'),
+                title: const Text('Export as Word Document (.docx)'),
+                subtitle: const Text('Real DOCX package — open in Docs Pro, Word or LibreOffice'),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  _exportToFile(msg, 'doc');
+                  _exportToFile(msg, 'docx');
                 },
               ),
               ListTile(
@@ -1280,6 +1304,84 @@ class _AiChatPageState extends State<AiChatPage> {
                   _exportToFile(msg, 'txt');
                 },
               ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(8, 10, 8, 2),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('DATA, SLIDES & CODE',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.6)),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.table_chart_outlined, color: Colors.greenAccent),
+                title: const Text('Export table as Spreadsheet (.xlsx)'),
+                subtitle: const Text('Pipe tables become a real workbook — open in Sheets'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _exportToFile(msg, 'xlsx');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.slideshow_outlined, color: Colors.pinkAccent),
+                title: const Text('Export as Slides (.pptx)'),
+                subtitle: const Text('Slide headings become a real deck — open in Slides'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _exportToFile(msg, 'pptx');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.functions_rounded, color: Colors.tealAccent),
+                title: const Text('Export as LaTeX (.tex)'),
+                subtitle: const Text('Compilable document — open in the TeX editor'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _exportToFile(msg, 'tex');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.code_rounded, color: Colors.amberAccent),
+                title: const Text('Export primary code block'),
+                subtitle: const Text('First fenced block saved with its language extension'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _exportToFile(msg, 'code');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.folder_zip_outlined, color: Colors.deepPurpleAccent),
+                title: const Text('Export bundle (all formats)'),
+                subtitle: const Text('PDF · DOCX · HTML · MD · XLSX · PPTX · TeX in one folder'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _exportToFile(msg, 'bundle');
+                },
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(8, 10, 8, 2),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('SEND THIS RESPONSE TO',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.6)),
+                ),
+              ),
+              for (final t in AiWorkspaceTarget.values)
+                ListTile(
+                  leading: Icon(_targetIcon(t), color: _accent),
+                  title: Text(_targetLabel(t)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _handoffTo(t, replyOverride: msg.text);
+                  },
+                ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(8, 10, 8, 2),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('OTHER',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.6)),
+                ),
+              ),
               ListTile(
                 leading: const Icon(Icons.data_object_rounded, color: Colors.greenAccent),
                 title: const Text('Export as JSON (.json)'),
@@ -1308,51 +1410,24 @@ class _AiChatPageState extends State<AiChatPage> {
     try {
       final downloadDir = await SessionPaths.downloadsDir();
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final filename = 'Makaw_AI_Response_$stamp.$format';
-      final file = File(p.join(downloadDir, filename));
-
-      if (format == 'pdf') {
-        final pdfBytes = AiPdfExporter.buildPdfBytes(
-          title: 'Makaw Makaw AI Response',
-          model: _activeModel,
-          markdownText: msg.text,
-        );
-        await file.writeAsBytes(pdfBytes);
-      } else {
-        String content = '';
-        if (format == 'md') {
-          content = '''# Makaw Makaw AI Response
-Model: $_activeModel
-Date: ${DateTime.now().toLocal()}
-
----
-
-${msg.text}
-''';
-        } else if (format == 'txt') {
-          content = AiMarkdownView.stripMarkdown(msg.text);
-        } else if (format == 'html') {
-          content = AiMarkdownView.markdownToHtml(
-            msg.text,
-            title: 'Makaw AI Response',
-            model: _activeModel,
-          );
-        } else if (format == 'doc') {
-          content = AiMarkdownView.markdownToDoc(
-            msg.text,
-            title: 'Makaw AI Response',
-            model: _activeModel,
-          );
-        } else if (format == 'json') {
-          content = const JsonEncoder.withIndent('  ').convert({
-            'generator': 'Makaw Makaw AI',
-            'model': _activeModel,
-            'timestamp': DateTime.now().toIso8601String(),
-            'response': msg.text,
-            'plainText': AiMarkdownView.stripMarkdown(msg.text),
-          });
+      if (format == 'bundle') {
+        final bundleDir =
+            Directory(p.join(downloadDir, 'bundle-$stamp'))
+              ..createSync(recursive: true);
+        for (final f in const [
+          'pdf', 'docx', 'html', 'md', 'xlsx', 'pptx', 'tex',
+        ]) {
+          await _writeExportFile(bundleDir, msg, f, stamp);
         }
-        await file.writeAsString(content);
+        if (!mounted) return;
+        _showToast('Exported bundle to ${p.basename(bundleDir.path)}');
+        return;
+      }
+      final file =
+          await _writeExportFile(Directory(downloadDir), msg, format, stamp);
+      if (file == null) {
+        if (mounted) _showToast('No code block found in this response');
+        return;
       }
 
       if (!mounted) return;
@@ -1370,6 +1445,95 @@ ${msg.text}
     } catch (e) {
       _showToast('Failed to export response: $e');
     }
+  }
+
+  Future<File?> _writeExportFile(
+    Directory dir,
+    AiChatMessage msg,
+    String format,
+    int stamp,
+  ) async {
+    var ext = format;
+    ({String ext, String code})? codeBlock;
+    if (format == 'code') {
+      codeBlock = _firstCodeBlock(msg.text);
+      if (codeBlock == null) return null;
+      ext = codeBlock.ext;
+    }
+    final file = File(p.join(dir.path, 'Makaw_AI_Response_$stamp.$ext'));
+    const title = 'Makaw AI Response';
+    switch (format) {
+      case 'pdf':
+        await file.writeAsBytes(AiPdfExporter.buildPdfBytes(
+          title: title,
+          model: _activeModel,
+          markdownText: msg.text,
+        ));
+      case 'docx':
+        await file.writeAsBytes(OfficeDocumentWriters.buildDocxBytes(
+          title: title,
+          body: msg.text,
+        ));
+      case 'xlsx':
+        final rows = _pipeRowsOf(msg.text);
+        await file.writeAsBytes(OfficeDocumentWriters.buildXlsxBytes(
+          rows: rows.isEmpty
+              ? [
+                  ['Response'],
+                  [msg.text]
+                ]
+              : rows,
+          sheetName: 'Makaw AI',
+        ));
+      case 'pptx':
+        await file.writeAsBytes(OfficeDocumentWriters.buildPptxBytes(
+          slides: _slidesOf(title, msg.text),
+        ));
+      case 'tex':
+        final tex = msg.text.contains(r'\documentclass')
+            ? msg.text
+            : '\\documentclass{article}\n'
+                '\\usepackage[margin=1in]{geometry}\n'
+                '\\title{$title}\n\\begin{document}\n\\maketitle\n'
+                '${msg.text}\n\\end{document}\n';
+        await file.writeAsString(tex);
+      case 'code':
+        await file.writeAsString(codeBlock!.code);
+      case 'md':
+        await file.writeAsString('''# $title
+Model: $_activeModel
+Date: ${DateTime.now().toLocal()}
+
+---
+
+${msg.text}
+''');
+      case 'txt':
+        await file.writeAsString(AiMarkdownView.stripMarkdown(msg.text));
+      case 'html':
+        await file.writeAsString(AiMarkdownView.markdownToHtml(
+          msg.text,
+          title: title,
+          model: _activeModel,
+        ));
+      case 'doc':
+        await file.writeAsString(AiMarkdownView.markdownToDoc(
+          msg.text,
+          title: title,
+          model: _activeModel,
+        ));
+      case 'json':
+        await file.writeAsString(const JsonEncoder.withIndent('  ').convert({
+          'generator': 'Makaw AI',
+          'model': _activeModel,
+          'timestamp': DateTime.now().toIso8601String(),
+          'response': msg.text,
+          'plainText': AiMarkdownView.stripMarkdown(msg.text),
+        }));
+      default:
+        await file.writeAsString(msg.text);
+    }
+    return file;
   }
 
   void _showToast(String msg) {
@@ -1604,6 +1768,357 @@ ${msg.text}
         ],
       ),
     );
+  }
+
+  String? get _lastReplyText {
+    var hasUser = false;
+    for (var i = _currentSession.messages.length - 1; i >= 0; i--) {
+      final m = _currentSession.messages[i];
+      if (m.role == 'user') hasUser = true;
+      if (hasUser && m.role == 'model' && m.text.trim().length > 10) {
+        return m.text;
+      }
+    }
+    return null;
+  }
+
+  AiContentAnalysis _currentAnalysis() {
+    bool attHas(AiAttachmentType type) =>
+        _pendingAttachments.any((a) => a.type == type) ||
+        _currentSession.messages
+            .any((m) => m.attachments.any((a) => a.type == type));
+    final hasAny = _pendingAttachments.isNotEmpty ||
+        _currentSession.messages.any((m) => m.attachments.isNotEmpty);
+    return AiContentRelevanceService.analyze(
+      lastReply: _lastReplyText,
+      hasImageAttach: attHas(AiAttachmentType.image),
+      hasRepoAttach: attHas(AiAttachmentType.repo),
+      hasAnyAttach: hasAny,
+      activeWorkspaceHint:
+          (widget.pageContext ?? '').trim().isNotEmpty ? 'docs' : 'general',
+      mode: _aiMode,
+    );
+  }
+
+  void _setMode(AiAssistantMode mode) {
+    setState(() => _aiMode = mode);
+    SharedPreferences.getInstance()
+        .then((prefs) => prefs.setString('makaw_ai_mode', mode.tag));
+  }
+
+  void _applySmartTool(AiSmartToolAction action) {
+    if (_loading) return;
+    if (action.switchMode != null) _setMode(action.switchMode!);
+    if (action.immediateSend) {
+      unawaited(_send(action.prompt));
+    } else {
+      _msgCtrl.text = action.prompt;
+      _msgCtrl.selection =
+          TextSelection.collapsed(offset: action.prompt.length);
+    }
+  }
+
+  Widget _buildModeRow() {
+    final analysis = _currentAnalysis();
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: Row(
+        children: [
+          const Icon(Icons.auto_awesome_outlined, size: 16, color: _accent),
+          const SizedBox(width: 4),
+          DropdownButton<AiAssistantMode>(
+            value: _aiMode,
+            underline: const SizedBox.shrink(),
+            isDense: true,
+            style: TextStyle(color: cs.onSurface, fontSize: 13),
+            items: [
+              for (final m in AiAssistantMode.values)
+                DropdownMenuItem(value: m, child: Text(m.label)),
+            ],
+            onChanged: (m) {
+              if (m != null) _setMode(m);
+            },
+          ),
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: _accent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              analysis.badgeText,
+              style: TextStyle(
+                  color: _accent, fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSmartToolsBar() {
+    final analysis = _currentAnalysis();
+    if (analysis.smartTools.isEmpty) return const SizedBox.shrink();
+    final hasReply = _lastReplyText != null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            analysis.primaryKind == AiContentKind.empty
+                ? 'QUICK START'
+                : 'SMART TOOLS',
+            style: TextStyle(
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.55),
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.6,
+            ),
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < analysis.smartTools.length; i++) ...[
+                  ActionChip(
+                    label: Text(analysis.smartTools[i].label),
+                    tooltip: analysis.smartTools[i].tooltip,
+                    onPressed: _loading
+                        ? null
+                        : () => _applySmartTool(analysis.smartTools[i]),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
+          ),
+          if (hasReply && analysis.relevantTargets.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final t in analysis.relevantTargets)
+                  FilledButton.tonalIcon(
+                    onPressed: _loading ? null : () => _handoffTo(t),
+                    icon: Icon(_targetIcon(t), size: 16),
+                    label: Text(_targetLabel(t)),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  IconData _targetIcon(AiWorkspaceTarget t) => switch (t) {
+        AiWorkspaceTarget.docs => Icons.description_outlined,
+        AiWorkspaceTarget.sheets => Icons.table_chart_outlined,
+        AiWorkspaceTarget.slides => Icons.slideshow_outlined,
+        AiWorkspaceTarget.latex => Icons.functions_rounded,
+        AiWorkspaceTarget.anvil => Icons.code_rounded,
+      };
+
+  String _targetLabel(AiWorkspaceTarget t) => switch (t) {
+        AiWorkspaceTarget.docs => 'Open in Docs Pro',
+        AiWorkspaceTarget.sheets => 'Open in Sheets',
+        AiWorkspaceTarget.slides => 'Open in Slides',
+        AiWorkspaceTarget.latex => 'Open in TeX',
+        AiWorkspaceTarget.anvil => 'Open in Anvil',
+      };
+
+  List<List<String>> _pipeRowsOf(String text) {
+    final rows = <List<String>>[];
+    for (final line in text.split('\n')) {
+      final t = line.trim();
+      if (!t.startsWith('|')) continue;
+      if (RegExp(r'^[\s|:\-]+$').hasMatch(t) && t.contains('-')) continue;
+      final cells = t.split('|').map((c) => c.trim()).toList();
+      if (cells.isNotEmpty && cells.first.isEmpty) cells.removeAt(0);
+      if (cells.isNotEmpty && cells.last.isEmpty) cells.removeLast();
+      if (cells.isNotEmpty) rows.add(cells);
+    }
+    return rows;
+  }
+
+  List<PptxSlideContent> _slidesOf(String fallbackTitle, String text) {
+    final headingRe = RegExp(r'^#{1,3}\s+(?:Slide\s*\d+\s*:?\s*)?(.*)$',
+        multiLine: true);
+    final matches = headingRe.allMatches(text).toList();
+    if (matches.isEmpty) {
+      final lines = text
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .toList();
+      return [
+        PptxSlideContent(
+          title: lines.isEmpty ? fallbackTitle : lines.first,
+          lines: lines.length > 1 ? lines.sublist(1) : const [],
+        ),
+      ];
+    }
+    final slides = <PptxSlideContent>[];
+    for (var i = 0; i < matches.length; i++) {
+      final start = matches[i].end;
+      final end = i + 1 < matches.length ? matches[i + 1].start : text.length;
+      final body = text.substring(start, end);
+      final lines = body
+          .split('\n')
+          .map((l) => l.trim().replaceFirst(RegExp(r'^[-*]\s+'), ''))
+          .where((l) => l.isNotEmpty && !l.startsWith('**Speaker Notes:**'))
+          .toList();
+      slides.add(PptxSlideContent(
+        title: matches[i].group(1)?.trim().isNotEmpty == true
+            ? matches[i].group(1)!.trim()
+            : 'Slide ${i + 1}',
+        lines: lines,
+      ));
+    }
+    return slides;
+  }
+
+  ({String ext, String code})? _firstCodeBlock(String text) {
+    final m = RegExp(r'```([A-Za-z0-9_+#.-]*)[ \t]*\n([\s\S]*?)```')
+        .firstMatch(text);
+    if (m == null) return null;
+    final code = m.group(2)?.trim() ?? '';
+    if (code.isEmpty) return null;
+    const extByLang = {
+      'dart': 'dart', 'python': 'py', 'py': 'py', 'javascript': 'js',
+      'js': 'js', 'typescript': 'ts', 'ts': 'ts', 'bash': 'sh', 'sh': 'sh',
+      'shell': 'sh', 'json': 'json', 'html': 'html', 'css': 'css',
+      'java': 'java', 'c++': 'cpp', 'cpp': 'cpp', 'c': 'c', 'sql': 'sql',
+      'swift': 'swift', 'kotlin': 'kt', 'rust': 'rs', 'go': 'go',
+      'ruby': 'rb', 'php': 'php', 'yaml': 'yml', 'yml': 'yml',
+    };
+    final lang = (m.group(1) ?? '').toLowerCase();
+    return (ext: extByLang[lang] ?? 'txt', code: code);
+  }
+
+  Future<void> _handoffTo(AiWorkspaceTarget target, {String? replyOverride}) async {
+    final reply = replyOverride ?? _lastReplyText;
+    if (reply == null || _loading || !mounted) return;
+    final title = (_currentSession.title.trim().isNotEmpty &&
+            _currentSession.title != 'New Chat')
+        ? _currentSession.title.trim()
+        : 'Makaw AI Draft';
+    final dir = await DocumentCreationService.resolveDefaultDir();
+    if (!mounted) return;
+    try {
+      switch (target) {
+        case AiWorkspaceTarget.docs:
+          final res = await DocumentCreationService.createEntry(
+            dirPath: dir,
+            kind: FolioCreateKind.document,
+            rawName: title,
+            content: reply,
+            bytes: OfficeDocumentWriters.buildDocxBytes(
+              title: title,
+              body: reply,
+            ),
+          );
+          if (!mounted) return;
+          if (res.success && res.destinationPath != null) {
+            await Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) =>
+                  DocsProEditorPage.existing(res.destinationPath!),
+            ));
+          } else {
+            _showToast(res.error ?? 'Could not open in Docs Pro');
+          }
+        case AiWorkspaceTarget.sheets:
+          final rows = _pipeRowsOf(reply);
+          final res = await DocumentCreationService.createEntry(
+            dirPath: dir,
+            kind: FolioCreateKind.workbook,
+            rawName: title,
+            content: '',
+            bytes: OfficeDocumentWriters.buildXlsxBytes(
+              rows: rows.isEmpty ? [[reply]] : rows,
+              sheetName: title,
+            ),
+          );
+          if (!mounted) return;
+          if (res.success && res.destinationPath != null) {
+            await Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) =>
+                  SheetEditorPage(filePath: res.destinationPath!),
+            ));
+          } else {
+            _showToast(res.error ?? 'Could not open in Sheets');
+          }
+        case AiWorkspaceTarget.slides:
+          final res = await DocumentCreationService.createEntry(
+            dirPath: dir,
+            kind: FolioCreateKind.slides,
+            rawName: title,
+            content: '',
+            bytes: OfficeDocumentWriters.buildPptxBytes(
+              slides: _slidesOf(title, reply),
+            ),
+          );
+          if (!mounted) return;
+          if (res.success && res.destinationPath != null) {
+            await Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) =>
+                  SlidesEditorPage(filePath: res.destinationPath!),
+            ));
+          } else {
+            _showToast(res.error ?? 'Could not open in Slides');
+          }
+        case AiWorkspaceTarget.latex:
+          final texContent = reply.contains(r'\documentclass')
+              ? reply
+              : '\\documentclass{article}\n\\begin{document}\n$reply\n\\end{document}\n';
+          final res = await DocumentCreationService.createEntry(
+            dirPath: dir,
+            kind: FolioCreateKind.tex,
+            rawName: title,
+            content: texContent,
+          );
+          if (!mounted) return;
+          if (res.success && res.destinationPath != null) {
+            await Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) =>
+                  JotNoteEditorPage.existing(res.destinationPath!),
+            ));
+          } else {
+            _showToast(res.error ?? 'Could not open in TeX');
+          }
+        case AiWorkspaceTarget.anvil:
+          final block = _firstCodeBlock(reply);
+          if (block == null) {
+            _showToast('No code block in the last reply to open in Anvil');
+            return;
+          }
+          final res = await DocumentCreationService.createEntry(
+            dirPath: dir,
+            kind: FolioCreateKind.text,
+            rawName: '$title.${block.ext}',
+            content: block.code,
+          );
+          if (!mounted) return;
+          if (res.success && res.destinationPath != null) {
+            _openSavedFile(res.destinationPath!);
+          } else {
+            _showToast(res.error ?? 'Could not open in Anvil');
+          }
+      }
+    } catch (e) {
+      if (mounted) _showToast('Handoff failed: $e');
+    }
   }
 
   Widget _buildHistoryDrawer() {
@@ -1897,6 +2412,7 @@ ${msg.text}
         },
         child: Column(
           children: [
+            _buildModeRow(),
             if ((widget.pageUrl ?? '').isNotEmpty ||
                 (widget.pageContext ?? '').trim().isNotEmpty)
               Container(
@@ -1954,15 +2470,7 @@ ${msg.text}
                 ],
               ),
             ),
-            if (_loading && messages.isNotEmpty)
-              const Padding(
-                padding: EdgeInsets.all(8),
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: _accent),
-                ),
-              ),
+            _buildSmartToolsBar(),
             if (_lastFailed && !_loading)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
