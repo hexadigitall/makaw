@@ -165,6 +165,15 @@ class PdfSearchableService {
     return out;
   }
 
+  /// Render width (px) for a page: 300 DPI (96% of print quality —
+  /// text stays crisp when the searchable copy is zoomed/read), at
+  /// least 2x, capped at 3000px to bound memory on huge pages. The old
+  /// 2x (≈144 DPI) render is what made searchable copies look blurry.
+  static double renderWidthForPage(double pageWidthPt) {
+    final at300 = pageWidthPt * 300 / 72;
+    return math.min(at300, 3000.0);
+  }
+
   Future<List<PdfRenderedPage>> _defaultRenderer(String path) async {
     final doc = await PdfDocument.openFile(path);
     try {
@@ -172,7 +181,7 @@ class PdfSearchableService {
       final out = <PdfRenderedPage>[];
       for (var i = 0; i < total; i++) {
         final page = doc.pages[i];
-        final fullW = math.min(2000.0, page.width * 2);
+        final fullW = renderWidthForPage(page.width);
         final fullH = fullW * page.height / page.width;
         final image = await page.render(
           fullWidth: fullW,

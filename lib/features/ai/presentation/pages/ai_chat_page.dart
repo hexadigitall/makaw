@@ -232,6 +232,7 @@ class _AiChatPageState extends State<AiChatPage> {
   ChatSession? _chat;
   http.Client? _httpClient;
   bool _loading = false;
+  int _genToken = 0;
   bool _lastFailed = false;
   String _lastQuestion = '';
   bool _stickToBottom = true;
@@ -929,6 +930,7 @@ class _AiChatPageState extends State<AiChatPage> {
     final queryText = text.trim();
     if (queryText.isEmpty && _pendingAttachments.isEmpty) return;
     if (_loading) return;
+    final myToken = ++_genToken;
 
     // Resolve the unified provider registry: any keyed cloud provider or
     // a local endpoint can serve the chat (auto-failover order mirrors
@@ -1083,6 +1085,7 @@ class _AiChatPageState extends State<AiChatPage> {
     final buffer = StringBuffer();
     Object? lastError;
     var served = false;
+    var stopped = false;
 
     Future<void> tryGemini(String model) async {
       final errStr = (lastError ?? '').toString().toLowerCase();
@@ -1100,6 +1103,10 @@ class _AiChatPageState extends State<AiChatPage> {
         final resp = await _model!
             .generateContent([content])
             .timeout(const Duration(seconds: 40));
+        if (myToken != _genToken) {
+          stopped = true;
+          return;
+        }
         if (resp.text != null && resp.text!.isNotEmpty) {
           buffer.write(resp.text);
           modelMsg.text = buffer.toString();
@@ -1113,6 +1120,10 @@ class _AiChatPageState extends State<AiChatPage> {
           .timeout(const Duration(seconds: 40));
       buffer.clear();
       await for (final chunk in stream) {
+        if (myToken != _genToken) {
+          stopped = true;
+          break;
+        }
         final piece = chunk.text;
         if (piece == null || piece.isEmpty) continue;
         buffer.write(piece);
@@ -1129,6 +1140,10 @@ class _AiChatPageState extends State<AiChatPage> {
     }
 
     for (var attempt = 0; attempt < candidates.length && !served; attempt++) {
+      if (myToken != _genToken) {
+        stopped = true;
+        break;
+      }
       final (entry, model) = candidates[attempt];
       try {
         if (attempt > 0) {
@@ -1149,6 +1164,10 @@ class _AiChatPageState extends State<AiChatPage> {
               AiTransportMessage('user', finalPrompt),
             ],
           );
+          if (myToken != _genToken) {
+            stopped = true;
+            break;
+          }
           buffer.write(text);
           modelMsg.text = buffer.toString();
           _servedBy = '${entry.name} · $model';
@@ -1170,6 +1189,10 @@ class _AiChatPageState extends State<AiChatPage> {
     // were all non-Gemini or exhausted.
     for (final model in geminiExtra) {
       if (served) break;
+      if (myToken != _genToken) {
+        stopped = true;
+        break;
+      }
       try {
         await tryGemini(model);
         if (served) _servedBy = '${geminiPrimaryForExtras.name} · $model';
@@ -1182,7 +1205,13 @@ class _AiChatPageState extends State<AiChatPage> {
 
     if (!mounted) return;
 
-    if (buffer.isEmpty) {
+    if (stopped) {
+      modelMsg.isError = false;
+      modelMsg.text = buffer.isEmpty
+          ? '⏹ Stopped.'
+          : '${buffer.toString()}\n\n⏹ Stopped';
+      _lastFailed = false;
+    } else if (buffer.isEmpty) {
       final msg = _formatErrorMessage(lastError ?? 'No response received.');
       modelMsg.text = msg;
       modelMsg.isError = true;
@@ -1195,6 +1224,13 @@ class _AiChatPageState extends State<AiChatPage> {
     setState(() => _loading = false);
     _scrollToEnd();
     await _saveSessions();
+  }
+
+  /// Stops the in-flight generation: invalidates the send token so stream
+  /// loops and failover unwind immediately, keeping any partial reply.
+  void _stopGenerating() {
+    _genToken++;
+    if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _retry() async {
@@ -1591,11 +1627,7 @@ ${msg.text}
               ),
               constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.88),
               child: msg.text.isEmpty && !isUser
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: _accent),
-                    )
+                  ? const _TypingDots()
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -2546,7 +2578,7 @@ ${msg.text}
                       maxLines: 4,
                       minLines: 1,
                       decoration: InputDecoration(
-                        hintText: 'Ask Gemini anything...',
+                        hintText: 'Ask Makaw AI anything...',
                         hintStyle: TextStyle(
                           color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                         ),
@@ -2565,9 +2597,18 @@ ${msg.text}
                   ),
                   const SizedBox(width: 6),
                   IconButton(
-                    icon: const Icon(Icons.send_rounded, color: _accent),
-                    tooltip: 'Send message',
-                    onPressed: () => _send(_msgCtrl.text),
+                    icon: Icon(
+                      _loading ? Icons.stop_rounded : Icons.send_rounded,
+                      color: _loading ? Colors.redAccent : _accent,
+                    ),
+                    tooltip: _loading ? 'Stop generating' : 'Send message',
+                    onPressed: () {
+                      if (_loading) {
+                        _stopGenerating();
+                      } else {
+                        _send(_msgCtrl.text);
+                      }
+                    },
                   ),
                 ],
               ),
@@ -2576,5 +2617,76 @@ ${msg.text}
         ),
       ),
     );
+  }
+}
+
+/// Animated three-dot typing indicator shown in the pending assistant
+/// bubble while generation runs (replaces the circular spinner).
+class _TypingDots extends StatefulWidget {
+  const _TypingDots();
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1050),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 52,
+      height: 22,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (_, __) {
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var i = 0; i < 3; i++) ...[
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0xFF818CF8).withValues(
+                      alpha: 0.35 +
+                          0.65 *
+                              (0.5 +
+                                  0.5 *
+                                      _phase(_ctrl.value - i * 0.22))
+                                  .clamp(0.0, 1.0),
+                    ),
+                  ),
+                ),
+                if (i < 2) const SizedBox(width: 5),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  double _phase(double t) {
+    final p = t - t.floor();
+    // Smooth pulse peaking mid-cycle.
+    return (p < 0.5) ? (2 * p) : (2 - 2 * p);
   }
 }

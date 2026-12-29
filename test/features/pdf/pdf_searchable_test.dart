@@ -23,6 +23,16 @@ void main() {
       expect(rect.y, closeTo(727.848, 0.001));
       expect(rect.fontSize, closeTo(22.58, 0.1));
     });
+
+    test('renderWidthForPage targets 300 DPI with a 3000px cap', () {
+      // A4 (595pt) at 300 DPI ≈ 2479px — the old 2× (≈144 DPI) render was
+      // what made searchable copies look blurry when zoomed.
+      expect(PdfSearchableService.renderWidthForPage(595),
+          closeTo(595 * 300 / 72, 0.01));
+      expect(PdfSearchableService.renderWidthForPage(2000), 3000);
+      expect(PdfSearchableService.renderWidthForPage(100),
+          closeTo(100 * 300 / 72, 0.01));
+    });
   });
 
   group('PdfSearchableService.makeSearchable pipeline', () {
