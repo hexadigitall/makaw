@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
@@ -17,9 +18,10 @@ import '../../data/services/office_document_writers.dart';
 /// through [PptxParser] and written back as real OOXML packages by
 /// [OfficeDocumentWriters.buildPptxBytes].
 ///
-/// Scope is honest: slide text (title + body paragraphs) and slide order are
-/// authored; layouts, themes, images, notes and animations from imported
-/// decks are not preserved on save (a notice says so when editing an
+/// Scope is honest: slide text (title + body paragraphs, pipe-lines become
+/// real tables) and slide order are authored, and embedded images are
+/// carried through on save; layouts, themes, notes and animations from
+/// imported decks are not preserved (a notice says so when editing an
 /// imported deck).
 class SlidesEditorPage extends StatefulWidget {
   final String filePath;
@@ -31,12 +33,18 @@ class SlidesEditorPage extends StatefulWidget {
 }
 
 class _SlideDraft {
-  _SlideDraft({String title = '', String body = ''})
-      : titleCtrl = TextEditingController(text: title),
+  _SlideDraft({
+    String title = '',
+    String body = '',
+    this.images = const [],
+  })  : titleCtrl = TextEditingController(text: title),
         bodyCtrl = TextEditingController(text: body);
 
   final TextEditingController titleCtrl;
   final TextEditingController bodyCtrl;
+
+  /// Embedded images carried through from the imported deck.
+  final List<Uint8List> images;
 
   void dispose() {
     titleCtrl.dispose();
@@ -80,13 +88,14 @@ class _SlidesEditorPageState extends State<SlidesEditorPage> {
         final draft = _SlideDraft(
           title: s.title,
           body: s.lines.join('\n'),
+          images: s.images,
         );
         draft.titleCtrl.addListener(_markDirty);
         draft.bodyCtrl.addListener(_markDirty);
         _drafts.add(draft);
       }
       _importedComplex = slides.any(
-        (s) => s.notes.trim().isNotEmpty || s.imageBytes != null,
+        (s) => s.notes.trim().isNotEmpty,
       );
       if (_drafts.isEmpty) _addSlideInternal();
     } catch (e) {
@@ -137,6 +146,7 @@ class _SlidesEditorPageState extends State<SlidesEditorPage> {
                 .split('\n')
                 .map((l) => l.trimRight())
                 .toList(),
+            images: d.images,
           ),
       ];
 
@@ -361,8 +371,8 @@ class _SlidesEditorPageState extends State<SlidesEditorPage> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        'This imported deck has notes or images; saving keeps '
-                        'slide titles and text only.',
+                        'This imported deck has speaker notes; saving keeps '
+                        'titles, text, tables and images (notes are not preserved).',
                         style: TextStyle(color: _c.textSecondary, fontSize: 12),
                       ),
                     ),

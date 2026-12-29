@@ -435,6 +435,272 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
     );
   }
 
+  /// Faithful positioned rendering: elements are laid out at their authored
+  /// fractions of the slide size with run-level formatting, real tables,
+  /// bar-chart summaries from cached series data, and every embedded image.
+  Widget _buildPositionedSlide(SlideModel slide) {
+    final aspect = slide.widthEmu / slide.heightEmu;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Center(
+        child: AspectRatio(
+          aspectRatio: aspect,
+          child: Container(
+            decoration: BoxDecoration(
+              color: slide.backgroundColor != null
+                  ? Color(slide.backgroundColor!)
+                  : null,
+              gradient: slide.backgroundColor == null
+                  ? const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF1E293B), Color(0xFF0F172A)],
+                    )
+                  : null,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFF334155)),
+              boxShadow: const [
+                BoxShadow(color: Colors.black54, blurRadius: 18, offset: Offset(0, 8))
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: LayoutBuilder(
+              builder: (ctx, box) {
+                final w = box.maxWidth;
+                final h = box.maxHeight;
+                // Points-to-px scale: slide width in points = emu/12700.
+                final pxPerPt = w / (slide.widthEmu / 12700);
+                return Stack(
+                  children: [
+                    for (final el in slide.elements)
+                      Positioned.fromRect(
+                        rect: Rect.fromLTWH(
+                          el.x * w,
+                          el.y * h,
+                          el.w * w,
+                          el.h * h,
+                        ),
+                        child: _buildElement(slide, el, pxPerPt),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildElement(SlideModel slide, SlideElement el, double pxPerPt) {
+    switch (el.kind) {
+      case SlideElementKind.image:
+        if (el.imageIndex < 0 || el.imageIndex >= slide.images.length) {
+          return const SizedBox.shrink();
+        }
+        return Image.memory(
+          slide.images[el.imageIndex],
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, __, ___) => const Center(
+            child: Icon(Icons.broken_image,
+                color: Colors.white38, size: 28),
+          ),
+        );
+      case SlideElementKind.table:
+        return _buildTableElement(el, pxPerPt);
+      case SlideElementKind.chart:
+        return _buildChartElement(el);
+      case SlideElementKind.text:
+        final isTitle = el.placeholderType == 'title' ||
+            el.placeholderType == 'ctrTitle' ||
+            el.placeholderType == 'subTitle';
+        return Padding(
+          padding: const EdgeInsets.all(4),
+          child: Column(
+            crossAxisAlignment: el.paragraphs.isNotEmpty &&
+                    el.paragraphs.first.align == 'ctr'
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final para in el.paragraphs)
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: para.level * 14.0,
+                    bottom: 3,
+                  ),
+                  child: RichText(
+                    text: TextSpan(
+                      children: [
+                        if (!isTitle && para.level >= 0)
+                          const TextSpan(
+                            text: '•  ',
+                            style: TextStyle(color: Color(0xFFF59E0B)),
+                          ),
+                        for (final run in para.runs)
+                          TextSpan(
+                            text: run.text,
+                            style: TextStyle(
+                              color: run.colorArgb != null
+                                  ? Color(run.colorArgb!)
+                                  : isTitle
+                                      ? Colors.white
+                                      : const Color(0xFFE2E8F0),
+                              fontSize: (run.sizePt ??
+                                      (isTitle ? 28 : 16)) *
+                                  pxPerPt /
+                                  1.0,
+                              fontWeight: run.bold || isTitle
+                                  ? FontWeight.w700
+                                  : FontWeight.normal,
+                              fontStyle:
+                                  run.italic ? FontStyle.italic : FontStyle.normal,
+                              height: 1.25,
+                            ),
+                          ),
+                      ],
+                    ),
+                    maxLines: 12,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        );
+    }
+  }
+
+  Widget _buildTableElement(SlideElement el, double pxPerPt) {
+    if (el.tableRows.isEmpty) return const SizedBox.shrink();
+    final cols = el.tableRows
+        .fold<int>(0, (m, r) => r.length > m ? r.length : m);
+    if (cols == 0) return const SizedBox.shrink();
+    final cellSize = (11 * pxPerPt).clamp(8.0, 20.0);
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: const Color(0xFF475569)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Table(
+        columnWidths: {
+          for (var i = 0; i < cols; i++) i: const FlexColumnWidth(1),
+        },
+        children: [
+          for (var r = 0; r < el.tableRows.length; r++)
+            TableRow(
+              decoration: BoxDecoration(
+                color: r == 0
+                    ? const Color(0xFF334155)
+                    : r.isOdd
+                        ? const Color(0xFF1E293B).withValues(alpha: 0.85)
+                        : const Color(0xFF0F172A).withValues(alpha: 0.85),
+              ),
+              children: [
+                for (var c = 0; c < cols; c++)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 6, vertical: 4),
+                    child: Text(
+                      c < el.tableRows[r].length ? el.tableRows[r][c] : '',
+                      style: TextStyle(
+                        color: r == 0 ? Colors.white : const Color(0xFFE2E8F0),
+                        fontSize: cellSize,
+                        fontWeight:
+                            r == 0 ? FontWeight.w700 : FontWeight.normal,
+                      ),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChartElement(SlideElement el) {
+    if (el.chartValues.isEmpty) {
+      return Center(
+        child: Text(
+          el.chartTitle.isNotEmpty ? el.chartTitle : 'Chart',
+          style: const TextStyle(color: Colors.white70, fontSize: 13),
+        ),
+      );
+    }
+    final maxV = el.chartValues.fold<double>(0, (m, v) => v > m ? v : m);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A).withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF475569)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (el.chartTitle.isNotEmpty)
+            Text(
+              el.chartTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700),
+            ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (var i = 0; i < el.chartValues.length; i++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          const Spacer(),
+                          Flexible(
+                            child: FractionallySizedBox(
+                              heightFactor: maxV <= 0
+                                  ? 0.05
+                                  : (el.chartValues[i] / maxV)
+                                      .clamp(0.04, 1.0),
+                              child: Container(
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFFF59E0B),
+                                  borderRadius: BorderRadius.vertical(
+                                      top: Radius.circular(4)),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            i < el.chartLabels.length
+                                ? el.chartLabels[i]
+                                : '${el.chartValues[i].round()}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Color(0xFFCBD5E1), fontSize: 9),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSlideCard(SlideModel slide) {
     // Keynote QuickLook previews are image-only; PPTX slides keep their
     // text card with the embedded picture shown inside it below.
@@ -446,6 +712,9 @@ class _SlideViewerPageState extends State<SlideViewerPage> {
           child: Image.memory(slide.imageBytes!, fit: BoxFit.contain),
         ),
       );
+    }
+    if (slide.elements.isNotEmpty) {
+      return _buildPositionedSlide(slide);
     }
     return Padding(
       padding: const EdgeInsets.all(16),

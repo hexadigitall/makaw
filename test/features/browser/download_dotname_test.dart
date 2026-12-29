@@ -123,6 +123,29 @@ void main() {
       expect(r.filename, 'Spider-Man.mkv');
     });
 
+    test('leading site prefixes are stripped (XNXX_… style)', () {
+      final r = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'XNXX_she_cant_wait_2024.mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('PREFIX RESOLVED: ${r.filename}');
+      expect(r.filename, "she can't wait 2024.mkv");
+
+      final d = DownloadNamingResolver.resolve(
+        url: 'https://cdn.example.com/d/abc123',
+        suggestedFilename: 'xnxx.com - She Cant Wait (2024).mkv',
+        contentType: 'video/x-matroska',
+        headBytes: ebmlHead,
+      );
+      // ignore: avoid_print
+      print('PREFIX-DOMAIN RESOLVED: ${d.filename}');
+      expect(d.filename.toLowerCase(), contains('she can'));
+      expect(d.filename.toLowerCase(), isNot(contains('xnxx')));
+    });
+
     test('Content-Disposition dotted name renders full with spaces', () {
       final r = DownloadNamingResolver.resolve(
         url: 'https://cdn.example.com/d/abc123',

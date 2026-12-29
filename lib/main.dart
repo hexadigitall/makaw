@@ -43,6 +43,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
+import 'features/browser/application/browser_auto_reload_policy.dart';
 import 'features/browser/application/browser_dialog_shield.dart';
 import 'features/browser/application/browser_navigation_policy.dart';
 import 'features/browser/application/browser_viewport_policy.dart';
@@ -1178,6 +1179,11 @@ class _MakawHomeState extends ConsumerState<MakawHome> with WidgetsBindingObserv
   final Map<int, String> _tabErrorUrls = {};
   final Map<int, ({String title, String url})> _tabDownloadContexts = {};
   final Map<int, String> _tabErrorMessages = {};
+  // Auto-reload (site-comes-back) per tab: attempt count, pending timer,
+  // and the URL being retried. See BrowserAutoReloadPolicy.
+  final Map<int, int> _autoReloadAttempts = {};
+  final Map<int, Timer> _autoReloadTimers = {};
+  final Map<int, String> _autoReloadUrls = {};
   final Map<int, Uint8List?> _tabSnapshots = {};
   List<(String, String)> _shortcuts = [];
   bool _shortcutsLoaded = false;
@@ -3959,6 +3965,10 @@ pre{background:#1E293B;padding:12px;border-radius:8px;overflow-x:auto}
     _appRouteObserver.onRouteChange = null;
     _saveSessionDebounce?.cancel();
     _snapshotCaptureTimer?.cancel();
+    for (final t in _autoReloadTimers.values) {
+      t.cancel();
+    }
+    _autoReloadTimers.clear();
     _saveSession();
     WidgetsBinding.instance.removeObserver(this);
     _urlFocusNode.removeListener(_onUrlFocusChanged);
@@ -6821,8 +6831,53 @@ TappableIcon(
     );
   }
 
+  /// Schedules the next automatic retry for a failed main-frame load with
+  /// exponential backoff (2s → 60s, max 5). The timer only fires while the
+  /// tab still shows the error for the same URL; success, manual retry,
+  /// navigation away, or pressing Stop cancels it.
+  void _scheduleAutoReload(
+    int tabId,
+    String url,
+    InAppWebViewController ctrl,
+  ) {
+    if (url.isEmpty || url == 'about:blank') return;
+    final attempt = (_autoReloadAttempts[tabId] ?? 0) + 1;
+    final delay = BrowserAutoReloadPolicy.delayForAttempt(attempt);
+    if (delay == null) return;
+    _autoReloadAttempts[tabId] = attempt;
+    _autoReloadUrls[tabId] = url;
+    _autoReloadTimers[tabId]?.cancel();
+    _autoReloadTimers[tabId] = Timer(delay, () async {
+      _autoReloadTimers.remove(tabId);
+      if (!mounted) return;
+      if (_tabErrorUrls[tabId] != url) return;
+      try {
+        await ctrl.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+      } catch (_) {}
+    });
+    if (mounted && tabId == _activeBrowserTabId) setState(() {});
+  }
+
+  void _cancelAutoReload(int tabId) {
+    _autoReloadTimers.remove(tabId)?.cancel();
+    _autoReloadAttempts.remove(tabId);
+    _autoReloadUrls.remove(tabId);
+    if (mounted && tabId == _activeBrowserTabId) setState(() {});
+  }
+
+  String? _autoRetryLabelFor(int tabId) {
+    final attempt = _autoReloadAttempts[tabId] ?? 0;
+    if (attempt == 0 || !_autoReloadTimers.containsKey(tabId)) return null;
+    final delay = BrowserAutoReloadPolicy.delayForAttempt(attempt);
+    if (delay == null) return null;
+    return 'Retrying automatically in ${delay.inSeconds}s '
+        '(attempt $attempt/${BrowserAutoReloadPolicy.maxAttempts}) '
+        '— Makaw will reload when the site comes back';
+  }
+
   /// Retries the failed page load: clears the error state then reloads.
   void _retryActiveTab() {
+    _cancelAutoReload(_activeBrowserTabId);
     final id = _activeBrowserTabId;
     final failed = _tabErrorUrls[id];
     setState(() {
@@ -6868,6 +6923,8 @@ TappableIcon(
             hasError: _tabErrorMessages.containsKey(activeId),
             failedUrl: _tabErrorUrls[activeId] ?? tab.url,
             errorMessage: _tabErrorMessages[activeId] ?? '',
+            autoRetryLabel: _autoRetryLabelFor(activeId),
+            onCancelAutoRetry: () => _cancelAutoReload(activeId),
             mediaCount: _pendingMedia.length,
             tabCount: _currentModeTabCount,
             showDock: _effectiveMobileDockVisible,
@@ -8662,6 +8719,15 @@ TappableIcon(
       onReceivedHttpError: (ctrl, request, response) {
         if (request.isForMainFrame ?? false) {
           debugPrint('MAKAW-HTTP ${response.statusCode} ${request.url}');
+          if (BrowserAutoReloadPolicy.isRetryableHttpStatus(
+            response.statusCode ?? 0,
+          )) {
+            _scheduleAutoReload(
+              tab.id,
+              request.url.toString(),
+              ctrl,
+            );
+          }
         }
       },
       onCreateWindow: (ctrl, request) async {
@@ -9159,6 +9225,11 @@ TappableIcon(
         _tabProgress[tabId] = 0;
         _tabBlockedCount[tabId] = 0;
         _dialogShield.resetTab(tabId);
+        // Navigating elsewhere abandons any pending auto-retry.
+        if (_autoReloadUrls[tabId] != null &&
+            _autoReloadUrls[tabId] != urlStr) {
+          _cancelAutoReload(tabId);
+        }
         _tabErrorUrls.remove(tabId);
         _tabErrorMessages.remove(tabId);
         if (inFront()) {
@@ -9175,6 +9246,8 @@ TappableIcon(
         final urlStr = url.toString();
         final tabId = tab.id;
         _tabProgress[tabId] = 100;
+        // Genuine success clears the auto-reload ladder for this tab.
+        if (!_tabErrorUrls.containsKey(tabId)) _cancelAutoReload(tabId);
         final targetY = _pendingScrollRestore.remove(tabId);
         if (targetY != null) {
           Future.delayed(const Duration(milliseconds: 400), () {
@@ -9369,6 +9442,12 @@ TappableIcon(
           _tabProgress[tab.id] = 100;
           if (inFront()) _showToast('${error.description} (${error.type})');
           setState(() {});
+          if (BrowserAutoReloadPolicy.isRetryableLoadError(
+            error.type.toString(),
+            error.description,
+          )) {
+            _scheduleAutoReload(tab.id, request.url.toString(), ctrl);
+          }
         }
       },
       // Leave certificate validation and error handling to the WebView.

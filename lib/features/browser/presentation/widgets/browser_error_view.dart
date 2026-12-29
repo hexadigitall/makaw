@@ -8,11 +8,18 @@ class BrowserErrorView extends StatelessWidget {
   final String errorMessage;
   final VoidCallback onRetry;
 
+  /// Non-null while an automatic retry is scheduled (e.g.
+  /// "Retrying automatically in 15s (attempt 2/5)…").
+  final String? autoRetryLabel;
+  final VoidCallback? onCancelAutoRetry;
+
   const BrowserErrorView({
     Key? key,
     required this.failedUrl,
     required this.errorMessage,
     required this.onRetry,
+    this.autoRetryLabel,
+    this.onCancelAutoRetry,
   }) : super(key: key);
 
   @override
@@ -52,6 +59,35 @@ class BrowserErrorView extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(color: c.textSubtle, fontSize: 12),
           ),
+          if (autoRetryLabel != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.autorenew_rounded, size: 16, color: c.textMuted),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      autoRetryLabel!,
+                      style: TextStyle(color: c.textMuted, fontSize: 12),
+                    ),
+                  ),
+                  if (onCancelAutoRetry != null)
+                    TextButton(
+                      onPressed: onCancelAutoRetry,
+                      child: const Text('Stop'),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(

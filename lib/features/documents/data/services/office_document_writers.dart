@@ -7,12 +7,19 @@ import 'package:xml/xml.dart';
 import '../../../viewer/data/services/xlsx_worksheet_rows.dart';
 import 'document_export_service.dart';
 
-/// One slide in a Makaw-authored deck (title + body lines).
+/// One slide in a Makaw-authored deck (title + body lines + images).
 class PptxSlideContent {
   final String title;
   final List<String> lines;
 
-  const PptxSlideContent({this.title = '', this.lines = const []});
+  /// Embedded raster images to place on the slide's right column.
+  final List<Uint8List> images;
+
+  const PptxSlideContent({
+    this.title = '',
+    this.lines = const [],
+    this.images = const [],
+  });
 }
 
 /// Pure-Dart writers/readers for the binary Office formats Android Folio can
@@ -509,10 +516,42 @@ class OfficeDocumentWriters {
         ? const [PptxSlideContent(title: 'Untitled Slides')]
         : slides;
 
+    // Assign media parts for embedded images up front so content types
+    // and per-slide rels can reference them.
+    final mediaParts = <String, List<int>>{};
+    final slideImageRels = <List<({String relId, String partName})>>[];
+    var mediaCounter = 0;
+    final mediaDefaults = <String, String>{};
+    for (final slide in deck) {
+      final relsForSlide = <({String relId, String partName})>[];
+      for (var j = 0; j < slide.images.length; j++) {
+        final bytes = slide.images[j];
+        if (bytes.isEmpty) continue;
+        mediaCounter++;
+        final ext = _imageExtForBytes(bytes);
+        final partName = 'ppt/media/image$mediaCounter.$ext';
+        mediaParts[partName] = bytes;
+        mediaDefaults[ext] = switch (ext) {
+          'png' => 'image/png',
+          'gif' => 'image/gif',
+          'webp' => 'image/webp',
+          'bmp' => 'image/bmp',
+          _ => 'image/jpeg',
+        };
+        relsForSlide.add((relId: 'rId${j + 2}', partName: partName));
+      }
+      slideImageRels.add(relsForSlide);
+    }
+
     final contentTypes = StringBuffer('$_xmlHeader'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>');
+    for (final e in mediaDefaults.entries) {
+      contentTypes
+          .write('<Default Extension="${e.key}" ContentType="${e.value}"/>');
+    }
+    contentTypes.write(
         '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
         '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>'
         '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>'
@@ -555,17 +594,26 @@ class OfficeDocumentWriters {
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>'
         '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>');
+    parts.addAll(mediaParts);
     for (var i = 0; i < deck.length; i++) {
       final n = i + 1;
       final relId = 'rId${i + 3}';
       sldIds.write('<p:sldId id="${255 + n}" r:id="$relId"/>');
       presRels.write(
           '<Relationship Id="$relId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide$n.xml"/>');
-      parts['ppt/slides/slide$n.xml'] = _utf8(_slideXml(deck[i]));
-      parts['ppt/slides/_rels/slide$n.xml.rels'] = _utf8('$_xmlHeader'
+      final imgRels = slideImageRels[i];
+      parts['ppt/slides/slide$n.xml'] =
+          _utf8(_slideXml(deck[i], [for (final r in imgRels) r.relId]));
+      final relsBuf = StringBuffer('$_xmlHeader'
           '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>'
-          '</Relationships>');
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>');
+      for (final r in imgRels) {
+        final target = '../${r.partName.substring(4)}';
+        relsBuf.write(
+            '<Relationship Id="${r.relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="$target"/>');
+      }
+      relsBuf.write('</Relationships>');
+      parts['ppt/slides/_rels/slide$n.xml.rels'] = _utf8(relsBuf.toString());
     }
     presRels.write('</Relationships>');
 
@@ -585,13 +633,125 @@ class OfficeDocumentWriters {
     return '<a:r><a:rPr lang="en-US" dirty="0"/><a:t>${_esc(text)}</a:t></a:r>';
   }
 
-  static String _slideXml(PptxSlideContent slide) {
+  static String _imageExtForBytes(List<int> bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'png';
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return 'gif';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45) {
+      return 'webp';
+    }
+    if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
+      return 'bmp';
+    }
+    return 'jpg';
+  }
+
+  static String _slideXml(PptxSlideContent slide, List<String> imageRelIds) {
     final title = slide.title.trim();
-    final lines = slide.lines.isEmpty ? const [''] : slide.lines;
+    final allLines = slide.lines.isEmpty ? const [''] : slide.lines;
+
+    // Split pipe-table groups (header + |---| separator + rows) out of the
+    // body lines so they become real table frames instead of text.
+    final textLines = <String>[];
+    final tables = <List<List<String>>>[];
+    var li = 0;
+    while (li < allLines.length) {
+      final line = allLines[li].trim();
+      final isSep = (String s) =>
+          s.startsWith('|') && s.contains('-') && RegExp(r'^[\s|:\-]+$').hasMatch(s);
+      if (line.startsWith('|') &&
+          li + 1 < allLines.length &&
+          isSep(allLines[li + 1].trim())) {
+        final rows = <List<String>>[];
+        List<String> parseRow(String l) {
+          final parts = l.trim().split('|').map((c) => c.trim()).toList();
+          if (parts.isNotEmpty && parts.first.isEmpty) parts.removeAt(0);
+          if (parts.isNotEmpty && parts.last.isEmpty) parts.removeLast();
+          return parts.isEmpty ? [''] : parts;
+        }
+
+        rows.add(parseRow(line));
+        li += 2; // header + separator
+        while (li < allLines.length && allLines[li].trim().startsWith('|')) {
+          rows.add(parseRow(allLines[li].trim()));
+          li++;
+        }
+        if (rows.isNotEmpty) tables.add(rows);
+        continue;
+      }
+      textLines.add(allLines[li]);
+      li++;
+    }
+
     final bodyParas = StringBuffer();
-    for (final line in lines) {
+    for (final line in textLines) {
       bodyParas.write('<a:p>${_runText(line)}</a:p>');
     }
+    if (bodyParas.isEmpty) bodyParas.write('<a:p/>');
+
+    final hasImages = imageRelIds.isNotEmpty;
+    final bodyWidth = hasImages ? 4600000 : 7772400;
+
+    final extraShapes = StringBuffer();
+    var shapeId = 10;
+    // Table frames below the body text.
+    for (var t = 0; t < tables.length; t++) {
+      final rows = tables[t];
+      final cols = rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
+      if (cols == 0) continue;
+      final frameY = 4300000 + t * 900000;
+      final frameH = 1800000;
+      final colW = bodyWidth ~/ cols;
+      final buf = StringBuffer()
+        ..write(
+            '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${shapeId++}" name="Table ${t + 1}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>')
+        ..write(
+            '<p:xfrm><a:off x="685800" y="$frameY"/><a:ext cx="$bodyWidth" cy="$frameH"/></p:xfrm>')
+        ..write(
+            '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>')
+        ..write(
+            '<a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{5940675A-B579-460E-94D1-54222C63F5DA}</a:tableStyleId></a:tblPr><a:tblGrid>');
+      for (var c = 0; c < cols; c++) {
+        buf.write('<a:gridCol w="$colW"/>');
+      }
+      buf.write('</a:tblGrid>');
+      for (final row in rows) {
+        buf.write('<a:tr h="360000">');
+        for (var c = 0; c < cols; c++) {
+          final cell = c < row.length ? row[c] : '';
+          buf.write(
+              '<a:tc><a:txBody><a:bodyPr/><a:p>${_runText(cell)}</a:p></a:txBody><a:tcPr/></a:tc>');
+        }
+        buf.write('</a:tr>');
+      }
+      buf.write('</a:tbl></a:graphicData></a:graphic></p:graphicFrame>');
+      extraShapes.write(buf);
+    }
+    // Embedded images in a right-hand column.
+    for (var j = 0; j < imageRelIds.length; j++) {
+      final imgY = 2057400 + j * 1400000;
+      extraShapes.write('<p:pic>'
+          '<p:nvPicPr><p:cNvPr id="${shapeId++}" name="Picture ${j + 1}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>'
+          '<p:blipFill><a:blip r:embed="${imageRelIds[j]}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+          '<p:spPr><a:xfrm><a:off x="5550000" y="$imgY"/><a:ext cx="2950000" cy="1300000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+          '</p:pic>');
+    }
+
     return '$_xmlHeader'
         '<p:sld xmlns:a="$_aNs" xmlns:r="$_rNs" xmlns:p="$_pNs">'
         '<p:cSld><p:spTree>'
@@ -604,9 +764,10 @@ class OfficeDocumentWriters {
         '</p:sp>'
         '<p:sp>'
         '<p:nvSpPr><p:cNvPr id="3" name="Content 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>'
-        '<p:spPr><a:xfrm><a:off x="685800" y="2057400"/><a:ext cx="7772400" cy="4114800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+        '<p:spPr><a:xfrm><a:off x="685800" y="2057400"/><a:ext cx="$bodyWidth" cy="4114800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
         '<p:txBody><a:bodyPr/><a:lstStyle/>$bodyParas</p:txBody>'
         '</p:sp>'
+        '$extraShapes'
         '</p:spTree></p:cSld>'
         '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>'
         '</p:sld>';

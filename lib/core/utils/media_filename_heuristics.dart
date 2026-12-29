@@ -394,6 +394,10 @@ class MediaFilenameHeuristics {
     'thenetnaija', 'naijaprey', 'awafim', 'toxicwap', 'o2tvseries',
     'sabishare', 'wildshare', '9jarocks', '9javilla', 'aimovies',
     'wakamovies', 'hubmovies', 'naijavibes', 'fynebox', 'xtraplay',
+    // Tube/portal prefixes used before the title ("XNXX_she_cant_wait").
+    'xnxx', 'xhamster', 'pornhub', 'xvideos', 'redtube', 'youporn',
+    'eporner', 'hqporner', 'brazzers', 'beeg', 'tube8', 'tnaflix',
+    'spankbang', 'sexvid', 'xshare',
   };
 
   static const Set<String> _tldTokens = {
@@ -457,6 +461,23 @@ class MediaFilenameHeuristics {
     }
     if (cutAt >= 0 && cutAt < toks.length) {
       toks = toks.sublist(0, cutAt);
+    }
+    // Leading all-caps watermark prefix ("XNXX she cant wait",
+    // "BBC breaking news"): drop it only when the next token is
+    // lowercase, so genuine acronym-led titles ("BBC News Tonight",
+    // "IT Follows") survive.
+    if (toks.length >= 3) {
+      final first = toks.first;
+      final second = toks[1];
+      if (first.length >= 3 &&
+          first == first.toUpperCase() &&
+          RegExp(r'^[A-Z0-9]+$').hasMatch(first) &&
+          second.isNotEmpty &&
+          second[0].toLowerCase() == second[0] &&
+          RegExp(r'[a-z]').hasMatch(second[0])) {
+        toks.removeAt(0);
+        s = toks.join(' ');
+      }
     }
     // Bare site-token sequences anywhere (with optional www/tld).
     final kept = <String>[];
@@ -564,7 +585,10 @@ class MediaFilenameHeuristics {
         }
       }
     }
-    s = s.replaceAll(RegExp(r'[\s\-_]+$'), '').trim();
+    s = s
+        .replaceAll(RegExp(r'[\s\-_]+$'), '')
+        .replaceAll(RegExp(r'^[\s\-_]+'), '')
+        .trim();
     // Dangling verbs left behind when a trailing site phrase was cut by
     // the loop above ("… WEBRip DOWNLOADED FROM" with nothing after).
     final tail = s.split(' ').where((t) => t.isNotEmpty).toList();

@@ -43,6 +43,10 @@ class BrowserActivePage extends StatefulWidget {
   /// the challenge comes from the site, not from Makaw.
   final bool showCaptchaNote;
 
+  /// Non-null while an automatic retry is scheduled for the failed load.
+  final String? autoRetryLabel;
+  final VoidCallback? onCancelAutoRetry;
+
   const BrowserActivePage({
     Key? key,
     required this.child,
@@ -66,6 +70,8 @@ class BrowserActivePage extends StatefulWidget {
     required this.onMediaTap,
     required this.onAi,
     this.showCaptchaNote = false,
+    this.autoRetryLabel,
+    this.onCancelAutoRetry,
   }) : super(key: key);
 
   @override
@@ -225,6 +231,8 @@ class _BrowserActivePageState extends State<BrowserActivePage>
                     failedUrl: widget.failedUrl,
                     errorMessage: widget.errorMessage,
                     onRetry: widget.onReload,
+                    autoRetryLabel: widget.autoRetryLabel,
+                    onCancelAutoRetry: widget.onCancelAutoRetry,
                   ),
                 ),
               if (widget.showCaptchaNote && !widget.hasError)
