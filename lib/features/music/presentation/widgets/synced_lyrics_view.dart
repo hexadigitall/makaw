@@ -1,7 +1,36 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/storage/lrc_storage_service.dart';
+
+/// Visual themes for the lyrics surface, persisted per device.
+enum LyricsThemeKind { classic, aurora, neon, paper, karaoke }
+
+extension LyricsThemeKindX on LyricsThemeKind {
+  String get label => switch (this) {
+        LyricsThemeKind.classic => 'Classic Glass',
+        LyricsThemeKind.aurora => 'Aurora',
+        LyricsThemeKind.neon => 'Neon Glow',
+        LyricsThemeKind.paper => 'Warm Paper',
+        LyricsThemeKind.karaoke => 'Karaoke XL',
+      };
+  String get tag => switch (this) {
+        LyricsThemeKind.classic => 'classic',
+        LyricsThemeKind.aurora => 'aurora',
+        LyricsThemeKind.neon => 'neon',
+        LyricsThemeKind.paper => 'paper',
+        LyricsThemeKind.karaoke => 'karaoke',
+      };
+  static LyricsThemeKind fromTag(String? tag) {
+    for (final t in LyricsThemeKind.values) {
+      if (t.tag == tag) return t;
+    }
+    return LyricsThemeKind.classic;
+  }
+}
 
 /// Professional karaoke-grade synced lyrics view with smooth auto-scroll,
 /// multi-line wrapping, tap-to-seek, timing offset tuner, and Creator Studio launch.
@@ -51,10 +80,228 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   int _lastActiveIdx = -1;
   DateTime _userScrolledAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  LyricsThemeKind _theme = LyricsThemeKind.classic;
+  double _fontScale = 1.0;
+  bool _alignCenter = true;
+  final ValueNotifier<String> _floatLine = ValueNotifier<String>('');
+  OverlayEntry? _floatEntry;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() {
+        _theme = LyricsThemeKindX.fromTag(prefs.getString('makaw_lyrics_theme'));
+        _fontScale = (prefs.getDouble('makaw_lyrics_font_scale') ?? 1.0)
+            .clamp(0.85, 1.5);
+        _alignCenter = prefs.getBool('makaw_lyrics_align_center') ?? true;
+      });
+    });
+  }
+
   @override
   void dispose() {
+    _hideFloating();
+    _floatLine.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _persistLyricsPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('makaw_lyrics_theme', _theme.tag);
+    await prefs.setDouble('makaw_lyrics_font_scale', _fontScale);
+    await prefs.setBool('makaw_lyrics_align_center', _alignCenter);
+  }
+
+  bool get _isPaper => _theme == LyricsThemeKind.paper;
+
+  Color get _activeTextColor {
+    if (_isPaper) return const Color(0xFF111827);
+    if (_theme == LyricsThemeKind.neon) return widget.accentColor;
+    return Colors.white;
+  }
+
+  Color get _futureTextColor {
+    if (_isPaper) return const Color(0xFF5B5346);
+    return Colors.white.withValues(alpha: 0.68);
+  }
+
+  Color get _pastTextColor {
+    if (_isPaper) return const Color(0xFF9A8F7D);
+    return Colors.white.withValues(alpha: 0.45);
+  }
+
+  Decoration _containerDecoration() {
+    switch (_theme) {
+      case LyricsThemeKind.aurora:
+        return BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF1B1035), Color(0xFF0B2B33)],
+          ),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        );
+      case LyricsThemeKind.neon:
+        return BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.88),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(
+              color: widget.accentColor.withValues(alpha: 0.5)),
+        );
+      case LyricsThemeKind.paper:
+        return BoxDecoration(
+          color: const Color(0xFFF6EFE3),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: const Color(0xFFE3D5BE)),
+        );
+      case LyricsThemeKind.karaoke:
+        return BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.62),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(
+              color: widget.accentColor.withValues(alpha: 0.35)),
+        );
+      case LyricsThemeKind.classic:
+        return BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.42),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+        );
+    }
+  }
+
+  void _showThemePicker() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF141826),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Lyrics theme',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700)),
+                const SizedBox(height: 12),
+                for (final t in LyricsThemeKind.values)
+                  ListTile(
+                    leading: Icon(
+                      _theme == t
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      color: _theme == t
+                          ? widget.accentColor
+                          : Colors.white54,
+                    ),
+                    title: Text(t.label,
+                        style: const TextStyle(color: Colors.white)),
+                    subtitle: Text(
+                      switch (t) {
+                        LyricsThemeKind.classic => 'Dark glass — the default look',
+                        LyricsThemeKind.aurora => 'Deep violet-to-teal gradient',
+                        LyricsThemeKind.neon => 'Black with glowing accent line',
+                        LyricsThemeKind.paper => 'Warm light paper, easy in daylight',
+                        LyricsThemeKind.karaoke => 'Extra-large high-contrast type',
+                      },
+                      style: const TextStyle(
+                          color: Colors.white54, fontSize: 12),
+                    ),
+                    onTap: () {
+                      setSheetState(() => _theme = t);
+                      setState(() => _theme = t);
+                      _persistLyricsPrefs();
+                    },
+                  ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Text('Text size',
+                        style: TextStyle(color: Colors.white70)),
+                    const Spacer(),
+                    Text('${(_fontScale * 100).round()}%',
+                        style: const TextStyle(color: Colors.white54)),
+                  ],
+                ),
+                Slider(
+                  value: _fontScale,
+                  min: 0.85,
+                  max: 1.5,
+                  divisions: 13,
+                  onChanged: (v) {
+                    setSheetState(() => _fontScale = v);
+                    setState(() => _fontScale = v);
+                    _persistLyricsPrefs();
+                  },
+                ),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(
+                        value: true,
+                        label: Text('Center'),
+                        icon: Icon(Icons.format_align_center_rounded,
+                            size: 16)),
+                    ButtonSegment(
+                        value: false,
+                        label: Text('Left'),
+                        icon: Icon(Icons.format_align_left_rounded,
+                            size: 16)),
+                  ],
+                  selected: {_alignCenter},
+                  onSelectionChanged: (s) {
+                    setSheetState(() => _alignCenter = s.first);
+                    setState(() => _alignCenter = s.first);
+                    _persistLyricsPrefs();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _toggleFloating() {
+    if (_floatEntry != null) {
+      _hideFloating();
+      return;
+    }
+    final overlay = Overlay.of(context, rootOverlay: true);
+    late OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => _FloatingLyricsPill(
+        lineListenable: _floatLine,
+        onClose: () {
+          if (_floatEntry == entry) _floatEntry = null;
+          entry.remove();
+        },
+        onExpand: () {
+          if (_floatEntry == entry) _floatEntry = null;
+          entry.remove();
+          widget.onExpandFullscreen?.call();
+        },
+      ),
+    );
+    _floatEntry = entry;
+    overlay.insert(entry);
+    setState(() {});
+  }
+
+  void _hideFloating() {
+    _floatEntry?.remove();
+    _floatEntry = null;
   }
 
   int _computeActiveIndex() {
@@ -77,6 +324,7 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
     final activeIdx = _computeActiveIndex();
     if (activeIdx >= 0 && activeIdx != _lastActiveIdx) {
       _lastActiveIdx = activeIdx;
+      _floatLine.value = widget.syncedLines[activeIdx].text;
       final now = DateTime.now();
       // Give the user 3 seconds grace if they manually scrolled to read ahead/back
       if (now.difference(_userScrolledAt).inSeconds >= 3) {
@@ -101,11 +349,7 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.42),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.1), width: 1),
-      ),
+      decoration: _containerDecoration(),
       child: Column(
         children: [
           _buildTopToolbar(),
@@ -144,6 +388,14 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
             ),
           ),
           const SizedBox(width: 4),
+          _miniToolBtn(Icons.palette_outlined, 'Lyrics theme & text', _showThemePicker),
+          _miniToolBtn(
+            _floatEntry != null
+                ? Icons.picture_in_picture_alt_rounded
+                : Icons.picture_in_picture_alt_outlined,
+            _floatEntry != null ? 'Hide floating lyrics' : 'Float lyrics over Makaw',
+            _toggleFloating,
+          ),
           _miniToolBtn(Icons.edit_note_rounded, 'Creator Studio', widget.onOpenCreator),
           _miniToolBtn(Icons.copy_rounded, 'Copy LRC', () {
             final text = widget.syncedLines.isNotEmpty
@@ -241,8 +493,14 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
           children: [
             SelectableText(
               widget.plainText,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.87), fontSize: 15, height: 1.7),
+              textAlign: _alignCenter ? TextAlign.center : TextAlign.left,
+              style: TextStyle(
+                color: _isPaper
+                    ? const Color(0xFF2B2620)
+                    : Colors.white.withValues(alpha: 0.87),
+                fontSize: 15 * _fontScale,
+                height: 1.7,
+              ),
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
@@ -325,17 +583,25 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
             : null,
         child: Text(
           line.text,
-          textAlign: TextAlign.center,
+          textAlign: _alignCenter ? TextAlign.center : TextAlign.left,
           softWrap: true,
           style: TextStyle(
             color: isActive
-                ? Colors.white
-                : (isPast ? Colors.white.withValues(alpha: 0.45) : Colors.white.withValues(alpha: 0.68)),
-            fontSize: isActive ? 17.5 : 14,
+                ? _activeTextColor
+                : (isPast ? _pastTextColor : _futureTextColor),
+            fontSize: (isActive ? 17.5 : 14) *
+                _fontScale *
+                (_theme == LyricsThemeKind.karaoke ? 1.25 : 1.0),
             height: 1.45,
             fontWeight: isActive ? FontWeight.w800 : FontWeight.w500,
             shadows: isActive
-                ? [Shadow(color: widget.accentColor.withValues(alpha: 0.6), blurRadius: 12)]
+                ? [
+                    Shadow(
+                      color: widget.accentColor
+                          .withValues(alpha: _theme == LyricsThemeKind.neon ? 0.85 : 0.6),
+                      blurRadius: _theme == LyricsThemeKind.neon ? 18 : 12,
+                    ),
+                  ]
                 : null,
           ),
         ),
@@ -402,6 +668,134 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 10.5, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+}
+
+/// Draggable floating lyrics pill shown over Makaw surfaces while music
+/// keeps playing. It follows the synced line via [lineListenable], fades
+/// when idle, expands to the full lyrics view on tap, and closes via its
+/// X. (Home-screen overlay outside Makaw needs the system overlay
+/// permission + a native service — scoped as a follow-up; see report.)
+class _FloatingLyricsPill extends StatefulWidget {
+  final ValueNotifier<String> lineListenable;
+  final VoidCallback onClose;
+  final VoidCallback onExpand;
+
+  const _FloatingLyricsPill({
+    required this.lineListenable,
+    required this.onClose,
+    required this.onExpand,
+  });
+
+  @override
+  State<_FloatingLyricsPill> createState() => _FloatingLyricsPillState();
+}
+
+class _FloatingLyricsPillState extends State<_FloatingLyricsPill> {
+  Offset _drag = Offset.zero;
+  bool _dimmed = false;
+  Timer? _idleTimer;
+
+  void _poke() {
+    if (!mounted) return;
+    setState(() => _dimmed = false);
+    _idleTimer?.cancel();
+    _idleTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _dimmed = true);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _idleTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _dimmed = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _idleTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    return Positioned(
+      right: 14,
+      bottom: mq.padding.bottom + 90,
+      child: Transform.translate(
+        offset: _drag,
+        child: Listener(
+          onPointerDown: (_) => _poke(),
+          child: GestureDetector(
+            onTap: widget.onExpand,
+            onPanUpdate: (d) {
+              _poke();
+              setState(() {
+                _drag = Offset(
+                  (_drag.dx - d.delta.dx).clamp(-260.0, 40.0),
+                  (_drag.dy - d.delta.dy).clamp(-420.0, 60.0),
+                );
+              });
+            },
+            child: AnimatedOpacity(
+              opacity: _dimmed ? 0.45 : 1.0,
+              duration: const Duration(milliseconds: 250),
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 270, minWidth: 180),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xE6141928),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                      color: const Color(0xFFA78BFA).withValues(alpha: 0.5)),
+                  boxShadow: const [
+                    BoxShadow(
+                        color: Colors.black54,
+                        blurRadius: 16,
+                        offset: Offset(0, 6)),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.lyrics_rounded,
+                        color: Color(0xFFA78BFA), size: 18),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: ValueListenableBuilder<String>(
+                        valueListenable: widget.lineListenable,
+                        builder: (_, line, __) => Text(
+                          line.isNotEmpty ? line : 'Listening…',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            height: 1.3,
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close_rounded,
+                          color: Colors.white54, size: 16),
+                      tooltip: 'Hide floating lyrics',
+                      onPressed: widget.onClose,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

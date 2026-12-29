@@ -32,6 +32,7 @@ import '../../../../core/theme/makaw_color_utils.dart';
 import '../../../../core/theme/makaw_theme.dart';
 import '../../../documents/presentation/pages/folders_page.dart';
 import '../../../documents/presentation/pages/trash_page.dart';
+import '../widgets/artist_info_sheet.dart';
 import '../widgets/music_visualizer_bars.dart';
 import '../widgets/synced_lyrics_view.dart';
 
@@ -2612,15 +2613,22 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
             ),
           ),
           const SizedBox(height: 8),
-          Text(
-            song.displayArtist,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFF38BDF8),
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => showArtistInfoSheet(context, song.displayArtist),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              child: Text(
+                song.displayArtist,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFF38BDF8),
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
           ),
           if (_service.playContext != null) ...[
@@ -2896,21 +2904,47 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 4),
-              Text(
-                song.displayArtist,
-                style: TextStyle(color: _accentColor, fontSize: 15, fontWeight: FontWeight.w600),
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-                textAlign: TextAlign.center,
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () =>
+                    showArtistInfoSheet(context, song.displayArtist),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  child: Text(
+                    song.displayArtist,
+                    style: TextStyle(
+                        color: _accentColor,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
               ),
               if (song.displayAlbum.isNotEmpty) ...[
                 const SizedBox(height: 2),
-                Text(
-                  song.displayAlbum,
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => showAlbumInfoSheet(
+                    context,
+                    album: song.displayAlbum,
+                    artist: song.displayArtist,
+                  ),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    child: Text(
+                      song.displayAlbum,
+                      style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.72),
+                          fontSize: 12),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
                 ),
               ],
               if (_service.playContext != null) ...[
@@ -3094,7 +3128,14 @@ class _MusicPlayerWidgetState extends ConsumerState<MusicPlayerWidget> {
                       Text(song.displayTitle, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                           overflow: TextOverflow.ellipsis, maxLines: 2),
                       const SizedBox(height: 4),
-                      Text(song.displayArtist, style: TextStyle(color: _accentColor, fontSize: 14)),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () =>
+                            showArtistInfoSheet(context, song.displayArtist),
+                        child: Text(song.displayArtist,
+                            style: TextStyle(
+                                color: _accentColor, fontSize: 14)),
+                      ),
                       if (_service.playContext != null) ...[
                         const SizedBox(height: 6),
                         _sourceContextChip(dark: true, compact: true),
