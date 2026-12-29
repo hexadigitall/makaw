@@ -10,6 +10,51 @@ import 'package:makaw/features/documents/presentation/pages/docs_pro_editor_page
 import 'package:makaw/features/documents/presentation/pages/docs_pro_page.dart';
 
 void main() {
+  group('formatDocsProCitation', () {
+    test('APA / MLA / Chicago renderings', () {
+      expect(
+        formatDocsProCitation(
+          style: 'APA',
+          author: 'Smith, J. A.',
+          year: '2024',
+          title: 'Deep Learning',
+          source: 'Nature',
+        ),
+        'Smith, J. A. (2024). Deep Learning. Nature.',
+      );
+      expect(
+        formatDocsProCitation(
+          style: 'MLA',
+          author: 'Smith, J. A.',
+          year: '2024',
+          title: 'Deep Learning',
+          source: 'Nature',
+        ),
+        'Smith, J. A. "Deep Learning." Nature, 2024.',
+      );
+      expect(
+        formatDocsProCitation(
+          style: 'Chicago',
+          author: 'Smith, J. A.',
+          year: '2024',
+          title: 'Deep Learning',
+          source: 'Nature',
+        ),
+        'Smith, J. A. 2024. "Deep Learning." Nature.',
+      );
+      expect(
+        formatDocsProCitation(
+          style: 'APA',
+          author: '',
+          year: '',
+          title: 'Solo Title',
+          source: '',
+        ),
+        'Solo Title.',
+      );
+    });
+  });
+
   group('Docs Pro block parse/serialize', () {
     test('markdown-lite round-trips through blocks', () {
       const md = '# Title\n\n'

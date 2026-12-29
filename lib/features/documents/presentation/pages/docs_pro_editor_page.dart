@@ -61,6 +61,53 @@ class DocsProBlock {
   DocsProBlock(this.kind, this.text);
 }
 
+/// Formats a citation in APA 7th, MLA 9th, or Chicago style from loose
+/// fields. Missing fields degrade gracefully (no fabricated DOIs/URLs).
+String formatDocsProCitation({
+  required String style,
+  required String author,
+  required String year,
+  required String title,
+  required String source,
+}) {
+  final a = author.trim();
+  final y = year.trim();
+  final t = title.trim().replaceAll(RegExp(r'\.$'), '');
+  final s = source.trim().replaceAll(RegExp(r'\.$'), '');
+  String joinParts(List<String> parts) =>
+      parts.where((p) => p.isNotEmpty).join(' ');
+  final aNoDot = a.replaceAll(RegExp(r'\.$'), '');
+  switch (style) {
+    case 'MLA':
+      final parts = <String>[
+        if (aNoDot.isNotEmpty) '$aNoDot.',
+        if (t.isNotEmpty) '"$t."',
+        if (s.isNotEmpty) '$s,',
+        if (y.isNotEmpty) '$y.',
+      ];
+      return joinParts(parts).trim();
+    case 'Chicago':
+      final parts = <String>[
+        if (aNoDot.isNotEmpty) '$aNoDot.',
+        if (y.isNotEmpty) '$y.',
+        if (t.isNotEmpty) '"$t."',
+        if (s.isNotEmpty) '$s.',
+      ];
+      return joinParts(parts).trim();
+    default: // APA
+      final authorYear = [
+        if (a.isNotEmpty) a,
+        if (y.isNotEmpty) '($y)',
+      ].join(' ');
+      final parts = <String>[
+        if (authorYear.isNotEmpty) '$authorYear.',
+        if (t.isNotEmpty) '$t.',
+        if (s.isNotEmpty) '$s.',
+      ];
+      return joinParts(parts).trim();
+  }
+}
+
 /// Parses markdown-lite into Docs Pro blocks.
 List<DocsProBlock> docsProParseBlocks(String markdown) {
   final lines = markdown.replaceAll('\r\n', '\n').split('\n');
@@ -490,6 +537,99 @@ class _DocsProEditorPageState extends ConsumerState<DocsProEditorPage> {
       }
       _dirty = true;
     });
+  }
+
+  Future<void> _insertCitation() async {
+    final authorCtrl = TextEditingController();
+    final yearCtrl = TextEditingController(
+        text: DateTime.now().year.toString());
+    final titleCtrl = TextEditingController();
+    final sourceCtrl = TextEditingController();
+    var style = 'APA';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: _c.popupBg,
+          title: Text('Insert citation',
+              style: TextStyle(color: _c.textPrimary, fontSize: 16)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: style,
+                  decoration: const InputDecoration(labelText: 'Style'),
+                  items: const [
+                    DropdownMenuItem(value: 'APA', child: Text('APA 7th')),
+                    DropdownMenuItem(value: 'MLA', child: Text('MLA 9th')),
+                    DropdownMenuItem(
+                        value: 'Chicago', child: Text('Chicago')),
+                  ],
+                  onChanged: (v) => setDlgState(() => style = v ?? 'APA'),
+                ),
+                TextField(
+                  controller: authorCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Author (e.g. Smith, J. A.)'),
+                ),
+                TextField(
+                  controller: yearCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Year'),
+                ),
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(labelText: 'Title'),
+                ),
+                TextField(
+                  controller: sourceCtrl,
+                  decoration:
+                      const InputDecoration(labelText: 'Source / journal'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                ctx,
+                formatDocsProCitation(
+                  style: style,
+                  author: authorCtrl.text,
+                  year: yearCtrl.text,
+                  title: titleCtrl.text,
+                  source: sourceCtrl.text,
+                ),
+              ),
+              child: const Text('Insert'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == null || result.trim().isEmpty || !mounted) return;
+    _snapshot();
+    setState(() {
+      // Ensure a References section exists at the end of the document.
+      final hasRefs = _blocks.any((b) =>
+          b.kind == DocsProBlockKind.heading1 &&
+          b.controller.text.trim().toLowerCase().startsWith('references'));
+      if (!hasRefs) {
+        _blocks.add(_BlockState(DocsProBlockKind.heading1, 'References'));
+      }
+      final cite =
+          _BlockState(DocsProBlockKind.bullet, result.trim());
+      final at = _focused >= 0 ? _focused + 1 : _blocks.length;
+      _blocks.insert(at.clamp(0, _blocks.length), cite);
+      _focused = at;
+      _dirty = true;
+    });
+    _toast('Citation inserted into References');
   }
 
   void _insertScholarlySkeleton() {
@@ -968,6 +1108,7 @@ class _DocsProEditorPageState extends ConsumerState<DocsProEditorPage> {
                 () => _insertBlock(DocsProBlockKind.table)),
             tool(Icons.horizontal_rule_rounded, 'Divider',
                 () => _insertBlock(DocsProBlockKind.hr)),
+            tool(Icons.library_books_rounded, 'Insert citation', _insertCitation),
             tool(Icons.image_outlined, 'Insert image', _insertImage),
             if (_aiBusy)
               const Padding(
