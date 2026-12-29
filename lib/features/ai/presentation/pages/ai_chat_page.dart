@@ -14,6 +14,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/platform/session_paths.dart';
+import '../../../../core/ui/makaw_sheet.dart';
 import '../../../../core/ui/makaw_folder_picker.dart';
 import '../../../documents/data/services/document_creation_service.dart';
 import '../../../documents/data/services/office_document_writers.dart';
@@ -1230,27 +1231,13 @@ class _AiChatPageState extends State<AiChatPage> {
   }
 
   Future<void> _exportResponseModal(AiChatMessage msg) async {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(left: 8, bottom: 12),
-                child: Text(
-                  'Export & Send Response',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-              ),
+    showMakawBottomSheet<void>(
+      context,
+      title: 'Export & Send Response',
+      builder: (ctx, scrollController) => ListView(
+        controller: scrollController,
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
+        children: [
               const Padding(
                 padding: EdgeInsets.fromLTRB(8, 4, 8, 2),
                 child: Align(
@@ -1391,9 +1378,7 @@ class _AiChatPageState extends State<AiChatPage> {
                   _exportToFile(msg, 'json');
                 },
               ),
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }

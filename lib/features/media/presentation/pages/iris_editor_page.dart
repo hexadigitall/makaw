@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -65,6 +66,14 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
   double _highlights = 0;
   double _vibrance = 0;
   double _tint = 0;
+  double _warmth = 0;
+  double _clarity = 0;
+  double _texture = 0;
+  double _dehaze = 0;
+  double _blacks = 0;
+  double _whites = 0;
+  double _gamma = 0;
+  List<List<int>>? _histRgb;
   img.Image? _adjustBase;
   img.Image? _adjustPreviewBase;
   bool _blurMode = false;
@@ -111,6 +120,21 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     final current = _current;
     if (current == null) return;
     _previewBytes = IrisImageEditService.encodePng(current);
+    _updateHistogram(current);
+  }
+
+  void _updateHistogram(img.Image image) {
+    try {
+      var small = image;
+      if (small.width > 256 || small.height > 256) {
+        small = img.copyResize(
+          image,
+          width: image.width >= image.height ? 256 : null,
+          height: image.height > image.width ? 256 : null,
+        );
+      }
+      _histRgb = IrisImageEditService.channelHistogram(small);
+    } catch (_) {}
   }
 
   void _pushHistory() {
@@ -129,6 +153,13 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
     _highlights = 0;
     _vibrance = 0;
     _tint = 0;
+    _warmth = 0;
+    _clarity = 0;
+    _texture = 0;
+    _dehaze = 0;
+    _blacks = 0;
+    _whites = 0;
+    _gamma = 0;
   }
 
   void _applyOp(img.Image next) {
@@ -1247,10 +1278,14 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
         color: _c.surface,
         border: Border(top: BorderSide(color: _c.border)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.5,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
             children: [
               Text('Adjust',
                   style: TextStyle(
@@ -1277,6 +1312,11 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
               ),
             ],
           ),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
           _sliderRow('Brightness', _brightness, (v) => _brightness = v),
           _sliderRow('Contrast', _contrast, (v) => _contrast = v),
           _sliderRow('Color', _saturation, (v) => _saturation = v),
@@ -1285,6 +1325,55 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
           _sliderRow('Highlights', _highlights, (v) => _highlights = v),
           _sliderRow('Vibrance', _vibrance, (v) => _vibrance = v),
           _sliderRow('Tint', _tint, (v) => _tint = v),
+          _sliderRow('Warmth', _warmth, (v) => _warmth = v),
+          _sliderRow('Clarity', _clarity, (v) => _clarity = v),
+          _sliderRow('Texture', _texture, (v) => _texture = v),
+          _sliderRow('Dehaze', _dehaze, (v) => _dehaze = v),
+          _sliderRow('Blacks', _blacks, (v) => _blacks = v),
+          _sliderRow('Whites', _whites, (v) => _whites = v),
+          _sliderRow('Gamma', _gamma, (v) => _gamma = v),
+          if (_histRgb != null) _buildHistogram(),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+  }
+
+  Widget _buildHistogram() {
+    final hist = _histRgb;
+    if (hist == null || hist.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('Histogram',
+                  style: TextStyle(
+                      color: _c.textMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700)),
+              const Spacer(),
+              const Text('R · G · B · Luma',
+                  style: TextStyle(color: Colors.white38, fontSize: 10)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Container(
+            height: 64,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: CustomPaint(painter: _HistogramPainter(hist)),
+          ),
         ],
       ),
     );
@@ -1337,6 +1426,13 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
         highlights: _highlights,
         vibrance: _vibrance,
         tint: _tint,
+        warmth: _warmth,
+        clarity: _clarity,
+        texture: _texture,
+        dehaze: _dehaze,
+        blackPoint: _blacks * 0.35,
+        whitePoint: 1 - _whites * 0.35,
+        gamma: pow(2, _gamma).toDouble(),
       );
 
   /// Live preview while dragging sliders: recomputes from the captured
@@ -1357,6 +1453,7 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
       _adjustPreviewBase = small;
     }
     final adjusted = _computeAdjust(small);
+    _updateHistogram(adjusted);
     _previewBytes = IrisImageEditService.hasAlpha(adjusted)
         ? IrisImageEditService.encodePng(adjusted)
         : IrisImageEditService.encodeJpg(adjusted, quality: 85);
@@ -1374,7 +1471,14 @@ class _IrisEditorPageState extends State<IrisEditorPage> {
         _shadows != 0 ||
         _highlights != 0 ||
         _vibrance != 0 ||
-        _tint != 0;
+        _tint != 0 ||
+        _warmth != 0 ||
+        _clarity != 0 ||
+        _texture != 0 ||
+        _dehaze != 0 ||
+        _blacks != 0 ||
+        _whites != 0 ||
+        _gamma != 0;
     if (!anyNonZero) {
       _resetAdjustSliders();
       _refreshPreview();
@@ -1612,4 +1716,45 @@ class _CheckerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// RGB + luma histogram painter for the Adjust panel (32–64 bins/channel).
+class _HistogramPainter extends CustomPainter {
+  final List<List<int>> channels; // [R, G, B, Luma]
+  const _HistogramPainter(this.channels);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (channels.isEmpty || size.width <= 0) return;
+    var maxV = 1;
+    for (final ch in channels) {
+      for (final v in ch) {
+        if (v > maxV) maxV = v;
+      }
+    }
+    const colors = [
+      Color(0x99FF5252),
+      Color(0x9918FF8A),
+      Color(0x995280FF),
+      Color(0xCCFFFFFF),
+    ];
+    final bins = channels.first.length;
+    final barW = size.width / bins;
+    for (var c = 0; c < channels.length && c < colors.length; c++) {
+      final paint = Paint()..color = colors[c];
+      final ch = channels[c];
+      for (var i = 0; i < ch.length && i < bins; i++) {
+        final h = (ch[i] / maxV) * size.height;
+        if (h <= 0) continue;
+        canvas.drawRect(
+          Rect.fromLTWH(i * barW, size.height - h, barW * 0.85, h),
+          paint,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HistogramPainter oldDelegate) =>
+      !identical(oldDelegate.channels, channels);
 }

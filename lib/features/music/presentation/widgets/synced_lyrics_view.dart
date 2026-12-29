@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/storage/lrc_storage_service.dart';
+import '../../../../core/ui/makaw_sheet.dart';
 
 /// Visual themes for the lyrics surface, persisted per device.
 enum LyricsThemeKind { classic, aurora, neon, paper, karaoke }
@@ -175,26 +176,14 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   }
 
   void _showThemePicker() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF141826),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetCtx) => StatefulBuilder(
-        builder: (sheetCtx, setSheetState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Lyrics theme',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700)),
-                const SizedBox(height: 12),
+    showMakawBottomSheet<void>(
+      context,
+      title: 'Lyrics theme',
+      builder: (sheetCtx, scrollController) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => ListView(
+          controller: scrollController,
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
+          children: [
                 for (final t in LyricsThemeKind.values)
                   ListTile(
                     leading: Icon(
@@ -265,9 +254,7 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
                     _persistLyricsPrefs();
                   },
                 ),
-              ],
-            ),
-          ),
+          ],
         ),
       ),
     );

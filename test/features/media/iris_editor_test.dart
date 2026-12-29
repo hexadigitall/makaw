@@ -333,7 +333,7 @@ void main() {
       await tester.tap(find.text('Adjust'));
       await tester.pumpAndSettle();
       final sliders = tester.widgetList<Slider>(find.byType(Slider)).toList();
-      expect(sliders.length, 8);
+      expect(sliders.length, 15);
       // Drive Brightness then Contrast through the real onChanged path.
       sliders[0].onChanged?.call(0.5);
       await tester.pumpAndSettle();

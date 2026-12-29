@@ -2327,6 +2327,8 @@ class _DocumentWidgetState extends ConsumerState<DocumentWidget> {
       showModalBottomSheet(
         context: context,
         backgroundColor: _kSurface,
+        isScrollControlled: true,
+        showDragHandle: true,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
         builder: (ctx) => SafeArea(
           child: ConstrainedBox(

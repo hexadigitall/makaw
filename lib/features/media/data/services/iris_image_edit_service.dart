@@ -60,6 +60,13 @@ class IrisImageEditService {
     double highlights = 0,
     double vibrance = 0,
     double tint = 0,
+    double warmth = 0,
+    double clarity = 0,
+    double texture = 0,
+    double dehaze = 0,
+    double blackPoint = 0,
+    double whitePoint = 1,
+    double gamma = 1,
   }) {
     var next = adjust(
       src,
@@ -71,7 +78,8 @@ class IrisImageEditService {
         shadows != 0 ||
         highlights != 0 ||
         vibrance != 0 ||
-        tint != 0) {
+        tint != 0 ||
+        warmth != 0) {
       next = toneAdjust(
         next,
         exposureStops: exposure * 2,
@@ -79,9 +87,134 @@ class IrisImageEditService {
         highlights: highlights,
         vibrance: vibrance,
         tint: tint,
+        warmth: warmth,
       );
     }
+    if (blackPoint != 0 || whitePoint != 1 || gamma != 1) {
+      next = applyLevels(next,
+          blackPoint: blackPoint, whitePoint: whitePoint, gamma: gamma);
+    }
+    if (dehaze != 0) {
+      next = applyDehaze(next, dehaze);
+    }
+    if (clarity != 0) {
+      final radius = (min(next.width, next.height) / 90).round().clamp(2, 24);
+      next = _localContrast(next, radius, clarity * 0.9);
+    }
+    if (texture != 0) {
+      final radius = (min(next.width, next.height) / 28).round().clamp(4, 60);
+      next = _localContrast(next, radius, texture * 0.45);
+    }
     return next;
+  }
+
+  /// Black/white-point + gamma tonal remap per channel.
+  /// [blackPoint] in -0.4..0.4 (negative lifts shadows), [whitePoint] in
+  /// 0.6..1.0 (lower compresses highlights), [gamma] 0.4..2.5.
+  static img.Image applyLevels(
+    img.Image src, {
+    double blackPoint = 0,
+    double whitePoint = 1,
+    double gamma = 1,
+  }) {
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: src.numChannels);
+    final span = (whitePoint - blackPoint).clamp(0.05, 2.0);
+    final g = gamma.clamp(0.1, 4.0);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        int map(num v) {
+          final t = ((v / 255) - blackPoint) / span;
+          final c = t.clamp(0.0, 1.0);
+          return (pow(c, g) * 255).round().clamp(0, 255);
+        }
+
+        out.setPixelRgba(x, y, map(p.r), map(p.g), map(p.b), p.a.toInt());
+      }
+    }
+    return out;
+  }
+
+  /// Atmospheric haze removal: estimates airlight from border means and
+  /// inverts the veil. [amount] -1..1 (negative adds haze back).
+  static img.Image applyDehaze(img.Image src, double amount) {
+    if (amount == 0) return src;
+    final beta = (amount > 0 ? amount * 0.55 : amount * 0.3).clamp(-0.4, 0.6);
+    var sr = 0.0, sg = 0.0, sb = 0.0;
+    var n = 0;
+    void sample(int x, int y) {
+      final p = src.getPixel(x, y);
+      sr += p.r;
+      sg += p.g;
+      sb += p.b;
+      n++;
+    }
+
+    final step = max(1, (src.width + src.height) ~/ 120);
+    for (var x = 0; x < src.width; x += step) {
+      sample(x, 0);
+      sample(x, src.height - 1);
+    }
+    for (var y = 0; y < src.height; y += step) {
+      sample(0, y);
+      sample(src.width - 1, y);
+    }
+    if (n == 0) return src;
+    final airR = sr / n, airG = sg / n, airB = sb / n;
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: src.numChannels);
+    final denom = (1 - beta).clamp(0.2, 1.8);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        int deh(num v, double air) =>
+            (((v - beta * air) / denom).round()).clamp(0, 255);
+        out.setPixelRgba(
+            x, y, deh(p.r, airR), deh(p.g, airG), deh(p.b, airB), p.a.toInt());
+      }
+    }
+    return out;
+  }
+
+  static img.Image _localContrast(img.Image src, int radius, double amount) {
+    if (amount == 0) return src;
+    final blurred = _blurredCopy(src, radius);
+    final out = img.Image(
+        width: src.width, height: src.height, numChannels: src.numChannels);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        final bp = blurred.getPixel(x, y);
+        int ch(num v, num bv) =>
+            (v + (v - bv) * amount).round().clamp(0, 255);
+        out.setPixelRgba(
+            x, y, ch(p.r, bp.r), ch(p.g, bp.g), ch(p.b, bp.b), p.a.toInt());
+      }
+    }
+    return out;
+  }
+
+  /// Per-channel (R, G, B, luma) histograms with [bins] buckets each.
+  static List<List<int>> channelHistogram(img.Image src, {int bins = 64}) {
+    final rH = List<int>.filled(bins, 0);
+    final gH = List<int>.filled(bins, 0);
+    final bH = List<int>.filled(bins, 0);
+    final lH = List<int>.filled(bins, 0);
+    for (var y = 0; y < src.height; y++) {
+      for (var x = 0; x < src.width; x++) {
+        final p = src.getPixel(x, y);
+        final r = p.r.toInt().clamp(0, 255);
+        final g = p.g.toInt().clamp(0, 255);
+        final b = p.b.toInt().clamp(0, 255);
+        rH[r * bins ~/ 256]++;
+        gH[g * bins ~/ 256]++;
+        bH[b * bins ~/ 256]++;
+        final luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).round().clamp(0, 255);
+        lH[luma * bins ~/ 256]++;
+      }
+    }
+    return [rH, gH, bH, lH];
   }
 
   // Clone first: package:image filters mutate their input in place.
@@ -329,6 +462,7 @@ class IrisImageEditService {
     double highlights = 0,
     double vibrance = 0,
     double tint = 0,
+    double warmth = 0,
   }) {
     final out = img.Image(
         width: src.width, height: src.height, numChannels: src.numChannels);
@@ -364,6 +498,10 @@ class IrisImageEditService {
         if (tint != 0) {
           r *= 1.0 + 0.10 * tint;
           b *= 1.0 - 0.10 * tint;
+        }
+        if (warmth != 0) {
+          r *= 1.0 + 0.18 * warmth;
+          b *= 1.0 - 0.18 * warmth;
         }
         out.setPixelRgba(
           x,
